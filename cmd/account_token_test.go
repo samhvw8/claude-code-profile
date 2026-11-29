@@ -699,6 +699,9 @@ func TestAccountToken_SymlinkRollbackLoadAndPrompt(t *testing.T) {
 
 	// 2. Rollback deletes stored token when binding write fails.
 	t.Run("rollback", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores directory permissions, so the binding write cannot be made to fail")
+		}
 		paths2 := accountCmdEnv(t, "a")
 		if _, _, err := profile.LinkAccount(paths2, "c1", "a", false); err != nil {
 			t.Fatal(err)

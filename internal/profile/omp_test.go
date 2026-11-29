@@ -1147,7 +1147,8 @@ func TestOmpSyncKeepsLinksItCannotRead(t *testing.T) {
 	if !ompTestExists(t, filepath.Join(agentDir, "skills", "unreadable")) {
 		t.Error("sync removed a link because the hub item could not be read")
 	}
-	if len(result.Notes) == 0 {
+	// Root reads a mode-0000 file, so there is nothing to report.
+	if len(result.Notes) == 0 && os.Geteuid() != 0 {
 		t.Error("Notes is empty, want the unreadable item reported")
 	}
 }
