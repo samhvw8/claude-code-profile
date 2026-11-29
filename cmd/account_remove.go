@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
 	"github.com/samhvw8/claude-code-profile/internal/accountusage"
@@ -27,10 +28,8 @@ var (
 	accountRemoveGOOS        = func() string { return runtime.GOOS }
 	newRemoveCredentialStore = migration.NewCredentialStore
 	newRemoveAgyStore        = func() migration.CredentialStore { return migration.FileStore{} }
-	stdinIsTerminal          = func() bool {
-		info, err := os.Stdin.Stat()
-		return err == nil && info.Mode()&os.ModeCharDevice != 0
-	}
+	// Not ModeCharDevice: /dev/null is a character device too.
+	stdinIsTerminal = func() bool { return term.IsTerminal(os.Stdin.Fd()) }
 )
 
 var accountRemoveCmd = &cobra.Command{
@@ -145,9 +144,26 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	// A Claude account's token (ccp's own secret store) and its token-run
+	// folders, where a session may run on the account's token.
+	var (
+		tokenKeyName, tokenLabel string
+		tokenRecorded            bool
+		pairDirs                 []string
+		pairRoot                 string
+	)
+	if harness == profile.HarnessClaude {
+		tokenKeyName, tokenLabel = tokenKey(goos, accountDir, name), tokenLocation(goos, accountDir, name)
+		tokenRecorded = profile.AccountTokenCreated(accountDir) != ""
+		if pairDirs, err = profile.TokenRunDirs(paths, name); err != nil {
+			return err
+		}
+		pairRoot = filepath.Join(paths.TokenRunsDir(), name)
+	}
+
 	// Interactive confirmation: refuse early if busy, require a TTY, show exact targets.
 	if !accountRemoveForce {
-		if err := checkAccountNotBusy(harness, name, accountDir, agyDataDir); err != nil {
+		if err := checkAccountNotBusy(harness, name, accountDir, agyDataDir, pairDirs); err != nil {
 			return err
 		}
 		if !stdinIsTerminal() {
@@ -159,6 +175,9 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 			if claudeCredFile != "" {
 				fmt.Printf("  Login:    %s\n", claudeCredFile)
 			}
+			if tokenRecorded {
+				fmt.Printf("  Token:    %s\n", tokenLabel)
+			}
 		} else {
 			fmt.Printf("Will remove account %q (%s):\n", name, harness)
 			fmt.Printf("  Login:    %s\n", loginLabel)
@@ -166,7 +185,13 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 				fmt.Printf("  Folder:   %s\n", accountDir)
 				fmt.Printf("  Data dir: %s (agy conversations and settings)\n", agyDataDir)
 			} else {
+				if tokenRecorded {
+					fmt.Printf("  Token:    %s\n", tokenLabel)
+				}
 				fmt.Printf("  Folder:   %s (with the state only this account has, such as MCP servers added on it)\n", accountDir)
+				if len(pairDirs) > 0 {
+					fmt.Printf("  Token-run folders: %s\n", pairRoot)
+				}
 			}
 		}
 		fmt.Print("Remove? [y/N]: ")
@@ -189,7 +214,13 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer release()
-	if err := checkAccountNotBusy(harness, name, accountDir, agyDataDir); err != nil {
+	if harness == profile.HarnessClaude {
+		// A token run started before the lock was taken.
+		if pairDirs, err = profile.TokenRunDirs(paths, name); err != nil {
+			return err
+		}
+	}
+	if err := checkAccountNotBusy(harness, name, accountDir, agyDataDir, pairDirs); err != nil {
 		return err
 	}
 
@@ -234,6 +265,47 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 			}
 			removed = append(removed, claudeCredFile)
 		}
+		// The token is a login too: it goes in both modes. Never call Get here
+		// (that reads the secret into memory and fails on unreadable items, or
+		// follows symlinks on Linux): check existence without reading the
+		// secret, then Delete directly.
+		tokenStore := newTokenStore(goos)
+		tokenExisted := false
+		if goos == "darwin" {
+			if inspector, ok := tokenStore.(interface {
+				Exists(service, acct string) (bool, error)
+			}); ok {
+				existed, err := inspector.Exists(tokenKeyName, tokenKeychainAcct)
+				if err != nil {
+					return fmt.Errorf("check token %s: %w", tokenLabel, err)
+				}
+				tokenExisted = existed
+			} else {
+				tokenExisted = tokenRecorded
+			}
+		} else {
+			_, statErr := os.Lstat(tokenKeyName)
+			if statErr == nil {
+				tokenExisted = true
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				return fmt.Errorf("check token %s: %w", tokenLabel, statErr)
+			}
+		}
+		warn, delErr := tokenStore.Delete(tokenKeyName, tokenKeychainAcct)
+		if delErr != nil {
+			return fmt.Errorf("remove token %s: %w", tokenLabel, delErr)
+		}
+		if warn != "" {
+			fmt.Fprintf(os.Stderr, "Warning: %s\n", warn)
+		}
+		if tokenExisted {
+			removed = append(removed, tokenKeyName)
+		}
+		if tokenRecorded && !accountRemoveAll {
+			if err := profile.SetAccountTokenCreated(accountDir, ""); err != nil {
+				return fmt.Errorf("clear token_created of account %s: %w", name, err)
+			}
+		}
 	}
 
 	// 2. Delete account folder (and agy data dir) in default mode.
@@ -259,6 +331,11 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 				} else if !errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf("remove %s: %w (the account folder is kept; run the command again)", sp, err)
 				}
+			}
+		}
+		if harness == profile.HarnessClaude {
+			if err := removeTokenRuns(goos, pairRoot, pairDirs, &removed); err != nil {
+				return err
 			}
 		}
 		if err := os.RemoveAll(accountDir); err != nil {
@@ -298,7 +375,43 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func checkAccountNotBusy(harness, name, accountDir, agyDataDir string) error {
+// removeTokenRuns deletes an account's token-run folders, with any Claude
+// Code credential keyed by their path (MCP server sign-ins on macOS).
+func removeTokenRuns(goos, root string, dirs []string, removed *[]string) error {
+	if len(dirs) > 0 {
+		store, err := newRemoveCredentialStore(goos)
+		if err != nil {
+			return err
+		}
+		for _, d := range dirs {
+			key := migration.LoginKey(goos, d)
+			_, acct, found, err := store.Get(key)
+			if err != nil {
+				return fmt.Errorf("read credential %s: %w", migration.LoginLocation(goos, d), err)
+			}
+			if !found {
+				continue
+			}
+			if goos != "darwin" {
+				continue // the file goes with the folder
+			}
+			if _, err := store.Delete(key, acct); err != nil {
+				return fmt.Errorf("remove credential %s: %w", migration.LoginLocation(goos, d), err)
+			}
+			*removed = append(*removed, key)
+		}
+	}
+	if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err := os.RemoveAll(root); err != nil {
+		return fmt.Errorf("remove token-run folders %s: %w (the account folder is kept; run the command again)", root, err)
+	}
+	*removed = append(*removed, root)
+	return nil
+}
+
+func checkAccountNotBusy(harness, name, accountDir, agyDataDir string, pairDirs []string) error {
 	if harness == profile.HarnessAgy {
 		procs, scanErr := scanAgyProcesses()
 		if agyAccountBusy(procs, scanErr, profile.AgyAppDataDirName(name), agyDataDir) {
@@ -310,7 +423,11 @@ func checkAccountNotBusy(harness, name, accountDir, agyDataDir string) error {
 		return nil
 	}
 	procs, scanErr := scanClaudeProcesses()
-	if accountBusy(procs, scanErr, accountDir) {
+	busy := accountBusy(procs, scanErr, accountDir)
+	for _, d := range pairDirs {
+		busy = busy || accountBusy(procs, scanErr, d)
+	}
+	if busy {
 		if scanErr != nil {
 			return fmt.Errorf("cannot verify whether Claude Code is running on account %q: %w", name, scanErr)
 		}

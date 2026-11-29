@@ -17,15 +17,9 @@ import (
 // profile switches ('ccp use -g', bootstrap) on their own. Failures are
 // warnings: the change itself already happened.
 func followHarnesses(paths *config.Paths, profileName string) {
-	// Accounts linked to the profile see its new top-level entries now, not
-	// only when 'ccp run/session/env --account' runs again.
-	warnings, err := profile.RelinkAccounts(paths, profileName, "")
-	for _, w := range warnings {
-		fmt.Fprintf(os.Stderr, "Warning: %s\n", w)
-	}
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not relink accounts of '%s': %v\n", profileName, err)
-	}
+	// Accounts and token-run folders linked to the profile see its new
+	// top-level entries now, not only when 'ccp run/session/env --account' runs again.
+	profile.RefreshAccounts(paths, profileName)
 
 	// A corrupt output-style ledger is repaired before anything follows, so the
 	// loss is reported once, here, rather than as a warning per harness.

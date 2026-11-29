@@ -128,6 +128,10 @@ type accountBinding struct {
 	// Pool groups accounts for --account auto:<pool>, across profiles; ""
 	// means none.
 	Pool string `toml:"pool,omitempty"`
+	// TokenCreated is the day ("YYYY-MM-DD") 'ccp account token' stored a
+	// 'claude setup-token' token for the account; "" means none. The token
+	// itself lives in ccp's secret store, never here.
+	TokenCreated string `toml:"token_created,omitempty"`
 }
 
 func readBinding(accountDir string) (accountBinding, error) {
@@ -178,7 +182,8 @@ func OnlyPoolInvalid(accountDir string) bool {
 }
 
 // rebound returns the binding to write when an account is linked to
-// profileName: the existing one carried forward (pool, migrated_from) with
+// profileName: the existing one carried forward (pool, migrated_from,
+// token_created) with
 // only the profile and harness changed. A pool that does not validate (from a
 // corrupt file being repaired with --relink) is dropped, or the rewritten
 // binding would be unreadable again.
@@ -248,6 +253,37 @@ func SetAccountPool(accountDir, pool string) error {
 	return writeAccountBinding(accountDir, b)
 }
 
+// AccountTokenCreated returns the token_created day of accountDir, even when
+// only the binding's pool value is invalid. Returns "" when none or unreadable.
+func AccountTokenCreated(accountDir string) string {
+	b, err := readBindingPool(accountDir, false)
+	if err != nil {
+		return ""
+	}
+	return b.TokenCreated
+}
+
+// SetAccountTokenCreated records (or, with "", clears) the day the account's
+// token was stored, keeping the rest of its binding. Clearing succeeds even
+// when only the pool value is invalid. Callers serialize it with the account's
+// relink lock.
+func SetAccountTokenCreated(accountDir, day string) error {
+	var (
+		b   accountBinding
+		err error
+	)
+	if day == "" {
+		b, err = readBindingPool(accountDir, false)
+	} else {
+		b, err = readBinding(accountDir)
+	}
+	if err != nil {
+		return err
+	}
+	b.TokenCreated = day
+	return writeAccountBinding(accountDir, b)
+}
+
 // AccountMigratedFrom returns the login recorded as moved into the account,
 // or "" when none was.
 func AccountMigratedFrom(accountDir string) (string, error) {
@@ -274,10 +310,14 @@ func ValidateProfileName(name string) error {
 
 // ConfigDirProfile names the profile a CLAUDE_CONFIG_DIR value activates.
 // For an account folder it returns the linked profile and the account name
-// (profile is "" when the binding cannot be read); for any other folder it
+// (profile is "" when the binding cannot be read); for a token-run folder
+// (state/token-runs/<account>/<profile>) the profile it runs and the account; for any other folder it
 // returns the folder's base name and an empty account.
 func ConfigDirProfile(paths *config.Paths, dir string) (profileName, account string) {
 	clean := absClean(dir)
+	if account, profileName, ok := TokenRunInfo(paths, clean); ok {
+		return profileName, account
+	}
 	if filepath.Dir(clean) == absClean(paths.AccountsDir()) {
 		account = filepath.Base(clean)
 		profileName, _ = AccountProfile(clean)
@@ -287,10 +327,13 @@ func ConfigDirProfile(paths *config.Paths, dir string) (profileName, account str
 }
 
 // CcpConfigDirProfile names the ccp profile a config folder belongs to: a
-// profile folder itself, or an account folder (its bound profile). ok is
-// false for any folder outside ~/.ccp/profiles and ~/.ccp/accounts.
+// profile folder itself, an account folder (its bound profile), or a token-run
+// folder (the profile it runs). ok is false for any other folder.
 func CcpConfigDirProfile(paths *config.Paths, dir string) (profileName string, ok bool) {
 	clean := absClean(dir)
+	if _, profileName, ok := TokenRunInfo(paths, clean); ok {
+		return profileName, true
+	}
 	switch filepath.Dir(clean) {
 	case absClean(paths.AccountsDir()):
 		name, err := AccountProfile(clean)
@@ -349,18 +392,28 @@ type Account struct {
 	Profile string // bound profile; "" when Err is set
 	Harness string // "claude" or "agy"; "" when Err is set
 	Pool    string // "" when none or when Err is set
-	Err     error  // the binding could not be read
+	// TokenCreated is the day the account's token was stored ("" when none).
+	TokenCreated string
+	Err          error // the binding could not be read
 }
 
 // ReadAccount returns the account folder of that name with its binding.
 func ReadAccount(paths *config.Paths, name string) Account {
-	a := Account{Name: name, Dir: absClean(paths.AccountDir(name))}
+	a := ReadAccountDir(paths.AccountDir(name))
+	a.Name = name
+	return a
+}
+
+// ReadAccountDir returns the account whose folder is dir (name: its base
+// name) with its binding.
+func ReadAccountDir(dir string) Account {
+	a := Account{Name: filepath.Base(dir), Dir: absClean(dir)}
 	b, err := readBinding(a.Dir)
 	if err != nil {
 		a.Err = err
 		return a
 	}
-	a.Profile, a.Harness, a.Pool = b.Profile, b.Harness, b.Pool
+	a.Profile, a.Harness, a.Pool, a.TokenCreated = b.Profile, b.Harness, b.Pool, b.TokenCreated
 	return a
 }
 
@@ -423,6 +476,9 @@ func AccountsInPool(paths *config.Paths, pool string) ([]Account, error) {
 func RefreshAccounts(paths *config.Paths, profileName string) {
 	if _, err := RelinkAccounts(paths, profileName, ""); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not relink accounts of '%s': %v\n", profileName, err)
+	}
+	if err := refreshTokenRuns(paths, profileName); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not relink token-run folders of '%s': %v\n", profileName, err)
 	}
 }
 
@@ -518,7 +574,7 @@ func LinkAccount(paths *config.Paths, account, profileName string, relink bool) 
 	case err == nil && bound == profileName:
 		// already linked to this profile
 	case err == nil && !relink:
-		return "", nil, fmt.Errorf("account %q is linked to profile %q; close its Claude sessions, then rerun with --relink", account, bound)
+		return "", nil, &LinkedElsewhereError{Account: account, Profile: bound}
 	case err != nil && !errors.Is(err, os.ErrNotExist) && !relink:
 		return "", nil, fmt.Errorf("%w; fix the file or rerun with --relink", err)
 	default:
@@ -540,30 +596,55 @@ func LinkAccount(paths *config.Paths, account, profileName string, relink bool) 
 			return "", nil, fmt.Errorf("failed to record account binding: %w", err)
 		}
 	}
-	// The login files must be the account's own: a link there (made by hand or
+	w, err := linkProfileEntries(paths, dir, profileDir, profileName, seed, fmt.Sprintf("account %q", account))
+	warnings = append(warnings, w...)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, warnings, nil
+}
+
+// LinkedElsewhereError is LinkAccount's refusal of a Claude account linked to
+// another profile without relink.
+type LinkedElsewhereError struct {
+	Account, Profile string
+}
+
+func (e *LinkedElsewhereError) Error() string {
+	return fmt.Sprintf("account %q is linked to profile %q; close its Claude sessions, then rerun with --relink", e.Account, e.Profile)
+}
+
+// linkProfileEntries makes the existing folder dir run profileName: its own
+// login files (a link at .claude.json or .credentials.json is removed, and
+// seed, when not nil, becomes its .claude.json), stale links pruned, and an
+// absolute link to every other profile entry. owner names the folder in
+// warnings ("account \"ca1\""). Account folders and token-run folders are both
+// built here.
+func linkProfileEntries(paths *config.Paths, dir, profileDir, profileName string, seed []byte, owner string) (warnings []string, err error) {
+	// The login files must be the folder's own: a link there (made by hand or
 	// an older version) would read or write another folder's login.
 	for _, name := range []string{claudeStateFile, claudeCredentialsFile} {
 		p := filepath.Join(dir, name)
 		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 {
 			if err := os.Remove(p); err != nil {
-				return "", nil, fmt.Errorf("failed to remove link %s: %w", p, err)
+				return warnings, fmt.Errorf("failed to remove link %s: %w", p, err)
 			}
-			warnings = append(warnings, fmt.Sprintf("removed link %s in account %q: an account keeps its own login files", name, account))
+			warnings = append(warnings, fmt.Sprintf("removed link %s in %s: an account keeps its own login files", name, owner))
 		}
 	}
 	if seed != nil {
 		if err := writeSeed(filepath.Join(dir, claudeStateFile), seed); err != nil {
-			return "", nil, err
+			return warnings, err
 		}
 	}
 
 	if err := pruneAccountLinks(paths, dir, profileDir); err != nil {
-		return "", nil, err
+		return warnings, err
 	}
 
 	entries, err := os.ReadDir(profileDir)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to read profile: %w", err)
+		return warnings, fmt.Errorf("failed to read profile: %w", err)
 	}
 	for _, e := range entries {
 		name := e.Name()
@@ -576,23 +657,23 @@ func LinkAccount(paths *config.Paths, account, profileName string, relink bool) 
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 		case err != nil:
-			return "", nil, err
+			return warnings, err
 		case info.Mode()&os.ModeSymlink == 0:
-			warnings = append(warnings, fmt.Sprintf("%s is a real file in account %q, not a link to profile %q; left as is", name, account, profileName))
+			warnings = append(warnings, fmt.Sprintf("%s is a real file in %s, not a link to profile %q; left as is", name, owner, profileName))
 			continue
 		default:
 			if cur, _ := os.Readlink(link); cur == target {
 				continue
 			}
 			if err := os.Remove(link); err != nil {
-				return "", nil, err
+				return warnings, err
 			}
 		}
 		if err := os.Symlink(target, link); err != nil {
-			return "", nil, fmt.Errorf("failed to link %s: %w", name, err)
+			return warnings, fmt.Errorf("failed to link %s: %w", name, err)
 		}
 	}
-	return dir, warnings, nil
+	return warnings, nil
 }
 
 // skipAccountEntry reports profile entries an account folder must own itself:

@@ -46,6 +46,17 @@ func (f *fakeCredStore) Set(key, acct string, secret []byte) error {
 	return nil
 }
 
+func (f *fakeCredStore) Exists(key, acct string) (bool, error) {
+	it, ok := f.items[key]
+	if !ok {
+		return false, nil
+	}
+	if acct != "" && it.acct != "" && it.acct != acct {
+		return false, nil
+	}
+	return true, nil
+}
+
 func (f *fakeCredStore) Delete(key, acct string) (string, error) {
 	if f.deleteErr != nil {
 		return "", f.deleteErr

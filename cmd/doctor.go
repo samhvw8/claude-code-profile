@@ -826,6 +826,18 @@ func knownConfigDirHashes(paths *config.Paths) map[string]struct{} {
 		}
 	}
 
+	// Token-run folders (state/token-runs/<account>/<profile>): Claude Code
+	// may keep MCP server sign-ins under their path.
+	if accts, err := os.ReadDir(paths.TokenRunsDir()); err == nil {
+		for _, e := range accts {
+			if dirs, err := profile.TokenRunDirs(paths, e.Name()); err == nil {
+				for _, d := range dirs {
+					addDir(d)
+				}
+			}
+		}
+	}
+
 	return hashes
 }
 

@@ -107,20 +107,20 @@ func noRelease() {}
 // once the process has started. Everything else goes through pickAccount;
 // pooled agy accounts are picked from any profile, since agy runs on any
 // profile without a relink. release is never nil.
-func chooseRunAccount(paths *config.Paths, profileName, account string, relink bool, harness string) (string, func(), error) {
+func chooseRunAccount(paths *config.Paths, profileName, account string, relink bool, harness string) (string, *tokenRun, func(), error) {
 	_, pool, err := profile.ParseAutoAccount(account)
 	if err != nil {
-		return "", noRelease, err
+		return "", nil, noRelease, err
 	}
 	if pool == "" || harness == profile.HarnessAgy {
 		name, err := pickAccount(paths, profileName, account, relink, harness, pool != "")
-		return name, noRelease, err
+		return name, nil, noRelease, err
 	}
 	if relink {
-		return "", noRelease, fmt.Errorf("--relink needs a named account, not --account %s", account)
+		return "", nil, noRelease, fmt.Errorf("--relink needs a named account, not --account %s", account)
 	}
-	name, release, err := choosePooledClaude(paths, profileName, pool)
-	return name, release, withUnreadable(paths, err)
+	name, tr, release, err := choosePooledClaude(paths, profileName, pool)
+	return name, tr, release, withUnreadable(paths, err)
 }
 
 // choosePooledClaude picks a Claude account of the pool for profileName. A
@@ -128,18 +128,21 @@ func chooseRunAccount(paths *config.Paths, profileName, account string, relink b
 // account and profile keep working). A member linked to another profile is
 // usable only while no Claude Code process runs on its folder: the relink
 // would change its files under that session. Busy members are dropped before
-// the usage read. The pick is then locked and checked again (binding and
+// the usage read, unless they hold an unexpired token: those stay candidates
+// and run as a token run (tr not nil) on a token-run folder, their usage
+// still read from the folder login. An idle member relinks as before (it
+// keeps claude.ai connectors). The pick is then locked and checked again (binding and
 // processes), relinked when needed, and the lock is handed back to the caller
 // to release once the process has started. A candidate that fails the
 // re-check is released and the next one is tried.
-func choosePooledClaude(paths *config.Paths, profileName, pool string) (string, func(), error) {
+func choosePooledClaude(paths *config.Paths, profileName, pool string) (string, *tokenRun, func(), error) {
 	members, err := profile.AccountsInPool(paths, pool)
 	if err != nil {
-		return "", noRelease, err
+		return "", nil, noRelease, err
 	}
 	members = withHarness(members, profile.HarnessClaude)
 	if len(members) == 0 {
-		return "", noRelease, fmt.Errorf("%w: pool %q has no Claude account; add one with 'ccp account pool <name> %s'", errNoUsableAccount, pool, pool)
+		return "", nil, noRelease, fmt.Errorf("%w: pool %q has no Claude account; add one with 'ccp account pool <name> %s'", errNoUsableAccount, pool, pool)
 	}
 	var candidates []profile.Account
 	var procs []migration.ClaudeProcess
@@ -154,7 +157,7 @@ func choosePooledClaude(paths *config.Paths, profileName, pool string) (string, 
 			procs, scanErr = scanClaudeProcesses()
 			scanned = true
 		}
-		if !accountBusy(procs, scanErr, a.Dir) {
+		if !accountBusy(procs, scanErr, a.Dir) || profile.TokenUsable(a.TokenCreated, tokenNow()) {
 			candidates = append(candidates, a)
 		}
 	}
@@ -163,17 +166,18 @@ func choosePooledClaude(paths *config.Paths, profileName, pool string) (string, 
 		if scanErr != nil {
 			why = "running sessions cannot be checked (" + scanErr.Error() + ")"
 		}
-		return "", noRelease, fmt.Errorf("%w: every account of pool %q is linked to another profile and %s", errNoUsableAccount, pool, why)
+		why += ", with no unexpired token ('ccp account token')"
+		return "", nil, noRelease, fmt.Errorf("%w: every account of pool %q is linked to another profile and %s", errNoUsableAccount, pool, why)
 	}
 	statuses, err := readAccountUsage(candidates)
 	if err != nil {
-		return "", noRelease, err
+		return "", nil, noRelease, err
 	}
 	var lost []string
 	for len(statuses) > 0 {
 		picked, reason, err := accountusage.Pick(statuses, time.Now())
 		if err != nil {
-			return "", noRelease, fmt.Errorf("%w: %w (pool %q); log in with 'ccp run --account <name>' and /login", errNoUsableAccount, err, pool)
+			return "", nil, noRelease, fmt.Errorf("%w: %w (pool %q); log in with 'ccp run --account <name>' and /login", errNoUsableAccount, err, pool)
 		}
 		drop := func(why string) {
 			lost = append(lost, picked.Name+": "+why)
@@ -184,7 +188,7 @@ func choosePooledClaude(paths *config.Paths, profileName, pool string) (string, 
 			drop("lock: " + err.Error())
 			continue
 		}
-		from, why, err := claimPooled(paths, picked.Name, profileName, pool)
+		from, tr, why, err := claimPooled(paths, picked.Name, profileName, pool)
 		if err != nil {
 			why = err.Error()
 		}
@@ -193,36 +197,48 @@ func choosePooledClaude(paths *config.Paths, profileName, pool string) (string, 
 			drop(why)
 			continue
 		}
-		if from != "" {
+		switch {
+		case tr != nil:
+			reason = "token run, linked to " + from + ", " + reason
+		case from != "":
 			reason = "relinked from " + from + ", " + reason
 		}
 		fmt.Fprintf(os.Stderr, "ccp: account %s (pool %s, %s)\n", picked.Name, pool, reason)
-		return picked.Name, release, nil
+		return picked.Name, tr, release, nil
 	}
-	return "", noRelease, fmt.Errorf("%w: no account of pool %q could be taken: %s", errNoUsableAccount, pool, strings.Join(lost, "; "))
+	return "", nil, noRelease, fmt.Errorf("%w: no account of pool %q could be taken: %s", errNoUsableAccount, pool, strings.Join(lost, "; "))
 }
 
 // claimPooled re-checks a picked account under its lock: still in the pool,
 // a readable Claude binding, and either linked to profileName or with no
 // Claude Code process on its folder, in which case it is relinked to
 // profileName. Either way it links the account (printing the warnings), so
-// the caller does not link it again. It returns the profile it was relinked from ("" when none was
-// needed), or why it can no longer be used.
-func claimPooled(paths *config.Paths, name, profileName, pool string) (from, why string, err error) {
+// the caller does not link it again. A busy account with an unexpired token
+// is not relinked: it is prepared as a token run (tr). It returns the
+// profile it was relinked from, or for a token run the one it stays linked
+// to ("" when neither), or why it can no longer be used.
+func claimPooled(paths *config.Paths, name, profileName, pool string) (from string, tr *tokenRun, why string, err error) {
 	a := profile.ReadAccount(paths, name)
 	switch {
 	case a.Err != nil:
-		return "", "binding unreadable: " + a.Err.Error(), nil
+		return "", nil, "binding unreadable: " + a.Err.Error(), nil
 	case a.Pool != pool:
-		return "", "left the pool", nil
+		return "", nil, "left the pool", nil
 	case a.Harness != profile.HarnessClaude:
-		return "", "not a Claude account", nil
+		return "", nil, "not a Claude account", nil
 	}
 	relink := a.Profile != profileName
 	if relink {
 		procs, scanErr := scanClaudeProcesses()
 		if accountBusy(procs, scanErr, a.Dir) {
-			return "", "in use on profile " + a.Profile, nil
+			if !profile.TokenUsable(a.TokenCreated, tokenNow()) {
+				return "", nil, "in use on profile " + a.Profile, nil
+			}
+			tr, err := startTokenRun(paths, a, profileName, false)
+			if err != nil {
+				return "", nil, "token run: " + err.Error(), nil
+			}
+			return a.Profile, tr, "", nil
 		}
 	}
 	// The one link of a pooled pick: ccp run uses the folder as linked here.
@@ -231,12 +247,12 @@ func claimPooled(paths *config.Paths, name, profileName, pool string) (from, why
 		fmt.Fprintf(os.Stderr, "Warning: %s\n", w)
 	}
 	if err != nil {
-		return "", "", fmt.Errorf("link account %q to %q: %w", name, profileName, err)
+		return "", nil, "", fmt.Errorf("link account %q to %q: %w", name, profileName, err)
 	}
 	if !relink {
-		return "", "", nil
+		return "", nil, "", nil
 	}
-	return a.Profile, "", nil
+	return a.Profile, nil, "", nil
 }
 
 // scanClaudeProcesses lists running Claude Code processes, or says why it

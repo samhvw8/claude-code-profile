@@ -214,7 +214,17 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 					cmdArgs = withProfileMCP(paths, bound, cmdArgs)
 				}
 				execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
-				execCmd.Env = profile.WithEnv(os.Environ(), "CLAUDE_CONFIG_DIR="+dir)
+				execCmd.Env = profile.WithEnv(withoutEnv(os.Environ(), oauthTokenEnv), "CLAUDE_CONFIG_DIR="+dir)
+				return execCmd, release, nil
+			}
+		}
+		// A session started as a token run keeps it: its token-run folder
+		// and the token it already has in its environment.
+		if harness == profile.HarnessClaude {
+			if _, prof, ok := currentTokenRunDir(paths); ok {
+				cmdArgs = withProfileMCP(paths, prof, cmdArgs)
+				execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
+				execCmd.Env = os.Environ()
 				return execCmd, release, nil
 			}
 		}
@@ -241,7 +251,7 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 			}
 		}
 	}
-	account, release, err := chooseRunAccount(paths, profileName, ra.account, ra.relink, harness)
+	account, pooledToken, release, err := chooseRunAccount(paths, profileName, ra.account, ra.relink, harness)
 	pooledLock := pool != "" && harness == profile.HarnessClaude && err == nil
 	if ra.orProfile && errors.Is(err, errNoUsableAccount) {
 		if ra.plainFallback {
@@ -312,22 +322,38 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 	}
 
 	var configDir string
-	if pooledLock {
+	var tr *tokenRun
+	switch {
+	case pooledLock && pooledToken != nil:
+		// The pooled pick holds this account's lock and built its token run.
+		tr, configDir = pooledToken, pooledToken.dir
+	case pooledLock:
 		// The pooled pick holds this account's lock and has linked it.
 		configDir, err = filepath.Abs(paths.AccountDir(account))
-	} else {
+	case account != "" && !isAuto && !ra.relink:
+		configDir, tr, release, err = namedClaudeRunDir(paths, profileName, account)
+	default:
 		configDir, release, err = lockedActivationDir(paths, profileName, account, ra.accountSet, ra.relink)
 	}
 	if err != nil {
 		return nil, release, err
 	}
+	env := os.Environ()
 	if account != "" {
-		markAccountUsed(configDir)
-		reportAccountOnlyMCP(paths, profileName, account, configDir)
+		// An inherited token (a session started as a token run, or a
+		// shell export) would override the account's login.
+		env = withoutEnv(env, oauthTokenEnv)
+		if tr != nil {
+			markAccountUsed(paths.AccountDir(account))
+			env = profile.WithEnv(env, oauthTokenEnv+"="+tr.token)
+		} else {
+			markAccountUsed(configDir)
+			reportAccountOnlyMCP(paths, profileName, account, configDir)
+		}
 	}
 	cmdArgs = withProfileMCP(paths, profileName, cmdArgs)
 	execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
-	execCmd.Env = profile.WithEnv(os.Environ(), "CLAUDE_CONFIG_DIR="+configDir)
+	execCmd.Env = profile.WithEnv(env, "CLAUDE_CONFIG_DIR="+configDir)
 	return execCmd, release, nil
 }
 

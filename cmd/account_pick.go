@@ -222,6 +222,24 @@ func currentAccountDir(paths *config.Paths) string {
 	return dir
 }
 
+// currentTokenRunDir returns CLAUDE_CONFIG_DIR and its profile when the
+// process is inside an active token-run session (CLAUDE_CONFIG_DIR is an
+// existing token-run folder and CLAUDE_CODE_OAUTH_TOKEN is set).
+func currentTokenRunDir(paths *config.Paths) (string, string, bool) {
+	dir := os.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" || os.Getenv(oauthTokenEnv) == "" {
+		return "", "", false
+	}
+	_, prof, ok := profile.TokenRunInfo(paths, dir)
+	if !ok {
+		return "", "", false
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", "", false
+	}
+	return dir, prof, true
+}
+
 // markAccountUsed records that an account was started, for the
 // least-recently-used fallback of --account auto. A failure only warns.
 func markAccountUsed(dir string) {

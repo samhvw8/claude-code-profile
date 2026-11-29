@@ -151,8 +151,12 @@ func validateAccountRule(paths *config.Paths, profileName, rule string) error {
 // environment unchanged: no ccp profile, no rule, or a rule that no longer
 // holds (said on stderr, never silently).
 func applyProfileRule(paths *config.Paths, ra runArgs) (_ runArgs, plain bool) {
-	// A session already on an account (a child of it): keep that account.
+	// A session already on an account (or a token run): keep that session.
 	if currentAccountDir(paths) != "" {
+		ra.account, ra.accountSet, ra.orProfile, ra.plainFallback = profile.AutoAccount, true, true, true
+		return ra, false
+	}
+	if _, _, ok := currentTokenRunDir(paths); ok {
 		ra.account, ra.accountSet, ra.orProfile, ra.plainFallback = profile.AutoAccount, true, true, true
 		return ra, false
 	}

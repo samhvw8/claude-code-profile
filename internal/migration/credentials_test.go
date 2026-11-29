@@ -3,8 +3,41 @@ package migration
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
+
+// A stdin-only store writes a short secret through "security -i" and refuses
+// a long one instead of passing it in argv.
+func TestKeychainStore_StdinOnlyRefusesArgv(t *testing.T) {
+	var calls [][]string
+	var stdins []string
+	k := &KeychainStore{stdinOnly: true, run: func(stdin, _ string, args ...string) (string, string, int, error) {
+		calls = append(calls, args)
+		stdins = append(stdins, stdin)
+		return "", "", 0, nil
+	}}
+	short := []byte("sk-ant-oat01-" + strings.Repeat("x", 100))
+	if err := k.Set("ccp-account-token-c1", "ccp", short); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 || !slices.Equal(calls[0], []string{"-i"}) || !strings.Contains(stdins[0], "-X ") {
+		t.Fatalf("short write: %v", calls)
+	}
+	long := []byte(strings.Repeat("y", 3000))
+	err := k.Set("ccp-account-token-c1", "ccp", long)
+	if err == nil || !strings.Contains(err.Error(), "refusing to pass it in argv") {
+		t.Fatalf("long write: %v", err)
+	}
+	if strings.Contains(err.Error(), "yyyy") || len(calls) != 1 {
+		t.Errorf("long write ran security or echoed the secret: %v %v", calls, err)
+	}
+	// The plain store still falls back to argv, as Claude Code does.
+	k.stdinOnly = false
+	if err := k.Set("svc", "ccp", long); err != nil || len(calls) != 2 || calls[1][0] != "add-generic-password" {
+		t.Errorf("plain long write: %v %v", calls, err)
+	}
+}
 
 func TestKeychainStore_ExistsAttributeOnly(t *testing.T) {
 	var gotArgs []string
@@ -114,5 +147,36 @@ attributes:
 	}
 	if _, err := k.ListServices("Claude Code-credentials-"); err == nil {
 		t.Error("expected error on non-zero dump-keychain exit")
+	}
+}
+
+func TestKeychainStore_StdinOnlyExactAccount(t *testing.T) {
+	var calls [][]string
+	k := NewStdinOnlyKeychainStore("ccp")
+	k.run = func(_ string, _ string, args ...string) (string, string, int, error) {
+		calls = append(calls, slices.Clone(args))
+		return "", "not found", keychainNotFound, nil
+	}
+	if _, _, found, err := k.Get("ccp-account-token-c1"); err != nil || found {
+		t.Fatalf("Get = found=%v err=%v; want false, nil", found, err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("Get made %d security calls (%v); want 1 with no fallback", len(calls), calls)
+	}
+	wantGet := []string{"find-generic-password", "-g", "-a", "ccp", "-s", "ccp-account-token-c1"}
+	if !slices.Equal(calls[0], wantGet) {
+		t.Errorf("Get args = %v, want %v", calls[0], wantGet)
+	}
+
+	calls = nil
+	if warn, err := k.Delete("ccp-account-token-c1", "ccp"); err != nil || warn != "" {
+		t.Fatalf("Delete = %q, %v; want empty, nil", warn, err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("Delete made %d security calls (%v); want 1 (must not call Get on not-found)", len(calls), calls)
+	}
+	wantDel := []string{"delete-generic-password", "-s", "ccp-account-token-c1", "-a", "ccp"}
+	if !slices.Equal(calls[0], wantDel) {
+		t.Errorf("Delete args = %v, want %v", calls[0], wantDel)
 	}
 }

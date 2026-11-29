@@ -54,7 +54,7 @@ func printAccounts(statuses []accountusage.Status) {
 	now := time.Now()
 	fmt.Println("--- Accounts ---")
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "  ACCOUNT\tHARNESS\tPROFILE\tPOOL\tEMAIL\t5H\t7D\tMODEL WEEK\tAS OF\tLAST USED")
+	fmt.Fprintln(w, "  ACCOUNT\tHARNESS\tPROFILE\tPOOL\tEMAIL\t5H\t7D\tMODEL WEEK\tAS OF\tLAST USED\tTOKEN")
 	for _, s := range statuses {
 		harness := profile.DefaultHarness(s.Harness)
 		prof, email, five, week, scoped, asOf, last := s.Profile, s.Email, "-", "-", "-", "-", "never"
@@ -85,7 +85,7 @@ func printAccounts(statuses []accountusage.Status) {
 		if !s.LastUsed.IsZero() {
 			last = accountusage.Ago(now, s.LastUsed)
 		}
-		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, harness, prof, pool, email, five, week, scoped, asOf, last)
+		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, harness, prof, pool, email, five, week, scoped, asOf, last, tokenState(accountTokenCreated(s.Dir), now))
 	}
 	w.Flush()
 	agy := false
@@ -148,7 +148,18 @@ type accountStatusJSON struct {
 	SevenDay *float64 `json:"seven_day_percent,omitempty"`
 	AsOf     string   `json:"usage_as_of,omitempty"`
 	LastUsed string   `json:"last_used,omitempty"`
-	Note     string   `json:"note,omitempty"`
+	// Token is the account token's state: "expires <day>", "expired <day>"
+	// or "invalid"; absent when the account has none.
+	Token string `json:"token,omitempty"`
+	Note  string `json:"note,omitempty"`
+}
+
+// accountTokenCreated returns the token_created day of the account folder
+// dir, "" when none or unreadable. It reads the binding only, never the
+// secret store.
+func accountTokenCreated(dir string) string {
+	b := profile.ReadAccountDir(dir)
+	return b.TokenCreated
 }
 
 func accountJSON(statuses []accountusage.Status) []accountStatusJSON {
@@ -168,6 +179,9 @@ func accountJSON(statuses []accountusage.Status) []accountStatusJSON {
 		}
 		if !s.LastUsed.IsZero() {
 			j.LastUsed = s.LastUsed.Format(time.RFC3339)
+		}
+		if st := tokenState(accountTokenCreated(s.Dir), now); st != "-" {
+			j.Token = st
 		}
 		out[i] = j
 	}

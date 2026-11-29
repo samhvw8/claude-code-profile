@@ -162,6 +162,13 @@ func (p *Paths) HarnessesDir() string {
 	return filepath.Join(p.CcpDir, "harnesses")
 }
 
+// TokenRunsDir returns the directory holding token-run folders
+// (~/.ccp/state/token-runs/<account>/<profile>): the CLAUDE_CONFIG_DIR of an
+// account run with its token on a profile it is not linked to.
+func (p *Paths) TokenRunsDir() string {
+	return filepath.Join(p.CcpDir, "state", "token-runs")
+}
+
 // HarnessStateDir returns the directory holding per-harness sync state (~/.ccp/state/harnesses).
 func (p *Paths) HarnessStateDir() string {
 	return filepath.Join(p.CcpDir, "state", "harnesses")

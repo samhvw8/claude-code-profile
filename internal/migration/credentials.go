@@ -213,11 +213,24 @@ const maxKeychainDeletes = 10
 // secret never appears in argv: writes go through "security -i" on stdin.
 type KeychainStore struct {
 	run  commandRunner
-	user string // the account Claude Code writes its items under
+	user string // the account Claude Code writes its items under (or the exact account when exactAccount is true)
+	// stdinOnly refuses a write too long for "security -i" instead of
+	// passing the secret in argv.
+	stdinOnly bool
+	// exactAccount restricts Get and Delete to user only, with no fallback
+	// to other Keychain accounts.
+	exactAccount bool
 }
 
 // NewKeychainStore returns a store backed by /usr/bin/security.
 func NewKeychainStore() *KeychainStore { return &KeychainStore{run: execRunner, user: currentUser()} }
+
+// NewStdinOnlyKeychainStore is NewKeychainStore for ccp's own secrets: a
+// write that does not fit "security -i" fails instead of going through argv,
+// and Get/Delete target acct only with no fallback to other Keychain accounts.
+func NewStdinOnlyKeychainStore(acct string) *KeychainStore {
+	return &KeychainStore{run: execRunner, user: acct, stdinOnly: true, exactAccount: true}
+}
 
 // currentUser is the login name Claude Code uses as the Keychain account.
 func currentUser() string {
@@ -229,8 +242,15 @@ func currentUser() string {
 
 // Get reads the item of service the way Claude Code does: the one under the
 // current user first, then, only if there is none, the first item of service
-// under any account (reported in acct).
+// under any account (reported in acct). When exactAccount is set, Get queries
+// k.user only and never falls back to another account.
 func (k *KeychainStore) Get(service string) ([]byte, string, bool, error) {
+	if k.exactAccount {
+		if k.user == "" {
+			return nil, "", false, errors.New("exact-account Keychain store requires an account name")
+		}
+		return k.find(service, "-a", k.user)
+	}
 	if k.user != "" {
 		secret, acct, found, err := k.find(service, "-a", k.user)
 		if err != nil || found {
@@ -308,6 +328,9 @@ func (k *KeychainStore) Set(service, acct string, secret []byte) error {
 	var out, errOut string
 	var code int
 	var err error
+	if len(line) > maxSecurityLine && k.stdinOnly {
+		return fmt.Errorf("secret for %q is too long for security -i (%d bytes); refusing to pass it in argv", service, len(secret))
+	}
 	if len(line) > maxSecurityLine {
 		out, errOut, code, err = k.run("", securityBin, "add-generic-password", "-U", "-a", acct, "-s", service, "-X", hexSecret)
 	} else {
@@ -340,6 +363,9 @@ func (k *KeychainStore) Delete(service, acct string) (string, error) {
 			return "", err
 		}
 		if code == keychainNotFound {
+			if k.exactAccount {
+				return "", nil
+			}
 			_, other, found, err := k.Get(service)
 			if err != nil || !found {
 				return "", err

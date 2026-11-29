@@ -182,6 +182,10 @@ func TestFindOrphanKeychainLogins(t *testing.T) {
 	os.MkdirAll(extGt2, 0755)
 	os.Symlink(extGt2, paths.AccountDir("ca2"))
 
+	// Token-run folder for account 'ca1' on profile 'default'.
+	tokenRunDir := filepath.Join(paths.TokenRunsDir(), "ca1", "default")
+	os.MkdirAll(tokenRunDir, 0700)
+
 	// Unrelated CLAUDE_CONFIG_DIR outside ccp.
 	orphanSvc := "Claude Code-credentials-" + migration.ConfigDirHash(filepath.Join(root, "some-worktree"))
 	orphanSvc2 := "Claude Code-credentials-12345678"
@@ -197,6 +201,7 @@ func TestFindOrphanKeychainLogins(t *testing.T) {
 		"Claude Code-credentials-" + migration.ConfigDirHash(gt1Dir),
 		"Claude Code-credentials-" + migration.ConfigDirHash(paths.AccountDir("ca2")),
 		"Claude Code-credentials-" + migration.ConfigDirHash(extGt2),
+		"Claude Code-credentials-" + migration.ConfigDirHash(tokenRunDir),
 		"Claude Code-credentials-nothexzz",
 		orphanSvc,
 		orphanSvc2,
