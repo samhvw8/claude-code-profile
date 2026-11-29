@@ -20,6 +20,7 @@ Account gets a visible command:
 | `ccp account` / `ccp account list [--json]` | Every account with its profile, email, 5-hour and weekly use, model-scoped weeks, age of the read and last use. With none, it prints how to add one. |
 | `ccp account add <name> [<profile>] [--pool <p>]` | Creates the account folder for a profile (default: the current one). It starts logged out; `ccp run --account <name>` then `/login` logs it in once. An existing account is refused. |
 | `ccp account remove <name> [--all] [--force]` (2026-11-24) | Deletes the account's login, or with `--all` the login and its data ([Remove](#remove-added-2026-11-24)). |
+| `ccp account token <name> [--clear]` (2026-11-28) | Stores or deletes a Claude account's `claude setup-token` token, used only to run it on a profile it is not linked to ([account tokens](/decisions/account-tokens.md)). |
 | `ccp account pool <name> <pool>\|--clear` (2026-11-23) | Sets or clears an existing account's pool ([account pools](/decisions/account-pools.md)). A subcommand, not a flag on `add`, because `add` refuses an account that already exists. |
 
 Everything else in [accounts are an option of Activation](/decisions/accounts-as-activation-option.md)

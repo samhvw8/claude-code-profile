@@ -1,6 +1,6 @@
 ---
 name: ccp
-description: "Use and manage ccp — the Claude Code Profile Manager. Use when: switching profiles, creating profiles, installing skills from sources, managing hub items, linking/unlinking items, setting up ccp for the first time, activating profiles per-project. Actions: switch, create, install, link, unlink, init, find, list, update profiles and hub items. Keywords: ccp use, ccp init, profile switch, hub link, source add, install skill, settings template, find skills, profile create. Also: Claude accounts and account pools — add a Claude account or login, several accounts or seats for one client or workspace, share seats across profiles with a pool, auto-pick the account with the most limit left, load-balance logins, ccp account, ccp account pool, --account auto, --account auto:<pool>, ccp account use, ccp use --accounts [--pool] (deprecated), move or remove an account, make plain claude use an account by default. Also: project-only skills — link a team or private repo's skills into one project for this machine only, ccp project install --link, a project ccp.toml, ccp project update. Casual triggers: 'add another Claude account', 'my company gave me more accounts', 'which account has limit left', 'switch to my dev profile', 'install a skill', 'set up ccp', 'find skills on github', 'which profile am I using', 'add this skill to my profile', 'add these skills only to this project', 'link my company repo's skills into this repo', 'how do I use ccp'."
+description: "Use and manage ccp — the Claude Code Profile Manager. Use when: switching profiles, creating profiles, installing skills from sources, managing hub items, linking/unlinking items, setting up ccp for the first time, activating profiles per-project. Actions: switch, create, install, link, unlink, init, find, list, update profiles and hub items. Keywords: ccp use, ccp init, profile switch, hub link, source add, install skill, settings template, find skills, profile create. Also: Claude accounts and account pools — add a Claude account or login, several accounts or seats for one client or workspace, share seats across profiles with a pool, auto-pick the account with the most limit left, load-balance logins, ccp account, ccp account pool, ccp account token (setup-token, run one login on two profiles at once, avoid --relink), --account auto, --account auto:<pool>, ccp account use, ccp use --accounts [--pool] (deprecated), move or remove an account, make plain claude use an account by default. Also: project-only skills — link a team or private repo's skills into one project for this machine only, ccp project install --link, a project ccp.toml, ccp project update. Casual triggers: 'add another Claude account', 'my company gave me more accounts', 'which account has limit left', 'switch to my dev profile', 'install a skill', 'set up ccp', 'find skills on github', 'which profile am I using', 'add this skill to my profile', 'add these skills only to this project', 'link my company repo's skills into this repo', 'how do I use ccp'."
 ---
 
 # ccp — Claude Code Profile Manager
@@ -251,9 +251,10 @@ Rules that shape every recipe:
 - Claude Code keeps one login per config folder (the Keychain entry is keyed by the folder path;
   on Linux it is `<folder>/.credentials.json`). A login cannot be copied or shared between
   folders, so each account folder needs its own `/login` once.
-- A Claude account is linked to one profile at a time. To use one seat from several profiles,
-  put it in a pool and start it with `--account auto:<pool>` (it moves when free); or add a
-  second account (another name, the other profile) and log in again.
+- A Claude account is linked to one profile at a time. To use one seat from several profiles:
+  store a token on it (`ccp account token`, below) and `ccp run` uses that token on any other
+  profile, even while a session runs on the linked one; or put it in a pool and start it with
+  `--account auto:<pool>` (it moves when free); or add a second account and log in again.
 - `/login` approves with the claude.ai account signed in to the browser. To log in a
   **different** account, sign out of claude.ai first, or open the login URL Claude Code shows in
   an Incognito window. Otherwise every account gets the same login.
@@ -261,7 +262,7 @@ Rules that shape every recipe:
 ### See the accounts
 
 ```bash
-ccp account          # every account (HARNESS, PROFILE, POOL, usage; agy shows no usage) + read-only "Other logins (not accounts)" (Claude global/profile)
+ccp account          # every account (HARNESS, PROFILE, POOL, TOKEN, usage; agy shows no usage) + read-only "Other logins (not accounts)" (Claude global/profile)
 ccp account --json   # managed accounts only, for scripts
 ccp status           # also lists managed accounts
 ```
@@ -283,6 +284,31 @@ ccp account remove ca4 --all                   # delete the login, the account f
 ccp account remove ca4 --force                 # no question (needed without a terminal, and with --json); never skips the running-session check
 ccp account                                    # check: shows HARNESS, PROFILE, POOL, email, and usage
 ```
+
+### Run one account on several profiles at once (`ccp account token`)
+
+A Claude account can also hold a `claude setup-token` token (valid 1 year, model requests only).
+`ccp run <profile> --account <name>` on a profile the account is **not** linked to then runs with
+that token in a token-run folder (`~/.ccp/state/token-runs/<name>/<profile>/`) instead of
+refusing with "close its Claude sessions, then rerun with --relink". The folder login stays: it
+still reads usage and runs the linked profile with claude.ai connectors.
+
+```bash
+claude setup-token                 # signed in to the SAME claude.ai account in the browser; copy the token
+ccp account token ca1              # paste it at the hidden prompt (or pipe it on stdin; never an argument)
+ccp run acme --account ca1         # ca1 is linked to companyA: runs on acme with its token
+ccp account token ca1 --clear      # delete the token
+```
+
+- Token runs have **no claude.ai connectors** and no Remote Control (the token lacks those scopes);
+  MCP servers from the profile's `mcp.json` still load. `/status` may show another login.
+- ccp warns 14 days before the token's 365 days run out, and refuses an expired one. Create a new
+  token and store it again.
+- Pools: a member busy on another profile runs as a token run when it has a valid token.
+- `ccp env` and `ccp session` never use tokens. Every account run drops an inherited
+  `CLAUDE_CODE_OAUTH_TOKEN`, so the account's own login (or its stored token) wins.
+- macOS keeps the token in the Keychain (`ccp-account-token-<name>`); Linux in
+  `<account folder>/.ccp-token` (0600). `ccp account remove` deletes it.
 
 Pick short names that say the profile (`ca1`, `acme1`). `auto` is reserved. `ccp env`, `ccp session`,
 and `ccp account use` are Claude-only; start `agy` accounts with `ccp run`.

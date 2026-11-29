@@ -4,7 +4,7 @@ title: "Accounts are an option of Activation"
 description: "One profile can run under several Claude logins through account folders, chosen with --account (or --account auto, the one with the most plan limit left); ccp migrate --accounts moves existing logins. Supersedes the per-profile API key decision."
 tags: [decision, activation, accounts]
 decided: 2026-11-17
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-23T07:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T01:00:00Z }
 ---
 
 # Decision
@@ -33,10 +33,13 @@ need three copies of the same profile and would have to keep them in sync by han
 
 `profile.LinkAccount` prepares the folder each time it is used:
 
-- `.ccp-account.toml` records the profile the account is linked to (and its optional pool). Linking it to another
+- `.ccp-account.toml` records the profile the account is linked to (and its optional pool and
+  `token_created`). Linking it to another
   profile fails unless `--relink` is given (or a pooled `ccp run` finds no session on it, see
   [account pools](/decisions/account-pools.md)): a running Claude session would see its files change
-  under it. Crashing beats corrupting.
+  under it. Crashing beats corrupting. Since 2026-11-28 `ccp run` can instead run an account with a
+  stored token on another profile without relinking ([account tokens](/decisions/account-tokens.md));
+  the same entry-linking code (`linkProfileEntries`) builds that token-run folder.
 - The bound profile must be a single path segment, not `shared` and not empty.
 - `.claude.json` is the account's own. It is seeded once from the profile's state (`~/.claude.json`
   when `~/.claude` resolves to the profile, else `<profile>/.claude.json`) without

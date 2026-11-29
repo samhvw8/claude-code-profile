@@ -47,7 +47,8 @@ sources:
 │       │   └── installed_plugins.json   # Per profile
 │       └── tasks/ todos/ … → shared/
 ├── accounts/<name>/            # Account folder: a CLAUDE_CONFIG_DIR with its own login (--account)
-│   ├── .ccp-account.toml       # profile = "<linked profile>", optional harness, pool, migrated_from
+│   ├── .ccp-account.toml       # profile = "<linked profile>", optional harness, pool, migrated_from, token_created
+│   ├── .ccp-token              # Account token (0600), only where there is no Keychain (macOS: Keychain item ccp-account-token-<name>)
 │   ├── .claude.json            # Own state and oauthAccount; seeded once, never overwritten
 │   ├── .ccp-usage.json         # Last plan-usage read (and last failed try), for --account auto
 │   ├── .ccp-last-used          # Touched when ccp starts the account (least-recently-used fallback)
@@ -59,6 +60,7 @@ sources:
 │   ├── project-links.toml      # Project roots with ccp project install --link links; machine-local
 │   ├── settings/<profile>.json  # What ccp last wrote to each settings.json; machine-local
 │   ├── agy-settings/<account>.json     # Session settings for an agy account run (main agy settings + the account's list items), passed with --settings
+│   ├── token-runs/<account>/<profile>/  # Token-run folder: CLAUDE_CONFIG_DIR of an account run with its token on another profile (own .claude.json, links to the profile; no binding, no secret)
 │   └── usage/<key>.json         # Cached usage of unmanaged logins (0600, 5m window); machine-local
 └── ccp.toml                    # Config + installed sources
 

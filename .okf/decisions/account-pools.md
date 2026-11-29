@@ -4,7 +4,7 @@ title: "Account pools: auto:<pool> picks across profiles"
 description: "2026-11-23: An account may name one pool; --account auto:<pool> picks the pool's freest account whatever profile it is linked to. ccp run relinks a free Claude account (process scan plus a flock); env and session never relink; agy accounts run on any profile."
 tags: [decision, accounts, activation, pools]
 decided: 2026-11-23
-generated: { by: claude-code/claude-fable-5-2, at: 2026-11-24T10:10:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T01:00:00Z }
 ---
 
 # Decision
@@ -40,7 +40,9 @@ example, several values), not adds a field beside it.
   The scan is the one `migrate --accounts` uses (`migration.NewProcessLister`: sysctl on macOS,
   `/proc` on Linux). It fails closed: no lister, a failed scan, or any process whose environment
   cannot be read make every cross-profile member busy. Busy members are dropped before the usage
-  read.
+  read, unless they hold an unexpired token (2026-11-28): such a member stays a candidate and, if
+  picked while still busy, runs as a token run without a relink, its pick line saying `token run`
+  ([account tokens](/decisions/account-tokens.md)). An idle member still relinks.
 - **Race safety.** The pick takes an exclusive `flock` on `<account>/.ccp-relink.lock`, re-reads
   the binding and re-scans under it, relinks with `LinkAccount(relink=true)` when needed, starts
   the process, then releases the lock and waits. The lock file is opened close-on-exec, so the

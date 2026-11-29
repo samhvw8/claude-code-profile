@@ -53,7 +53,10 @@ ccp session default --account work2                # a shell as work2
 `~/.ccp/accounts/<name>/` holds `.ccp-account.toml` (the linked profile), its own `.claude.json`
 (seeded once without `oauthAccount`), and absolute symlinks to every other profile entry. The
 first `claude` run in a new account asks for `/login`. A Claude account is linked to one profile at a
-time; `--relink` moves it, after its sessions are closed. An account may also name one pool:
+time; `--relink` moves it, after its sessions are closed. With a token stored by `ccp account token
+<name>`, `ccp run <other> --account <name>` runs it on another profile without a relink: `CLAUDE_CONFIG_DIR`
+is `~/.ccp/state/token-runs/<name>/<other>` and `CLAUDE_CODE_OAUTH_TOKEN` carries the token, with no
+claude.ai connectors ([account tokens](/decisions/account-tokens.md)); `env` and `session` never do this. An account may also name one pool:
 `ccp run --account auto:<pool>` picks the pool's freest account from any profile and relinks a
 Claude account only while no Claude Code process runs on it ([account pools](/decisions/account-pools.md)). `ccp which` prints
 `<profile> (account <name>, from CLAUDE_CONFIG_DIR)`. Rationale and details:
