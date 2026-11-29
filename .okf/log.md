@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-11-28
+* **Update**: [agy accounts](/decisions/agy-accounts-file-token-mode.md#no-agy-usage-reads-2026-11-28) — ccp no longer runs `agy -p /usage` (agy accounts and the plain agy login), as Orca did in stablyai/orca PR #50137. Reason: in google-antigravity/antigravity-cli issue #1045 an ACP client reports Google said read-only `agy -p /usage` calls from outside clients are not supported under consumer plans (discuss.ai.google.dev thread 203283), with reports of accounts being flagged; `agy acp` has no quota. agy accounts are picked by least recent use, an old `.ccp-usage.json` is ignored, lists show one "no usage read for agy" line, and Other logins drops plain agy. Updated [account concept](/decisions/account-concept.md), [agy integration](/features/agy.md), [command flags](/cli/command-flags.md), the decisions index and `skills/ccp/SKILL.md`. Tests: `internal/accountusage/accountusage_test.go`, `cmd/agy_pick_test.go`.
+
 ## 2026-11-26
 * **Update**: README and `skills/ccp/SKILL.md`: playbooks for making the personal login the default account (`migrate --accounts` from a plain terminal, `account use default`, the PATH entry, `claude auth status`) and for another machine sharing `profile.toml` (upgrade ccp before pulling); the global default account is the global profile's rule; three troubleshooting rows (logged out after migrate, a rule naming a missing account, the `account` line dropped by an older ccp). See [account rule](/decisions/profile-account-rule.md).
 * **Update**: Released v0.62.0: [release history](/product/release-history.md), version in `CLAUDE.md` and `.claude-plugin/plugin.json`.

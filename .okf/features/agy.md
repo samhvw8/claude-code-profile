@@ -4,7 +4,7 @@ title: "agy (Antigravity CLI) integration"
 description: "Mirroring a profile into Antigravity CLI's ~/.gemini/config: context link, GEMINI.md style, converted rules and agents, skill links, ownership, and following."
 resource: internal/profile/agy.go
 tags: [feature, integration, agy]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-11-24T05:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-11-29T03:40:00Z }
 sources:
   - id: agy-loader-tests
     resource: "Hands-on tests of agy v1.5.6's global config loading (orchestrator session, 2026-11-12)"
@@ -87,7 +87,7 @@ agy data folder `~/.gemini/antigravity-cli-ccp-<name>/`. `ccp run --account <nam
 and `SSH_CLIENT="ccp 0 0"` (on any profile; the bound one is only the default, `--relink` changes it) so `agy` uses file-based token storage instead of the shared Keychain,
 refreshes `~/.gemini/antigravity-cli-ccp-<name>/settings.json` from main while keeping extra list
 items (`permissions.{allow,deny,ask}`, `trustedWorkspaces`), and leaves `CLAUDE_CONFIG_DIR` on the
-profile folder. Quota is read via `agy -p /usage --output-format json`. Rationale and limits:
+profile folder. ccp reads no agy quota (since 2026-11-28); `--account auto` picks agy accounts by least recent use. Rationale and limits:
 [agy accounts decision](/decisions/agy-accounts-file-token-mode.md).
 
 [^agy-loader-tests]: agy v1.5.6 loads `AGENTS.md`/`GEMINI.md` always-on without frontmatter, `rules/*.md` only with `trigger` frontmatter, `skills/<name>/SKILL.md` with a non-empty description, and `agents/<name>.md` with `name`, `description`, `tools`, `subagent`, `mainAgent`, `model`.

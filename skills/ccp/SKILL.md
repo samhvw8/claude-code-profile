@@ -259,7 +259,7 @@ Rules that shape every recipe:
 ### See the accounts
 
 ```bash
-ccp account          # every account (HARNESS, PROFILE, POOL, usage) + read-only "Other logins (not accounts)" (Claude global/profile, macOS plain agy)
+ccp account          # every account (HARNESS, PROFILE, POOL, usage; agy shows no usage) + read-only "Other logins (not accounts)" (Claude global/profile)
 ccp account --json   # managed accounts only, for scripts
 ccp status           # also lists managed accounts
 ```
@@ -343,7 +343,7 @@ Everything after `--` is the command. When the first word after `--` starts with
 
 ### How auto picks
 
-1. Usage comes from Claude's usage endpoint (or `agy -p /usage` for `agy` accounts), cached 5 minutes
+1. Usage comes from Claude's usage endpoint, cached 5 minutes (`agy` accounts have no usage read: they go by least recent use)
    in `<account>/.ccp-usage.json` (failures are cached too). ccp never refreshes a token.
 2. Order: accounts under 80% of the 5-hour and 95% of the weekly limit, lowest 5-hour use first
    then lowest weekly; then accounts with unknown usage; then busy ones; then exhausted ones.

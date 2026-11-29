@@ -1,14 +1,23 @@
 ---
 type: Decision
 title: "agy accounts use file-based token storage with --app_data_dir and SSH_CLIENT"
-description: "2026-11-20: Account bindings gain harness = \"agy\" (default claude). Each agy account runs in ~/.gemini/antigravity-cli-ccp-<name>/ with SSH_CLIENT set, merged settings.json, and quota read via agy -p /usage."
+description: "2026-11-20: Account bindings gain harness = \"agy\" (default claude). Each agy account runs in ~/.gemini/antigravity-cli-ccp-<name>/ with SSH_CLIENT set and merged settings.json. Since 2026-11-28 ccp reads no agy usage (agy accounts are picked by least recent use)."
 tags: [decision, agy, accounts, activation]
 decided: 2026-11-20
-generated: { by: claude-code/claude-fable-5-2, at: 2026-11-24T09:00:00Z }
+generated: { by: claude-code/claude-fable-5-2, at: 2026-11-28T16:40:00Z }
 sources:
   - id: agy-auth-re
     resource: research/261119-agy-accounts/agy-auth-re.md
     title: agy 1.5.11–1.5.13 auth and quota reverse engineering and live verification
+  - id: agy-issue-1045
+    resource: https://github.com/google-antigravity/antigravity-cli/issues/1045
+    title: antigravity-cli issue 1045 (an ACP client reports Google's answer on outside /usage calls)
+  - id: google-forum-203283
+    resource: https://discuss.ai.google.dev/t/203283
+    title: Google AI developers forum thread 203283
+  - id: orca-50137
+    resource: https://github.com/stablyai/orca/pull/50137
+    title: Orca PR 50137, which removed its agy usage read
 ---
 
 # Decision
@@ -34,10 +43,31 @@ Account bindings in `.ccp-account.toml` gain `harness = "agy"`; absent means `"c
 - Before each run (and at creation), `~/.gemini/antigravity-cli-ccp-<name>/settings.json` is written
   atomically (`0600`) from `~/.gemini/antigravity-cli/settings.json` while keeping extra account
   items in `permissions.allow`, `permissions.deny`, `permissions.ask`, and `trustedWorkspaces`.
-- Usage (`internal/accountusage`) checks whether `antigravity-oauth-token` exists and is non-empty
-  (without reading it) and runs `agy --app_data_dir=... -p /usage --output-format json` in `$HOME`
-  under a 30s hard timeout, mapping `"Gemini Models"` to `five_hour`/`seven_day` (`(1 - remaining_fraction) * 100`)
-  and other groups' weekly buckets to model-scoped entries.
+- Sign-in (`internal/accountusage`): an agy account counts as signed in when
+  `antigravity-oauth-token` exists and is non-empty; the file is never read and agy is never run.
+  ccp reads **no agy usage** ([below](#no-agy-usage-reads-2026-11-28)).
+
+# No agy usage reads (2026-11-28)
+
+ccp no longer runs `agy -p /usage`, for agy accounts or for the plain agy login. An ACP client
+reports in antigravity-cli issue #1045 that Google said read-only `agy -p /usage` calls from outside
+clients are not supported under consumer plans (Google AI developers forum thread 203283), and there
+are reports of accounts being flagged.[^agy-issue-1045][^google-forum-203283] `agy acp` gives no plan
+quota either, so there is no supported replacement. Orca removed its read the same way
+(stablyai/orca PR #50137).[^orca-50137]
+
+- `--account auto` and `auto:<pool>` rank agy accounts with no usage, so `accountusage.Pick`
+  falls back to the signed-in account ccp started least recently (`.ccp-last-used`). Signed-out
+  ones are never picked, and the "sign in once with 'ccp run --account <name>'" error stays.
+  Harness detection for `auto` is unchanged.
+- An old `.ccp-usage.json` in an agy account folder is ignored, never shown as live usage;
+  `ccp account remove` still deletes it.
+- `ccp account` and `ccp status` show `-` for agy usage and one line `agy accounts: no usage read
+  for agy; picked by least recent use`. The plain agy login is no longer listed under Other logins.
+- Launching agy with `ccp run --account` is unchanged.
+
+Rejected: `agy acp` (no quota in it) and keeping the read behind a flag (it is the call Google
+says is unsupported).
 
 # Any profile (2026-11-23)
 
@@ -81,7 +111,8 @@ change from run to run with the quota, and Claude Code and agy are not interchan
    isolated concurrently; a keyring-mode run in the same `appDataDir` can purge the file token on
    refresh (agy issue #1514).
 5. `agy --app_data_dir=<name> -p "/usage" --output-format json` returns quota groups and buckets in
-   about 3s when signed in, but hangs ignoring `--print-timeout` when signed out.
+   about 3s when signed in, but hangs ignoring `--print-timeout` when signed out. (ccp no longer
+   makes this call, see above.)
 6. `agy` writes `settings.json` via atomic rename, replacing symlinks on first write.
 7. Setting `SSH_CLIENT` does not interfere with `harness-ops` (`termctl` reads no `SSH_*` vars).
 
@@ -103,3 +134,6 @@ change from run to run with the quota, and Claude Code and agy are not interchan
   `/usage` JSON schema); upstream issue `#1610` tracks official multi-account support.
 
 [^agy-auth-re]: `research/261119-agy-accounts/agy-auth-re.md` and live verification on agy 1.5.13.
+[^agy-issue-1045]: https://github.com/google-antigravity/antigravity-cli/issues/1045, as cited in the task brief on 2026-11-28 (not fetched here).
+[^google-forum-203283]: https://discuss.ai.google.dev/t/203283, as cited in issue #1045 (not fetched here).
+[^orca-50137]: https://github.com/stablyai/orca/pull/50137, as cited by the user (not fetched here).
