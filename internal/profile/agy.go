@@ -50,6 +50,17 @@ func AgyOptedIn(paths *config.Paths) bool {
 	return err == nil
 }
 
+// AgySyncedProfile is the profile the last 'ccp agy sync' (or follow) mirrored
+// into agy's shared config, or "" when ccp has not synced agy or the state
+// predates this record.
+func AgySyncedProfile(paths *config.Paths) string {
+	state, err := loadCopyState(agyStatePath(paths))
+	if err != nil {
+		return ""
+	}
+	return state.Profile
+}
+
 // AgyResult reports what a sync did, as paths relative to agy's config
 // directory.
 type AgyResult struct {
@@ -161,6 +172,7 @@ func AgySync(paths *config.Paths, p *Profile) (AgyResult, error) {
 	if err != nil {
 		return result, err
 	}
+	state.Profile = p.Name
 	if err := saveCopyState(agyStatePath(paths), state); err != nil {
 		return result, err
 	}

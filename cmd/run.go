@@ -23,7 +23,8 @@ var runCmd = &cobra.Command{
 
 With --account, a Claude account uses ~/.ccp/accounts/<name> as CLAUDE_CONFIG_DIR
 and links everything else to the profile. An agy account (--harness agy) runs
-agy with --app_data_dir=antigravity-cli-ccp-<name> and SSH_CLIENT set while
+agy with --app_data_dir=antigravity-cli-ccp-<name>, SSH_CLIENT and
+AGY_CLI_FORCE_FILE_TOKEN_STORAGE set (the account's own login file) while
 keeping CLAUDE_CONFIG_DIR set to the profile folder; it runs on any profile,
 and its binding only names the profile used when none is given.
 The profile may be left out: a named account runs its own profile, and its
@@ -120,12 +121,18 @@ func commandHarness(cmd0 string) string {
 }
 
 func hasAppDataDirFlag(args []string) bool {
+	return hasAgyFlag(args, "app_data_dir")
+}
+
+// hasAgyFlag reports whether args set the Go-style flag name (-name, --name,
+// with or without =value) before a "--".
+func hasAgyFlag(args []string, name string) bool {
 	for _, a := range args {
 		if a == "--" {
 			break
 		}
-		if a == "--app_data_dir" || a == "-app_data_dir" ||
-			strings.HasPrefix(a, "--app_data_dir=") || strings.HasPrefix(a, "-app_data_dir=") {
+		if a == "--"+name || a == "-"+name ||
+			strings.HasPrefix(a, "--"+name+"=") || strings.HasPrefix(a, "-"+name+"=") {
 			return true
 		}
 	}
@@ -259,6 +266,9 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		if hasAppDataDirFlag(cmdArgs[1:]) {
 			return nil, release, fmt.Errorf("do not pass --app_data_dir with --account; ccp sets it for account %q", account)
 		}
+		if hasAgyFlag(cmdArgs[1:], "settings") {
+			return nil, release, fmt.Errorf("do not pass --settings with --account; ccp passes the main agy settings for account %q (put the keys in ~/.gemini/antigravity-cli/settings.json)", account)
+		}
 		exe, err := exec.LookPath(cmdArgs[0])
 		if err != nil {
 			return nil, release, fmt.Errorf("agy not found on PATH; install Antigravity CLI (agy) first: %w", err)
@@ -280,18 +290,24 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		} else if !profile.NewManager(paths).Exists(profileName) {
 			return nil, release, fmt.Errorf("profile not found: %s", profileName)
 		}
-		if err := profile.SyncAgyAccountSettings(account); err != nil {
+		settingsPath, err := profile.WriteAgySessionSettings(paths, account)
+		if err != nil {
 			return nil, release, err
 		}
+		warnAgyProfileMismatch(paths, profileName)
 		markAccountUsed(paths.AccountDir(account))
 		profileDir := paths.ProfileDir(profileName)
 		if abs, err := filepath.Abs(profileDir); err == nil {
 			profileDir = abs
 		}
-		flagArg, envEntry := profile.AgyLaunch(account)
-		launchArgs := append([]string{flagArg}, cmdArgs[1:]...)
+		flagArg, launchEnv := profile.AgyLaunch(account)
+		launchArgs := []string{flagArg}
+		if settingsPath != "" {
+			launchArgs = append(launchArgs, "--settings="+settingsPath)
+		}
+		launchArgs = append(launchArgs, cmdArgs[1:]...)
 		execCmd := exec.Command(exe, launchArgs...)
-		execCmd.Env = profile.WithEnv(os.Environ(), envEntry, "CLAUDE_CONFIG_DIR="+profileDir)
+		execCmd.Env = profile.WithEnv(os.Environ(), append(launchEnv, "CLAUDE_CONFIG_DIR="+profileDir)...)
 		return execCmd, release, nil
 	}
 

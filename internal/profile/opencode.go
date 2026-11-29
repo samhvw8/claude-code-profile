@@ -44,6 +44,8 @@ func opencodeStatePath(paths *config.Paths) string {
 // state file's existence is that harness's opt-in marker.
 type copyState struct {
 	Files map[string]string `json:"files"`
+	// Profile is the profile the last sync mirrored (agy only).
+	Profile string `json:"profile,omitempty"`
 }
 
 func loadCopyState(path string) (*copyState, error) {

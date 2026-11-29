@@ -188,7 +188,7 @@ func installFakeAgy(t *testing.T, binDir, recordFile string) {
 	if err := os.MkdirAll(binDir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\n{\n  printf 'ARGV=%s\\n' \"$*\"\n  printf 'SSH=%s\\n' \"$SSH_CLIENT\"\n  printf 'CCD=%s\\n' \"$CLAUDE_CONFIG_DIR\"\n} > " + recordFile + "\n"
+	script := "#!/bin/sh\n{\n  printf 'ARGV=%s\\n' \"$*\"\n  printf 'SSH=%s\\n' \"$SSH_CLIENT\"\n  printf 'FORCE=%s\\n' \"$AGY_CLI_FORCE_FILE_TOKEN_STORAGE\"\n  printf 'CCD=%s\\n' \"$CLAUDE_CONFIG_DIR\"\n} > " + recordFile + "\n"
 	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -219,14 +219,18 @@ func TestRun_AgyAccountsAndAuto(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Named agy account with no '--' defaults to agy, inserts --app_data_dir, sets SSH_CLIENT, keeps CLAUDE_CONFIG_DIR on profile.
+	sessionSettings, _ := profile.AgySessionSettingsPath(paths, "agy1")
+	settingsArg := " --settings=" + sessionSettings
+
+	// 1. Named agy account with no '--' defaults to agy, inserts --app_data_dir and --settings, sets SSH_CLIENT, keeps CLAUDE_CONFIG_DIR on profile.
 	if err := runCcp(t, "run", "--account", "agy1"); err != nil {
 		t.Fatalf("run --account agy1: %v", err)
 	}
 	got, _ := os.ReadFile(record)
 	for _, want := range []string{
-		"ARGV=--app_data_dir=antigravity-cli-ccp-agy1\n",
+		"ARGV=--app_data_dir=antigravity-cli-ccp-agy1" + settingsArg + "\n",
 		"SSH=ccp 0 0\n",
+		"FORCE=1\n",
 		"CCD=" + paths.ProfileDir("work") + "\n",
 	} {
 		if !strings.Contains(string(got), want) {
@@ -237,19 +241,24 @@ func TestRun_AgyAccountsAndAuto(t *testing.T) {
 		t.Errorf(".ccp-last-used not touched: %v", err)
 	}
 
-	// 2. Main settings updates are synced before the next run while keeping account trustedWorkspaces.
-	os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte(`{"theme":"old","trustedWorkspaces":["/acct"]}`), 0600)
+	// 2. Each run merges the main settings with the account's trustedWorkspaces
+	// into ccp's session file; agy's own settings.json is never written.
+	acctSettings := `{"theme":"old","trustedWorkspaces":["/acct"]}`
+	os.WriteFile(filepath.Join(dataDir, "settings.json"), []byte(acctSettings), 0600)
 	os.Remove(record)
 	if err := runCcp(t, "run", "--account", "agy1", "--", "agy", "-p", "hi"); err != nil {
 		t.Fatalf("run --account agy1 -- agy -p hi: %v", err)
 	}
 	got, _ = os.ReadFile(record)
-	if !strings.Contains(string(got), "ARGV=--app_data_dir=antigravity-cli-ccp-agy1 -p hi\n") {
+	if !strings.Contains(string(got), "ARGV=--app_data_dir=antigravity-cli-ccp-agy1"+settingsArg+" -p hi\n") {
 		t.Errorf("flag insertion order wrong:\n%s", got)
 	}
-	merged, _ := os.ReadFile(filepath.Join(dataDir, "settings.json"))
+	merged, _ := os.ReadFile(sessionSettings)
 	if !strings.Contains(string(merged), `"/main"`) || !strings.Contains(string(merged), `"/acct"`) || !strings.Contains(string(merged), `"dark"`) {
-		t.Errorf("settings not refreshed on run:\n%s", merged)
+		t.Errorf("session settings not merged on run:\n%s", merged)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dataDir, "settings.json")); string(data) != acctSettings {
+		t.Errorf("agy's settings.json was written: %s", data)
 	}
 
 	// 3. --account auto -- agy picks agy1 (not ca1).
@@ -258,7 +267,7 @@ func TestRun_AgyAccountsAndAuto(t *testing.T) {
 		t.Fatalf("auto -- agy: %v", err)
 	}
 	got, _ = os.ReadFile(record)
-	if !strings.Contains(string(got), "ARGV=--app_data_dir=antigravity-cli-ccp-agy1 -c\n") {
+	if !strings.Contains(string(got), "ARGV=--app_data_dir=antigravity-cli-ccp-agy1"+settingsArg+" -c\n") {
 		t.Errorf("auto -- agy did not launch agy1:\n%s", got)
 	}
 
@@ -338,9 +347,14 @@ func TestRun_AgyEdgeCases(t *testing.T) {
 		t.Errorf("missing agy account without profile: %v", err)
 	}
 
-	// 2. Passing --app_data_dir after -- agy is refused.
+	// 2. Passing --app_data_dir or --settings after -- agy is refused.
 	if err := runCcp(t, "run", "--account", "agy1", "--", "agy", "--app_data_dir=antigravity-cli"); err == nil || !strings.Contains(err.Error(), "--app_data_dir") {
 		t.Errorf("override --app_data_dir: %v", err)
+	}
+	for _, flag := range []string{"--settings", "-settings={}", "--settings=/x.json"} {
+		if err := runCcp(t, "run", "--account", "agy1", "--", "agy", flag); err == nil || !strings.Contains(err.Error(), "--settings") {
+			t.Errorf("override %s: %v", flag, err)
+		}
 	}
 
 	// 3. --relink moves agy1 to profile other without creating symlinks, and replaces existing SSH_CLIENT.
@@ -448,6 +462,9 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		}
 		if got := envVal(cmd.Env, "SSH_CLIENT"); got != "ccp 0 0" {
 			t.Errorf("SSH_CLIENT = %q, want %q", got, "ccp 0 0")
+		}
+		if got := envVal(cmd.Env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"); got != "1" {
+			t.Errorf("AGY_CLI_FORCE_FILE_TOKEN_STORAGE = %q, want 1", got)
 		}
 		if got := envVal(cmd.Env, "CLAUDE_CONFIG_DIR"); got != paths.ProfileDir("work") {
 			t.Errorf("CLAUDE_CONFIG_DIR = %q, want %q", got, paths.ProfileDir("work"))

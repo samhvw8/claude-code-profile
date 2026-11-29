@@ -234,6 +234,9 @@ func TestAgySync_WritesLinksAndPrunes(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(dir, "skills", "good", "SKILL.md")); !strings.Contains(string(data), "a good skill") {
 		t.Errorf("skill link does not resolve: %q", data)
 	}
+	if got := AgySyncedProfile(paths); got != "p" {
+		t.Errorf("AgySyncedProfile = %q, want p", got)
+	}
 	if !AgyOptedIn(paths) {
 		t.Error("not opted in after a sync")
 	}

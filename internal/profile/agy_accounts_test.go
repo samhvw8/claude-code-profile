@@ -13,16 +13,19 @@ func TestAgyLaunch_ReturnsBothFlagAndSSH(t *testing.T) {
 	if got := AgyAppDataDirName("work1"); got != "antigravity-cli-ccp-work1" {
 		t.Errorf("AgyAppDataDirName = %q", got)
 	}
-	flagArg, envEntry := AgyLaunch("work1")
+	flagArg, env := AgyLaunch("work1")
 	if flagArg != "--app_data_dir=antigravity-cli-ccp-work1" {
 		t.Errorf("flagArg = %q", flagArg)
 	}
-	if envEntry != "SSH_CLIENT=ccp 0 0" {
-		t.Errorf("envEntry = %q", envEntry)
+	// agy 1.5.16+ ignores SSH_CLIENT while the macOS Keychain is unlocked, so
+	// the force variable must always travel with it.
+	want := []string{"SSH_CLIENT=ccp 0 0", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1"}
+	if !slices.Equal(env, want) {
+		t.Errorf("env = %v, want %v", env, want)
 	}
 }
 
-func TestCreateAgyAccount_CreatesBothFoldersAndMergedSettings(t *testing.T) {
+func TestCreateAgyAccount_CreatesBothFoldersAndNoAgySettings(t *testing.T) {
 	paths := accountTestPaths(t, "work")
 	home := filepath.Dir(paths.GlobalClaudeDir)
 	t.Setenv("HOME", home)
@@ -66,22 +69,16 @@ func TestCreateAgyAccount_CreatesBothFoldersAndMergedSettings(t *testing.T) {
 		}
 	}
 
-	// Merged settings.json exists with mode 0600 inside ~/.gemini/antigravity-cli-ccp-agy1/.
+	// ccp writes no settings.json into agy's data dir: agy owns that file.
 	dataDir, err := AgyAccountDataDir("agy1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	settingsPath := filepath.Join(dataDir, "settings.json")
-	info, err := os.Lstat(settingsPath)
-	if err != nil {
-		t.Fatalf("settings.json missing: %v", err)
+	if info, err := os.Stat(dataDir); err != nil || !info.IsDir() {
+		t.Fatalf("agy data dir missing: %v", err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0600 {
-		t.Errorf("settings.json mode = %v, symlink=%v", info.Mode().Perm(), info.Mode()&os.ModeSymlink != 0)
-	}
-	got := readJSON(t, settingsPath)
-	if got["theme"] != "dark" {
-		t.Errorf("theme = %v", got["theme"])
+	if _, err := os.Lstat(filepath.Join(dataDir, "settings.json")); !os.IsNotExist(err) {
+		t.Errorf("settings.json written into agy's data dir: %v", err)
 	}
 
 	accounts, err := ListAccounts(paths)
@@ -238,49 +235,64 @@ func TestMergeAgySettingsData_MainLacksListsAccountHasThem(t *testing.T) {
 	}
 }
 
-func TestSyncAgyAccountSettings_MissingMainLeavesAccountAloneAndNeverWritesMain(t *testing.T) {
-	home := t.TempDir()
+func TestWriteAgySessionSettings_MergesIntoCcpFileAndNeverWritesAgyFiles(t *testing.T) {
+	paths := accountTestPaths(t, "work")
+	home := filepath.Dir(paths.GlobalClaudeDir)
 	t.Setenv("HOME", home)
 	dataDir, err := AgyAccountDataDir("agy1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	acctPath := filepath.Join(dataDir, "settings.json")
-	orig := `{"trustedWorkspaces":["/mine"]}`
+	orig := `{"theme":"old","trustedWorkspaces":["/mine"]}`
 	writeFile(t, acctPath, orig)
-
-	// Missing main: account file left untouched, main never created.
-	if err := SyncAgyAccountSettings("agy1"); err != nil {
+	sessionPath, err := AgySessionSettingsPath(paths, "agy1")
+	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(acctPath)
-	if err != nil || string(data) != orig {
-		t.Errorf("account settings changed without main: %q %v", data, err)
+	if want := filepath.Join(paths.CcpDir, "state", "agy-settings", "agy1.json"); sessionPath != want {
+		t.Errorf("session path = %q, want %q", sessionPath, want)
+	}
+
+	// Missing main: no session file (a stale one is removed), main never created.
+	writeFile(t, sessionPath, "{}")
+	got, err := WriteAgySessionSettings(paths, "agy1")
+	if err != nil || got != "" {
+		t.Fatalf("WriteAgySessionSettings without main = %q, %v", got, err)
+	}
+	if _, err := os.Stat(sessionPath); !os.IsNotExist(err) {
+		t.Errorf("stale session settings kept: %v", err)
 	}
 	mainPath := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
 	if _, err := os.Stat(mainPath); err == nil {
 		t.Fatal("main settings.json was created")
 	}
 
-	// Present main: merged and written atomically (replacing a symlink), main untouched.
-	mainContent := `{"theme":"dark","trustedWorkspaces":["/main"]}`
+	// Present main: merged with the account's list items into ccp's file.
+	mainContent := `{"$schema":"https://example.invalid/s.json","theme":"dark","trustedWorkspaces":["/main"]}`
 	writeFile(t, mainPath, mainContent)
-	if err := os.Remove(acctPath); err != nil {
-		t.Fatal(err)
+	got, err = WriteAgySessionSettings(paths, "agy1")
+	if err != nil || got != sessionPath {
+		t.Fatalf("WriteAgySessionSettings = %q, %v", got, err)
 	}
-	if err := os.Symlink(mainPath, acctPath); err != nil {
-		t.Fatal(err)
+	info, err := os.Lstat(sessionPath)
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("session settings mode = %v, err = %v", info.Mode().Perm(), err)
 	}
-	if err := SyncAgyAccountSettings("agy1"); err != nil {
-		t.Fatal(err)
+	merged := readJSON(t, sessionPath)
+	// agy's --settings refuses "$schema" as an unknown setting.
+	if _, ok := merged["$schema"]; ok {
+		t.Error("session settings keep $schema")
 	}
-	info, err := os.Lstat(acctPath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm() != 0600 {
-		t.Errorf("synced settings is symlink=%v mode=%v err=%v", info.Mode()&os.ModeSymlink != 0, info.Mode().Perm(), err)
+	if merged["theme"] != "dark" || !slices.Equal(merged["trustedWorkspaces"].([]any), []any{"/main", "/mine"}) {
+		t.Errorf("session settings = %v", merged)
 	}
-	gotMain, _ := os.ReadFile(mainPath)
-	if string(gotMain) != mainContent {
-		t.Errorf("main settings modified: %q", gotMain)
+	// agy's own files are never written.
+	if data, _ := os.ReadFile(acctPath); string(data) != orig {
+		t.Errorf("account settings.json changed: %q", data)
+	}
+	if data, _ := os.ReadFile(mainPath); string(data) != mainContent {
+		t.Errorf("main settings modified: %q", data)
 	}
 }
 
@@ -354,8 +366,8 @@ func TestSyncAndDataDir_RejectInvalidAccountName(t *testing.T) {
 	if _, err := AgyAccountDataDir("../escape"); err == nil {
 		t.Error("AgyAccountDataDir accepted invalid account name")
 	}
-	if err := SyncAgyAccountSettings("../escape"); err == nil {
-		t.Error("SyncAgyAccountSettings accepted invalid account name")
+	if _, err := AgySessionSettingsPath(accountTestPaths(t, "work"), "../escape"); err == nil {
+		t.Error("AgySessionSettingsPath accepted invalid account name")
 	}
 }
 

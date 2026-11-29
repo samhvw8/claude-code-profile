@@ -110,6 +110,26 @@ func reportAgyResult(r profile.AgyResult, verbose bool) {
 	}
 }
 
+// agyProfileMismatch says, for an agy run on profileName, that agy will load
+// another profile's skills, rules and agents: agy reads them only from its
+// shared config, which holds the profile ccp last synced there. It is "" when
+// they match or ccp has no record of a sync.
+func agyProfileMismatch(paths *config.Paths, profileName string) string {
+	synced := profile.AgySyncedProfile(paths)
+	if synced == "" || synced == profileName {
+		return ""
+	}
+	return fmt.Sprintf("ccp: agy loads skills, rules and agents from %s, which holds profile %s, not %s; "+
+		"run 'ccp agy sync %s' to switch it (every agy session sees the change)",
+		profile.AgyConfigDir(), synced, profileName, profileName)
+}
+
+func warnAgyProfileMismatch(paths *config.Paths, profileName string) {
+	if msg := agyProfileMismatch(paths, profileName); msg != "" {
+		fmt.Fprintln(os.Stderr, msg)
+	}
+}
+
 // followAgy re-syncs agy after the given profile changed, when the user has
 // opted in and that profile is the active one. Failures are warnings: the
 // change itself already happened.

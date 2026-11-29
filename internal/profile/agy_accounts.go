@@ -138,12 +138,19 @@ func relinkAgyAccountDir(dir, account, profileName string, existing accountBindi
 	return dir, nil
 }
 
-// AgyLaunch returns the CLI flag and environment variable required to run agy
-// isolated to account's file-based token store. Callers must always apply both
-// together: without SSH_CLIENT agy uses the shared Keychain, and without
-// --app_data_dir a keyring refresh can purge a file token (agy issue #1514).
-func AgyLaunch(account string) (flagArg, envEntry string) {
-	return "--app_data_dir=" + AgyAppDataDirName(account), "SSH_CLIENT=ccp 0 0"
+// AgyForceFileTokenEnv is the agy variable that selects the file-based token
+// store whatever the state of the macOS Keychain.
+const AgyForceFileTokenEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+
+// AgyLaunch returns the CLI flag and the environment entries required to run
+// agy on account's own file-based token store. Callers must always apply all
+// of them together. Since agy 1.5.16, SSH_CLIENT alone no longer selects the
+// file token while the macOS Keychain is unlocked: agy then runs on the shared
+// Keychain login, so the force variable is required. SSH_CLIENT stays for agy
+// before 1.5.16. Without --app_data_dir a keyring refresh can purge a file
+// token (agy issue #1514).
+func AgyLaunch(account string) (flagArg string, env []string) {
+	return "--app_data_dir=" + AgyAppDataDirName(account), []string{"SSH_CLIENT=ccp 0 0", AgyForceFileTokenEnv + "=1"}
 }
 
 // CreateAgyAccount creates ~/.ccp/accounts/<account>/ (with harness = "agy")
@@ -175,9 +182,9 @@ func CreateAgyAccount(paths *config.Paths, account, profileName string) (string,
 	if err != nil {
 		return "", err
 	}
-	// Validate and compute merged settings before creating any folder.
-	merged, hasSettings, err := computeAgySettings(account)
-	if err != nil {
+	// Validate the main settings before creating any folder: every run
+	// merges them into the account's session settings.
+	if _, _, err := computeAgySettings(account); err != nil {
 		return "", err
 	}
 
@@ -209,36 +216,70 @@ func CreateAgyAccount(paths *config.Paths, account, profileName string) (string,
 	if err := writeAccountBinding(dir, accountBinding{Profile: profileName, Harness: HarnessAgy}); err != nil {
 		return "", fmt.Errorf("failed to record account binding: %w", err)
 	}
-	if hasSettings {
-		dst := filepath.Join(dataDir, agySettingsFile)
-		if err := writeFileAtomicMode(dst, merged, 0600); err != nil {
-			return "", fmt.Errorf("failed to write agy settings: %w", err)
-		}
-	}
 	committed = true
 	return dir, nil
 }
 
-// SyncAgyAccountSettings refreshes ~/.gemini/antigravity-cli-ccp-<account>/settings.json
-// from the main ~/.gemini/antigravity-cli/settings.json while preserving the
-// account file's extra items in permissions.{allow,deny,ask} and
-// trustedWorkspaces. If main does not exist, the account file is left alone.
-func SyncAgyAccountSettings(account string) error {
+// AgySessionSettingsPath is the ccp-owned file a run of the agy account passes
+// to agy with --settings: ~/.ccp/state/agy-settings/<account>.json.
+func AgySessionSettingsPath(paths *config.Paths, account string) (string, error) {
 	if err := ValidateAccountName(account); err != nil {
-		return err
+		return "", err
+	}
+	return filepath.Join(paths.CcpDir, "state", "agy-settings", account+".json"), nil
+}
+
+// WriteAgySessionSettings writes the main ~/.gemini/antigravity-cli/settings.json,
+// merged with the account's extra items in permissions.{allow,deny,ask} and
+// trustedWorkspaces, to AgySessionSettingsPath and returns that path. agy reads
+// it with --settings, which applies it for the session and never saves it, so
+// ccp never writes the account's own settings.json (agy owns and rewrites it).
+// Without a main file it removes a stale session file and returns "".
+func WriteAgySessionSettings(paths *config.Paths, account string) (string, error) {
+	path, err := AgySessionSettingsPath(paths, account)
+	if err != nil {
+		return "", err
 	}
 	merged, hasSettings, err := computeAgySettings(account)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !hasSettings {
-		return nil
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return "", nil
 	}
-	dataDir, err := AgyAccountDataDir(account)
+	merged, err = withoutMetaKeys(merged)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return writeFileAtomicMode(filepath.Join(dataDir, agySettingsFile), merged, 0600)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return "", err
+	}
+	if err := writeFileAtomicMode(path, merged, 0600); err != nil {
+		return "", fmt.Errorf("failed to write agy session settings: %w", err)
+	}
+	return path, nil
+}
+
+// withoutMetaKeys drops top-level keys that start with "$" ("$schema"): they
+// describe the file, and agy's --settings refuses them as unknown settings.
+func withoutMetaKeys(data []byte) ([]byte, error) {
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	for k := range m {
+		if strings.HasPrefix(k, "$") {
+			delete(m, k)
+		}
+	}
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
 }
 
 func computeAgySettings(account string) ([]byte, bool, error) {

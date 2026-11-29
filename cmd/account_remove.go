@@ -251,6 +251,15 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 			if dataExisted {
 				removed = append(removed, agyDataDir)
 			}
+			// The session settings ccp passes with --settings: a copy of the
+			// main agy settings, no login.
+			if sp, err := profile.AgySessionSettingsPath(paths, name); err == nil {
+				if err := os.Remove(sp); err == nil {
+					removed = append(removed, sp)
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("remove %s: %w (the account folder is kept; run the command again)", sp, err)
+				}
+			}
 		}
 		if err := os.RemoveAll(accountDir); err != nil {
 			return fmt.Errorf("remove account folder %s: %w", accountDir, err)

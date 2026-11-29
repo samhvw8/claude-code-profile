@@ -100,7 +100,7 @@ func TestAccountAdd_Refusals(t *testing.T) {
 	}
 }
 
-func TestAccountAdd_AgyCreatesFoldersMergedSettingsAndListsHarness(t *testing.T) {
+func TestAccountAdd_AgyCreatesFoldersNoAgySettingsAndListsHarness(t *testing.T) {
 	paths := accountCmdEnv(t, "work")
 	home := filepath.Dir(paths.GlobalClaudeDir)
 	mainSettings := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
@@ -120,8 +120,11 @@ func TestAccountAdd_AgyCreatesFoldersMergedSettingsAndListsHarness(t *testing.T)
 		t.Fatalf("AccountInfo = %q, %q, %v", bound, harness, err)
 	}
 	dataDir, _ := profile.AgyAccountDataDir("agy1")
-	if _, err := os.Stat(filepath.Join(dataDir, "settings.json")); err != nil {
-		t.Errorf("merged settings.json missing: %v", err)
+	if info, err := os.Stat(dataDir); err != nil || !info.IsDir() {
+		t.Errorf("agy data dir missing: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dataDir, "settings.json")); !os.IsNotExist(err) {
+		t.Errorf("ccp wrote agy's settings.json: %v", err)
 	}
 
 	// Logged-out agy account table and JSON output.

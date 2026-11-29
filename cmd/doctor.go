@@ -7,9 +7,11 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/samhvw8/claude-code-profile/internal/accountusage"
 	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/migration"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
@@ -599,7 +601,8 @@ func checkGlobalSymlink(paths *config.Paths) (target string, problems []string) 
 // checkAccounts reports accounts whose binding is unreadable, whose profile is
 // gone, or that hold broken links.
 // accountNotes returns informational lines about accounts: agy accounts
-// whose default profile no longer exists (they run on the current profile).
+// whose default profile no longer exists (they run on the current profile),
+// and agy accounts whose last start did not refresh their own login file.
 func accountNotes(paths *config.Paths) []string {
 	accounts, err := profile.ListAccounts(paths)
 	if err != nil {
@@ -611,8 +614,43 @@ func accountNotes(paths *config.Paths) []string {
 		if a.Err == nil && a.Harness == profile.HarnessAgy && !mgr.Exists(a.Profile) {
 			notes = append(notes, fmt.Sprintf("agy account %s defaults to missing profile '%s'; it runs on the current profile (or the one named), and 'ccp run <profile> --account %s --relink' sets a new default", a.Name, a.Profile, a.Name))
 		}
+		if a.Harness == profile.HarnessAgy || profile.IsAgyAccountDir(a.Name, a.Dir) {
+			if note := agyStaleLoginNote(a); note != "" {
+				notes = append(notes, note)
+			}
+		}
 	}
 	return notes
+}
+
+// agyLoginGap is how much older than its last ccp start an agy account's
+// login file may be before doctor reports it. agy refreshes an hourly token
+// when it starts on the account's own login, so a larger gap means the last
+// start did not use that login.
+const agyLoginGap = 2 * time.Hour
+
+// agyStaleLoginNote reports an agy account whose login file was not refreshed
+// by its last start. It compares two modification times and never reads the
+// login file. Before ccp set AGY_CLI_FORCE_FILE_TOKEN_STORAGE, agy 1.5.16+ ran
+// such accounts on the shared Keychain login.
+func agyStaleLoginNote(a profile.Account) string {
+	tokenPath, err := profile.AgyTokenPath(a.Name)
+	if err != nil {
+		return ""
+	}
+	token, err := os.Stat(tokenPath)
+	if err != nil || token.Size() == 0 {
+		return ""
+	}
+	used, err := os.Stat(filepath.Join(a.Dir, accountusage.LastUsedFile))
+	if err != nil {
+		return ""
+	}
+	if used.ModTime().Sub(token.ModTime()) <= agyLoginGap {
+		return ""
+	}
+	return fmt.Sprintf("agy account %s: its login file was last refreshed %s, long before its last start (%s), so that start may have run on another login (agy 1.5.16+ used the Keychain login when only SSH_CLIENT was set); start it once with 'ccp run --account %s' and check the account agy shows",
+		a.Name, token.ModTime().Format("2006-01-02 15:04"), used.ModTime().Format("2006-01-02 15:04"), a.Name)
 }
 
 // mcpNotes reports, per profile with Claude accounts, MCP servers that stay on
