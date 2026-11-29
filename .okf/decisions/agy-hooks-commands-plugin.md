@@ -4,7 +4,7 @@ title: "agy: hooks, commands and MCP servers travel in a plugin ccp owns"
 description: "ccp agy sync writes plugins/ccp/ in agy's config: the profile's Claude Code hooks, unchanged, run through 'ccp hook-adapt', its commands as skills, and the servers of its mcp.json that agy does not already have. Supersedes 'hooks and commands are not mirrored'."
 tags: [decision, agy, integration, hooks]
 decided: 2026-11-29
-generated: { by: claude-code/claude-fable-5-2, at: 2026-11-29T03:40:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T15:00:00Z }
 sources:
   - id: agy-hook-probe
     resource: "Live probes of agy 1.5.19 hooks, plugins and skills in a scratch --gemini_dir (2026-11-29)"
@@ -53,7 +53,8 @@ Tool names: `run_command` → `Bash`, `grep_search` → `Grep`, `view_file` → 
 `write_to_file` → `Write`, `replace_file_content` → `Edit`, `multi_replace_file_content` →
 `MultiEdit`, `find_by_name` → `Glob`, `list_dir` → `LS`, `search_web` → `WebSearch`,
 `read_url_content` → `WebFetch`, `invoke_subagent` → `Task`, `call_mcp_tool` →
-`mcp__<server>__<tool>`.[^agy-hooks-doc] agy's own argument keys are kept and Claude Code's are
+`mcp__<server>__<tool>`, with the keys of its `Arguments` object lifted into `tool_input`, as
+Claude Code gives an MCP hook the tool's own arguments.[^agy-hooks-doc] agy's own argument keys are kept and Claude Code's are
 added beside them (`command`, `pattern`, `path`, `file_path`, ...). The adapter applies each hook's
 Claude Code matcher itself; the agy matcher is only the translated union, or empty when one cannot
 be translated.
@@ -108,10 +109,16 @@ hooks made the run continue once. A hook command that exits non-zero does not st
 For MCP: against a stub of the user's list, 5 of the profile's 7 servers were left out and 2 were
 ported; `agy plugin validate --strict` passed ("mcpServers 2"), and the model saw `ccp_cua-driver`.
 
+On Linux (2026-11-29): `go test ./...`, a sync and every hook event, fed agy's payloads, passed in a
+podman container (arm64) and on an Ubuntu 26.04 machine (x86_64). On that machine agy 1.5.20 listed
+the plugin as enabled and validated it, and a signed-in `-p` run got the `SessionStart` context. A
+probe hook there showed that `call_mcp_tool` sends `ServerName`, `ToolName` and `Arguments` (an
+object), and `run_command` sends `CommandLine`.
+
 # Known limits
 
 - Not tested: a multi-turn interactive session (only `-p` and `--conversation` runs), `/<command>`
-  typed in the TUI (in `-p` mode the slash is not expanded), `call_mcp_tool` argument keys.
+  typed in the TUI (in `-p` mode the slash is not expanded).
 - `PostToolUse` context arrives one model call later than in Claude Code.
 - A hook written for Claude Code only (one that reads the transcript, or states a Claude Code
   mode) runs in agy too. It must check `harness` itself.
