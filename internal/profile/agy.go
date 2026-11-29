@@ -26,9 +26,11 @@ import (
 //     link to the Claude file would be a file agy ignores or misreads.
 //   - skills/ gets links: agy reads a Claude SKILL.md as it is.
 //
-// Hooks use agy's own schema and tool names, and agy has no commands; both are
-// reported, not mirrored. Copies are owned through ~/.ccp/state/agy.json the
-// way opencode's are; links are owned by pointing into ~/.ccp.
+//   - plugins/ccp/ is a plugin ccp owns (agy_plugin.go): the profile's hooks,
+//     run through 'ccp hook-adapt', and its commands as skills.
+//
+// Copies are owned through ~/.ccp/state/agy.json the way opencode's are; links
+// are owned by pointing into ~/.ccp.
 
 // AgyConfigDir returns agy's global config directory.
 func AgyConfigDir() string {
@@ -72,8 +74,9 @@ type AgyResult struct {
 	Skipped  []string // profile items that could not be mirrored, with the reason
 	Notes    []string // refused directories, oversized rules
 	Style    []string // output-style carrier changes and notes
-	Hooks    []string // linked hooks, which agy cannot run
-	Commands []string // linked commands, which agy does not have
+	Hooks    []string // hooks that were not ported, with the reason
+	Commands []string // commands that were not ported, with the reason
+	MCP      []string // MCP servers that were not ported, with the reason
 }
 
 // agyRuleLimit is the size at which agy truncates a rule file.
@@ -117,7 +120,7 @@ func AgySync(paths *config.Paths, p *Profile) (AgyResult, error) {
 	// directory is refused: writing through it would put ccp's files in a tree
 	// someone else manages.
 	refused := map[string]bool{}
-	for _, sub := range []string{"rules", "agents", "skills"} {
+	for _, sub := range []string{"rules", "agents", "skills", "plugins"} {
 		if problem := agyDirProblem(filepath.Join(dir, sub), sub); problem != "" {
 			refused[sub] = true
 			result.Notes = append(result.Notes, problem)
@@ -178,8 +181,15 @@ func AgySync(paths *config.Paths, p *Profile) (AgyResult, error) {
 		}
 	}
 
+	if !refused["plugins"] {
+		for rel, data := range agyPluginFiles(paths, p, dir, &result) {
+			desired[rel] = data
+		}
+	}
+
 	frozen := func(rel string) bool { return refused[strings.SplitN(rel, "/", 2)[0]] }
 	copies, err := syncCopies(dir, state, desired, frozen)
+	agyPruneEmptyDirs(dir, copies.Removed)
 	result.Written, result.Removed, result.Edited, result.Occupied = copies.Written, copies.Removed, copies.Edited, copies.Occupied
 	if err != nil {
 		return result, err
@@ -196,11 +206,6 @@ func AgySync(paths *config.Paths, p *Profile) (AgyResult, error) {
 	}
 	if err := agySyncAgentsMd(paths, p, dir, &result); err != nil {
 		return result, err
-	}
-
-	result.Hooks = append(result.Hooks, p.Manifest.Hub.Hooks...)
-	for _, name := range agyProfileFiles(p, config.HubCommands) {
-		result.Commands = append(result.Commands, strings.TrimSuffix(name, ".md"))
 	}
 
 	lines, _, err := syncStyleCarriers(paths, p, carrierGroupAgy, filepath.Join(dir, "GEMINI.md"))

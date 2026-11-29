@@ -111,6 +111,11 @@ func syncCopies(dir string, state *copyState, desired map[string][]byte, frozen 
 				return r, readErr
 			case string(onDisk) == string(content):
 				state.Files[rel] = hashOf(content) // already right, possibly adopted
+				if info.Mode().Perm() != copyMode(rel) {
+					if err := os.Chmod(path, copyMode(rel)); err != nil {
+						return r, err
+					}
+				}
 				continue
 			case state.Files[rel] == "":
 				r.Occupied = append(r.Occupied, rel)
@@ -122,7 +127,7 @@ func syncCopies(dir string, state *copyState, desired map[string][]byte, frozen 
 		} else if !os.IsNotExist(err) {
 			return r, err
 		}
-		if err := writeFileAtomic(path, string(content)); err != nil {
+		if err := writeFileAtomicMode(path, content, copyMode(rel)); err != nil {
 			return r, err
 		}
 		state.Files[rel] = hashOf(content)
@@ -163,6 +168,15 @@ func syncCopies(dir string, state *copyState, desired map[string][]byte, frozen 
 		delete(state.Files, rel)
 	}
 	return r, nil
+}
+
+// copyMode is the permission of a copy. An MCP server list can hold tokens, so
+// only its owner reads it.
+func copyMode(rel string) os.FileMode {
+	if filepath.Base(rel) == "mcp_config.json" {
+		return 0o600
+	}
+	return 0o644
 }
 
 // OpencodeOptedIn reports whether ccp has synced to opencode before: the test

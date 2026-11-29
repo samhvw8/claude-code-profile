@@ -1,0 +1,287 @@
+package profile
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/samhvw8/claude-code-profile/internal/config"
+)
+
+// agyHookProfile links hub hooks into profile p: a PreToolUse hook, a prompt
+// hook, a Stop hook the user already runs from their own hooks.json, and a
+// SubagentStop hook agy has no event for.
+func agyHookProfile(t *testing.T) (*config.Paths, *Manager, string) {
+	t.Helper()
+	paths, mgr, dir := setupAgyTest(t)
+	orig := agyAdapterBinary
+	agyAdapterBinary = func() string { return "/opt/my tools/ccp" }
+	t.Cleanup(func() { agyAdapterBinary = orig })
+	for name, hook := range map[string]string{
+		"remind":  `{"hooks":{"PreToolUse":[{"matcher":"Grep|Bash","hooks":[{"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/scripts/remind.sh","timeout":5}]}]}}`,
+		"cost":    `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/scripts/cost.sh","timeout":20}]}]}}`,
+		"mine":    `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/scripts/by-hand.sh"}]}]}}`,
+		"substop": `{"hooks":{"SubagentStop":[{"hooks":[{"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/scripts/sub.sh"}]}]}}`,
+	} {
+		mustWrite(t, filepath.Join(paths.HubItemPath(config.HubHooks, name), "hooks.json"), hook)
+		if err := mgr.LinkHubItem("p", config.HubHooks, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite(t, filepath.Join(dir, "hooks.json"), `{"herdr":{"Stop":[{"command":"bash ~/.gemini/config/hooks/by-hand.sh"}]}}`)
+	return paths, mgr, dir
+}
+
+func TestAgySync_PortsHooksThroughThePlugin(t *testing.T) {
+	paths, mgr, dir := agyHookProfile(t)
+	p, _ := mgr.Get("p")
+	r, err := AgySync(paths, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin := filepath.Join(dir, "plugins", "ccp")
+
+	// The profile's hooks travel unchanged, in Claude Code's format.
+	var ported config.HooksJSON
+	data, err := os.ReadFile(filepath.Join(plugin, "claude-hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &ported); err != nil {
+		t.Fatal(err)
+	}
+	pre := ported.Hooks[config.HookPreToolUse]
+	if len(pre) != 1 || pre[0].Matcher != "Grep|Bash" || !strings.HasSuffix(pre[0].Hooks[0].Command, "/hooks/remind/scripts/remind.sh") || pre[0].Hooks[0].Timeout != 5 {
+		t.Errorf("PreToolUse = %+v", pre)
+	}
+	if len(ported.Hooks[config.HookUserPromptSubmit]) != 1 {
+		t.Errorf("UserPromptSubmit = %+v", ported.Hooks)
+	}
+	if len(ported.Hooks[config.HookStop]) != 0 || len(ported.Hooks[config.HookSubagentStop]) != 0 {
+		t.Errorf("a hand-ported hook and an event agy lacks must stay out: %+v", ported.Hooks)
+	}
+	if !slices.ContainsFunc(r.Hooks, func(s string) bool { return strings.Contains(s, "by-hand.sh") && strings.Contains(s, "already runs") }) ||
+		!slices.ContainsFunc(r.Hooks, func(s string) bool { return strings.Contains(s, "SubagentStop") }) {
+		t.Errorf("not-ported notes = %v", r.Hooks)
+	}
+
+	// agy's hooks.json only starts the adapter, on the events the hooks need.
+	var agy map[string]map[string][]map[string]any
+	data, _ = os.ReadFile(filepath.Join(plugin, "hooks.json"))
+	if err := json.Unmarshal(data, &agy); err != nil {
+		t.Fatalf("hooks.json: %v\n%s", err, data)
+	}
+	def := agy["ccp"]
+	if len(def) != 2 {
+		t.Errorf("events = %v, want PreInvocation and PreToolUse", def)
+	}
+	tool := def["PreToolUse"][0]
+	if tool["matcher"] != "grep_search|run_command" {
+		t.Errorf("agy matcher = %v", tool["matcher"])
+	}
+	handler := tool["hooks"].([]any)[0].(map[string]any)
+	wantCmd := "'/opt/my tools/ccp' hook-adapt agy PreToolUse " + filepath.Join(plugin, "claude-hooks.json")
+	if handler["command"] != wantCmd || handler["timeout"] != float64(10) {
+		t.Errorf("handler = %v, want command %q", handler, wantCmd)
+	}
+	if inv := def["PreInvocation"][0]; inv["timeout"] != float64(25) || !strings.Contains(inv["command"].(string), "hook-adapt agy PreInvocation") {
+		t.Errorf("PreInvocation = %v", inv)
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "hooks.json")); !strings.Contains(string(data), "herdr") {
+		t.Error("the user's own hooks.json was changed")
+	}
+
+	// Idempotent, and unlinking everything removes the plugin with its folders.
+	if r, _ = AgySync(paths, p); len(r.Written)+len(r.Removed) != 0 {
+		t.Errorf("second sync not idempotent: %+v", r)
+	}
+	for _, name := range []string{"remind", "cost", "mine", "substop"} {
+		if err := mgr.UnlinkHubItem("p", config.HubHooks, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := mgr.UnlinkHubItem("p", config.HubCommands, "ship.md"); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = mgr.Get("p")
+	if _, err := AgySync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(plugin); !os.IsNotExist(err) {
+		entries, _ := os.ReadDir(plugin)
+		t.Errorf("empty plugin left behind: %v", entries)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins")); err != nil {
+		t.Error("plugins/ itself is not ccp's to remove")
+	}
+}
+
+func TestAgySync_ToolHooksAloneStillRegisterPreInvocation(t *testing.T) {
+	paths, mgr, dir := agyHookProfile(t)
+	for _, name := range []string{"cost", "mine", "substop"} {
+		if err := mgr.UnlinkHubItem("p", config.HubHooks, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, _ := mgr.Get("p")
+	if _, err := AgySync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(dir, "plugins", "ccp", "hooks.json"))
+	if !strings.Contains(string(data), "hook-adapt agy PreInvocation") {
+		t.Errorf("a tool hook's context needs PreInvocation to reach the model:\n%s", data)
+	}
+}
+
+func TestAgySync_RefusesSymlinkedPluginsDir(t *testing.T) {
+	paths, mgr, dir := agyHookProfile(t)
+	elsewhere := t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(dir, "plugins")); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := mgr.Get("p")
+	r, err := AgySync(paths, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Errorf("wrote through the plugins link: %v", entries)
+	}
+	if !slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, "plugins") }) {
+		t.Errorf("refusal not reported: %v", r.Notes)
+	}
+}
+
+func TestConvertAgyCommand(t *testing.T) {
+	in := "---\ndescription: Manage profiles\nargument-hint: \"[list|save] [name]\"\nallowed-tools:\n  - Read\n---\n\nFollow [the reference](../skills/diagram/references/profiles.md) and [docs](https://example.com/a). Use $ARGUMENTS.\n"
+	out, err := convertAgyCommand("profile", []byte(in), "/p/commands")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm, body, err := splitFrontmatter(out)
+	if err != nil {
+		t.Fatalf("not valid frontmatter: %v\n%s", err, out)
+	}
+	if fm["name"] != "profile" || fm["description"] != "Manage profiles" || len(fm) != 2 {
+		t.Errorf("frontmatter = %v", fm)
+	}
+	for _, want := range []string{"](/p/skills/diagram/references/profiles.md)", "](https://example.com/a)", "Arguments: `[list|save] [name]`", "the text the user wrote after `/profile`"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+
+	out, err = convertAgyCommand("bare", []byte("Just do it.\n"), "/p/commands")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fm, body, _ = splitFrontmatter(out)
+	if fm["description"] != "Run the bare command." || !strings.Contains(body, "Just do it.") || strings.Contains(body, "Arguments:") {
+		t.Errorf("no frontmatter: %v %q", fm, body)
+	}
+}
+
+func TestAgySync_CommandClashingWithASkillIsNotPorted(t *testing.T) {
+	paths, mgr, dir := setupAgyTest(t)
+	mustWrite(t, paths.HubItemPath(config.HubCommands, "good.md"), "---\ndescription: clash\n---\nx\n")
+	if err := mgr.LinkHubItem("p", config.HubCommands, "good.md"); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := mgr.Get("p")
+	r, err := AgySync(paths, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(r.Commands, func(s string) bool { return strings.HasPrefix(s, "good:") }) {
+		t.Errorf("clash not reported: %v", r.Commands)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "good")); !os.IsNotExist(err) {
+		t.Error("a command with a skill's name was ported")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "ship", "SKILL.md")); err != nil {
+		t.Error("the other command should still be ported")
+	}
+}
+
+func TestHookScriptName(t *testing.T) {
+	for in, want := range map[string]string{
+		"bash $HOME/.ccp/hooks/x/scripts/verify-stop.sh":             "verify-stop.sh",
+		"bash /a/b/herdr.sh session":                                 "herdr.sh",
+		`"$HOME/.ccp/hub/skills/impeccable/scripts/impeccable" hook`: "",
+		"echo hi": "",
+	} {
+		if got := hookScriptName(in); got != want {
+			t.Errorf("hookScriptName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestAgySync_PortsMCPServersTheUserDoesNotHave(t *testing.T) {
+	paths, mgr, dir := setupAgyTest(t)
+	mustWrite(t, filepath.Join(paths.ProfileDir("p"), "mcp.json"), `{"mcpServers":{
+		"remote": {"type":"http","url":"https://x.example/mcp","headers":{"Authorization":"Bearer T"}},
+		"local": {"type":"stdio","command":"/bin/srv","args":["--mcp"],"env":{"K":"V"}},
+		"mine": {"command":"/bin/mine"},
+		"theirs": {"command":"/bin/theirs"},
+		"templated": {"command":"/bin/t","env":{"K":"${HOME}/x"}},
+		"empty": {"type":"http"}
+	}}`)
+	mustWrite(t, filepath.Join(dir, "mcp_config.json"), `{"mcpServers":{"mine":{"command":"/bin/mine"}}}`)
+	mustWrite(t, filepath.Join(dir, "plugins", "local-secrets", "mcp_config.json"), `{"mcpServers":{"theirs":{"command":"/bin/theirs"}}}`)
+	p, _ := mgr.Get("p")
+	r, err := AgySync(paths, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "plugins", "ccp", "mcp_config.json")
+	var doc struct {
+		Servers map[string]map[string]any `json:"mcpServers"`
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Servers) != 2 {
+		t.Fatalf("servers = %v, want remote and local", doc.Servers)
+	}
+	remote := doc.Servers["remote"]
+	if remote["serverUrl"] != "https://x.example/mcp" || remote["headers"].(map[string]any)["Authorization"] != "Bearer T" || remote["url"] != nil || remote["type"] != nil {
+		t.Errorf("remote = %v", remote)
+	}
+	local := doc.Servers["local"]
+	if local["command"] != "/bin/srv" || local["env"].(map[string]any)["K"] != "V" || local["type"] != nil {
+		t.Errorf("local = %v", local)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v, want 0600: the file can hold tokens", info.Mode().Perm())
+	}
+	for _, want := range []string{"mine: your own mcp_config.json", "theirs: the local-secrets plugin", "templated:", "empty:"} {
+		if !slices.ContainsFunc(r.MCP, func(s string) bool { return strings.HasPrefix(s, want) }) {
+			t.Errorf("no note %q in %v", want, r.MCP)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "mcp_config.json")); !strings.Contains(string(data), "/bin/mine") {
+		t.Error("the user's own mcp_config.json was changed")
+	}
+
+	// A second sync does not see its own file as "another plugin".
+	if r, _ = AgySync(paths, p); len(r.Written)+len(r.Removed) != 0 {
+		t.Errorf("second sync not idempotent: %+v", r)
+	}
+	// A file written before with a wider mode is narrowed.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AgySync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
+		t.Errorf("mode after re-sync = %v", info.Mode().Perm())
+	}
+}

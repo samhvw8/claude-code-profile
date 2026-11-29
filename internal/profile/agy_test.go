@@ -213,7 +213,7 @@ func TestAgySync_WritesLinksAndPrunes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(r.Written, []string{"agents/helper.md", "rules/scoped.md"}) {
+	if !reflect.DeepEqual(r.Written, []string{"agents/helper.md", "plugins/ccp/plugin.json", "plugins/ccp/skills/ship/SKILL.md", "rules/scoped.md"}) {
 		t.Errorf("written = %v", r.Written)
 	}
 	if !slices.Contains(r.Linked, "skills/good") || !slices.Contains(r.Linked, "AGENTS.md → CLAUDE.md") {
@@ -222,8 +222,8 @@ func TestAgySync_WritesLinksAndPrunes(t *testing.T) {
 	if len(r.Skipped) != 1 || !strings.HasPrefix(r.Skipped[0], "skills/bare:") {
 		t.Errorf("skipped = %v", r.Skipped)
 	}
-	if !reflect.DeepEqual(r.Commands, []string{"ship"}) {
-		t.Errorf("commands = %v", r.Commands)
+	if len(r.Commands) != 0 {
+		t.Errorf("commands not ported = %v", r.Commands)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "rules", "scoped.md")); !strings.Contains(string(data), "trigger: glob") {
 		t.Errorf("rule not converted: %s", data)

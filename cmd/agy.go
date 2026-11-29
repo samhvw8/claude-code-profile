@@ -29,8 +29,17 @@ agy does not read ~/.claude, so ccp sets it up from the profile:
 ccp records the files it writes and only ever replaces or removes those: a file
 you wrote, or one of ccp's you edited by hand, is left alone and reported. A
 rules/, agents/ or skills/ directory that is itself a symlink is not written
-through. Hooks are not mirrored (agy has its own hook schema and tool names),
-and agy has no commands.
+through.
+
+Hooks, commands and MCP servers go into one plugin that ccp owns, plugins/ccp/,
+so your own hooks.json and mcp_config.json are never touched:
+  hooks       the profile's Claude Code hooks, unchanged; 'ccp hook-adapt' gives
+              each one the payload it expects and turns its answer into agy's
+  commands    one skill each; agy runs a skill when you type /<name>
+  mcp.json    the profile's servers in agy's format (agy names them
+              ccp_<server>), in a file only you can read
+A hook your own hooks.json already runs is not ported twice, and neither is a
+server your own mcp_config.json or another plugin already has.
 
 After the first sync, ccp keeps agy current on 'ccp use -g', on linking or
 unlinking in the active profile, and on 'ccp bootstrap'.`,
@@ -38,7 +47,7 @@ unlinking in the active profile, and on 'ccp bootstrap'.`,
 
 var agySyncCmd = &cobra.Command{
 	Use:   "sync [profile]",
-	Short: "Mirror a profile's context, rules, agents, skills and output style into agy (default: active profile)",
+	Short: "Mirror a profile's context, rules, agents, skills, hooks, commands and output style into agy (default: active profile)",
 	Args:  cobra.MaximumNArgs(1),
 	RunE:  runAgySync,
 }
@@ -101,12 +110,9 @@ func reportAgyResult(r profile.AgyResult, verbose bool) {
 		if len(r.Written)+len(r.Linked)+len(r.Removed)+len(r.Style) == 0 {
 			fmt.Println("  already up to date")
 		}
-		if len(r.Hooks) > 0 {
-			fmt.Printf("  not mirrored: hooks (%s) — agy has its own hook schema and tool names\n", strings.Join(r.Hooks, ", "))
-		}
-		if len(r.Commands) > 0 {
-			fmt.Printf("  not mirrored: commands (%s) — agy has no commands\n", strings.Join(r.Commands, ", "))
-		}
+		line("hooks not ported", r.Hooks)
+		line("commands not ported", r.Commands)
+		line("MCP servers not ported", r.MCP)
 	}
 }
 
