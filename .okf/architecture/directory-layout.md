@@ -59,6 +59,7 @@ sources:
 │   ├── harnesses/<id>.json     # Copy/link ownership ledger and opt-in marker per custom harness
 │   ├── project-links.toml      # Project roots with ccp project install --link links; machine-local
 │   ├── settings/<profile>.json  # What ccp last wrote to each settings.json; machine-local
+│   ├── agy-hooks/<conversation>.ctx    # Context a tool hook left for agy's next model call (ccp hook-adapt); deleted when handed over
 │   ├── agy-settings/<account>.json     # Session settings for an agy account run (main agy settings + the account's list items), passed with --settings
 │   ├── token-runs/<account>/<profile>/  # Token-run folder: CLAUDE_CONFIG_DIR of an account run with its token on another profile (own .claude.json, links to the profile; no binding, no secret)
 │   └── usage/<key>.json         # Cached usage of unmanaged logins (0600, 5m window); machine-local

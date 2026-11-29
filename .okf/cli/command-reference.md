@@ -144,7 +144,8 @@ Behavior: [opencode integration](/features/opencode.md).
 
 | Command | Description | Example |
 |---------|-------------|---------|
-| `ccp agy sync [profile]` | Link `AGENTS.md` and skills, write converted rules and agents and the output style (`GEMINI.md`) into `~/.gemini/config` (default: active profile); opts in to following | `ccp agy sync` |
+| `ccp agy sync [profile]` | Link `AGENTS.md` and skills, write converted rules and agents, the output style (`GEMINI.md`) and the `plugins/ccp/` plugin (hooks, commands, MCP servers) into `~/.gemini/config` (default: active profile); opts in to following | `ccp agy sync` |
+| `ccp hook-adapt agy <event> <hooks-file>` | Run by agy, not by hand: runs the profile's Claude Code hooks for an agy hook event and prints their answer in agy's format | — |
 
 Behavior: [agy integration](/features/agy.md).
 

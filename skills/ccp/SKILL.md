@@ -144,7 +144,7 @@ ccp agy sync                 # Mirror the active profile into ~/.gemini/config
 
 After the first sync, `ccp use -g`, link/unlink and `ccp bootstrap` keep it
 current. ccp only replaces files it wrote and never writes through a symlinked
-`rules/`, `agents/` or `skills/`; hooks and commands are not mirrored. `ccp agy`
+`rules/`, `agents/` or `skills/`; hooks, commands and the `mcp.json` servers agy does not already have go into a plugin ccp owns (`plugins/ccp/`): hooks run unchanged through `ccp hook-adapt`, commands become skills; your own `hooks.json` and `mcp_config.json` are not touched. `ccp agy`
 is a hidden command.
 
 ### Zero-LLM Sync + Skill Policy Adaptation

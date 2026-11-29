@@ -1,0 +1,125 @@
+---
+type: Decision
+title: "agy: hooks, commands and MCP servers travel in a plugin ccp owns"
+description: "ccp agy sync writes plugins/ccp/ in agy's config: the profile's Claude Code hooks, unchanged, run through 'ccp hook-adapt', its commands as skills, and the servers of its mcp.json that agy does not already have. Supersedes 'hooks and commands are not mirrored'."
+tags: [decision, agy, integration, hooks]
+decided: 2026-11-29
+generated: { by: claude-code/claude-fable-5-2, at: 2026-11-29T03:40:00Z }
+sources:
+  - id: agy-hook-probe
+    resource: "Live probes of agy 1.5.19 hooks, plugins and skills in a scratch --gemini_dir (2026-11-29)"
+    title: agy 1.5.19 hook and plugin behavior, tested by hand
+  - id: agy-hooks-doc
+    resource: https://antigravity.google/docs/hooks/
+    title: Antigravity docs, Hooks
+  - id: agy-plugins-doc
+    resource: https://antigravity.google/docs/build-plugins/
+    title: Antigravity docs, Build plugins
+---
+
+# Decision
+
+`ccp agy sync` ports a profile's hooks, commands and MCP servers into agy through one plugin folder that ccp
+owns, `~/.gemini/config/plugins/ccp/`. This replaces the "hooks and commands are not mirrored" point
+of [agy: converted copies, skill links, GEMINI.md](/decisions/agy-copies-links-and-gemini-md.md); the
+rest of that decision stands. Requested by the user on 2026-11-29.
+
+| File in `plugins/ccp/` | Content |
+|------------------------|---------|
+| `plugin.json` | Name `ccp`; agy loads a folder under `plugins/` with no install step[^agy-hook-probe] |
+| `claude-hooks.json` | The profile's hooks in Claude Code's own format, as `GenerateSettingsHooks` resolves them for `settings.json` |
+| `hooks.json` | One agy handler for each event the hooks need; each only starts `ccp hook-adapt agy <event> <claude-hooks.json>` |
+| `skills/<command>/SKILL.md` | One skill for each command; agy runs a skill when the user types `/<name>`[^agy-plugins-doc] |
+| `mcp_config.json` | The servers of the profile's `mcp.json` that agy does not already have, in agy's format, mode 0600 |
+
+# The shared form is Claude Code's hook contract
+
+No new hub item type and no new file format. Hub hooks are already written against Claude Code's
+contract (stdin payload, exit codes, stdout JSON), and `GenerateSettingsHooks` already resolves them
+to event, matcher, command and timeout. That is the intermediate form. A harness gets an adapter
+that translates its payload into Claude Code's and the hook's answer back
+(`internal/hookadapt`). Hook scripts are not changed and not copied.
+
+| Claude Code | agy 1.5.19 | Translation |
+|-------------|------------|-------------|
+| `SessionStart` | `SessionStart` | `source: startup`; context becomes an injected system message |
+| `UserPromptSubmit` | `PreInvocation` with `invocationNum` 0 | `invocationNum` starts at 0 on each user turn and goes up inside it, also after a Stop hook continues[^agy-hook-probe]; `prompt` is `lastUserInput`; a block ends the turn with an error message |
+| `PreToolUse` | `PreToolUse` | Tool name and arguments mapped (below); `allow` → `auto_approve`, `ask` → `ask`, `deny` or exit 2 → `deny`; the strictest answer wins |
+| `PostToolUse` | `PostToolUse` | agy takes no answer; context is held (below) |
+| `Stop` | `Stop` | `decision: block` or exit 2 → `decision: continue` with the reason; `stop_hook_active` is `executionNum > 0` (`continuationActive` stays false after a continue[^agy-hook-probe]) |
+| `SubagentStop`, others | none | Reported as not ported |
+
+Tool names: `run_command` → `Bash`, `grep_search` → `Grep`, `view_file` → `Read`,
+`write_to_file` → `Write`, `replace_file_content` → `Edit`, `multi_replace_file_content` →
+`MultiEdit`, `find_by_name` → `Glob`, `list_dir` → `LS`, `search_web` → `WebSearch`,
+`read_url_content` → `WebFetch`, `invoke_subagent` → `Task`, `call_mcp_tool` →
+`mcp__<server>__<tool>`.[^agy-hooks-doc] agy's own argument keys are kept and Claude Code's are
+added beside them (`command`, `pattern`, `path`, `file_path`, ...). The adapter applies each hook's
+Claude Code matcher itself; the agy matcher is only the translated union, or empty when one cannot
+be translated.
+
+# Why each choice
+
+- **A plugin, not `hooks.json`.** `~/.gemini/config/hooks.json` and `mcp_config.json` are the
+  user's files. A plugin folder is a separate input agy reads, so ccp writes only files it owns
+  and removes the folder when the profile has nothing to carry.
+- **One adapter handler per event, hooks in a side file.** The adapter runs the matching hooks at
+  the same time, as Claude Code does, and merges their answers. agy's `hooks.json` then holds no
+  quoted hook commands and does not change when a hook's command changes.
+- **Tool-hook context waits for the next model call.** agy's tool events cannot add context: a
+  `reason` on an allowed `PreToolUse` does not reach the model.[^agy-hook-probe] The adapter
+  appends it to `~/.ccp/state/agy-hooks/<conversationId>.ctx`, and the `PreInvocation` handler
+  injects and deletes it. So `PreInvocation` is registered whenever a tool hook exists.
+- **agy's transcript does not pass as Claude Code's.** `transcript_path` is empty and agy's path
+  is in `agy_transcript_path`: the formats differ, and a hook that parses the wrong one would
+  judge wrongly. The payload also carries `harness: "agy"`, and the hook's environment
+  `CCP_HARNESS=agy`, so a hook can act differently or do nothing.
+- **A hook the user ported by hand is not ported twice.** When the user's own `hooks.json` names
+  the script file a hook runs, that hook is left out and reported.
+- **Commands are plain skills.** Claude Code also lets the model run a command, so
+  `disable-model-invocation` is not set. Links relative to the command file become absolute,
+  because the skill lives elsewhere. A command with the name of a profile skill is reported and
+  not ported.
+- **The adapter is named by a stable path.** A `ccp` on `PATH` that is the running binary is
+  written by its `PATH` location (a version manager's `latest` link); otherwise the running
+  binary's path.
+
+# MCP servers
+
+The profile's [`mcp.json`](/decisions/profile-mcp-file.md) reaches Claude Code through
+`--mcp-config`. For agy, ccp converts each server: `url` becomes `serverUrl`, `headers`,
+`command`, `args` and `env` are kept, `type` is dropped. agy names a plugin's server
+`ccp_<server>`.[^agy-plugins-doc]
+
+- **A server agy already has is not ported.** A name in the user's own `mcp_config.json` or in
+  another plugin's is left out and reported; otherwise the server would run twice. To move a
+  server to ccp, the user removes it from their own list.
+- **The file is mode 0600.** `mcp.json` can hold tokens in `headers` and `env`, and the plugin file
+  is a second copy of them (`copyMode` in `syncCopies`; a wider mode is narrowed on the next sync).
+- **A server that uses `${VAR}` is not ported.** Claude Code fills it from the environment; in an
+  agy plugin the same text asks the user for a value.[^agy-plugins-doc]
+
+# Verified
+
+On agy 1.5.19, in a scratch `--gemini_dir`, with the `default` profile's real hooks unchanged: the
+`codegraph-remind` `PreToolUse` context reached the model on the next call, the two
+`UserPromptSubmit` reminders and the `okf-docs` `SessionStart` context arrived, and the two Stop
+hooks made the run continue once. A hook command that exits non-zero does not stop agy.[^agy-hook-probe]
+For MCP: against a stub of the user's list, 5 of the profile's 7 servers were left out and 2 were
+ported; `agy plugin validate --strict` passed ("mcpServers 2"), and the model saw `ccp_cua-driver`.
+
+# Known limits
+
+- Not tested: a multi-turn interactive session (only `-p` and `--conversation` runs), `/<command>`
+  typed in the TUI (in `-p` mode the slash is not expanded), `call_mcp_tool` argument keys.
+- `PostToolUse` context arrives one model call later than in Claude Code.
+- A hook written for Claude Code only (one that reads the transcript, or states a Claude Code
+  mode) runs in agy too. It must check `harness` itself.
+- A ported server that needs OAuth (a `serverUrl` with no headers) shows only after the user
+  signs in inside agy. Not tested.
+- A tool of a ported server is `ccp_<server>` in agy, so a rule that names the server for
+  `call_mcp_tool` must use that name.
+
+[^agy-hook-probe]: agy 1.5.19: a folder dropped under `config/plugins/` shows in `agy plugin list` as enabled; all six hook events fire with `cwd`, `hookEventName` and `PLUGIN_ROOT`; an injected `systemMessage` reaches the model; a Stop `continue` re-enters the loop.
+[^agy-hooks-doc]: Hook schema, events, tool names and the stdin/stdout contract.
+[^agy-plugins-doc]: Plugin layout; skills are invoked with `/<skill-name>`.

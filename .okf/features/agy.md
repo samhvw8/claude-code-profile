@@ -1,7 +1,7 @@
 ---
 type: Feature
 title: "agy (Antigravity CLI) integration"
-description: "Mirroring a profile into Antigravity CLI's ~/.gemini/config: context link, GEMINI.md style, converted rules and agents, skill links, ownership, and following."
+description: "Mirroring a profile into Antigravity CLI's ~/.gemini/config: context link, GEMINI.md style, converted rules and agents, skill links, hooks, commands and MCP servers in a ccp plugin, ownership, and following."
 resource: internal/profile/agy.go
 tags: [feature, integration, agy]
 generated: { by: claude-code/claude-fable-5-2, at: 2026-11-29T03:40:00Z }
@@ -23,7 +23,9 @@ agy reads none of `~/.claude`, so `ccp agy sync` sets everything up in `~/.gemin
 | Rules | `rules/<name>.md` | Converted copy (below) |
 | Agents | `agents/<name>.md` | Converted copy (below) |
 | Skills | `skills/<name>` | Link to the hub item behind the profile's skill (bundle members resolve inside their bundle, as for omp) |
-| Hooks, commands | — | Not mirrored and named in the report: agy hooks use their own `hooks.json` schema and tool names, and agy has no commands |
+| Hooks | `plugins/ccp/claude-hooks.json`, `plugins/ccp/hooks.json` | The hooks unchanged, in Claude Code's format; agy's `hooks.json` starts `ccp hook-adapt`, which translates payload and answer (below) |
+| Commands | `plugins/ccp/skills/<name>/SKILL.md` | Converted copy: a skill agy runs on `/<name>` |
+| `mcp.json` | `plugins/ccp/mcp_config.json` | Converted copy, mode 0600: only the servers agy does not already have; agy names them `ccp_<server>` |
 
 `AGENTS.md` follows omp's rules: only a link resolving into `~/.ccp` is replaced; a real file or a
 foreign link is reported as occupied; ccp's link is removed when the profile has no `CLAUDE.md`.
@@ -58,6 +60,26 @@ agy truncates a rule file at 24,000 bytes; a larger rule is still written and re
 default instead of what the Claude agent had. Frontmatter that is not valid YAML (prose
 descriptions) is read line by line, as for omp.
 
+# Hooks, commands and MCP servers: the ccp plugin
+
+agy loads every folder under `plugins/` with no install step, so ccp owns one, `plugins/ccp/`, and
+never writes the user's `hooks.json` or `mcp_config.json`
+([decision, event and tool mapping](/decisions/agy-hooks-commands-plugin.md)).
+
+- `ccp hook-adapt agy <event> <claude-hooks.json>` (hidden) reads agy's payload, runs the matching
+  Claude Code hooks with the payload they expect (`tool_name`, `tool_input`, `prompt`, `cwd`,
+  `stop_hook_active`, plus `harness: "agy"`), and prints their merged answer in agy's format.
+- Context from a tool hook waits in `~/.ccp/state/agy-hooks/<conversationId>.ctx` until the next
+  model call.
+- Not ported, and named in the report: hooks on an event agy lacks (`SubagentStop`), a hook whose
+  script the user's own `hooks.json` already names, a command with the name of a profile skill.
+- A command's `argument-hint` and `$ARGUMENTS` get one explaining line each; `allowed-tools` is
+  dropped; links relative to the command file become absolute.
+- MCP servers: `url` becomes `serverUrl`; `headers`, `command`, `args`, `env` are kept. Not
+  ported, and named in the report: a server whose name is in the user's own `mcp_config.json` or
+  in another plugin, and a server that uses `${VAR}`.
+- When the profile has nothing to carry, ccp removes the plugin folder.
+
 # Ownership and safety
 
 Copies are recorded with their hash in `~/.ccp/state/agy.json` and handled exactly like
@@ -66,7 +88,7 @@ reported as edited or occupied. Links are ccp's when they resolve into `~/.ccp`;
 skill links the profile no longer has and leaves hand-made entries alone. A skill whose `SKILL.md`
 has no `description` is skipped, since agy requires one.
 
-If `rules/`, `agents/` or `skills/` is itself a symlink or not a directory, ccp does not write
+If `rules/`, `agents/`, `skills/` or `plugins/` is itself a symlink or not a directory, ccp does not write
 through it: that part is refused with "remove the `<x>` link first", its recorded copies are kept,
 and the rest of the sync runs. `ccp reset` removes ccp's skill and `AGENTS.md` links (they would
 dangle) and `GEMINI.md` through the carrier ledger.

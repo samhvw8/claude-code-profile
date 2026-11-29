@@ -26,6 +26,7 @@ internal/
 ├── hub/        # Hub scanning, item management, settings templates, bundles, item-name validation
 ├── source/     # Unified source system (providers, registries, installer)
 ├── profile/    # Profile CRUD, manifest, settings generation, sync, drift, omp mirror
+├── hookadapt/  # Runs Claude Code hooks under another harness's hook events (agy payload and answer translation)
 ├── symlink/    # Platform-specific symlink operations (unix/windows build tags)
 ├── migration/  # YAML→TOML and flatten migrations, reset, rollback
 └── picker/     # Bubble Tea multi-select TUI with fuzzy search
