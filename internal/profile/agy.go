@@ -125,42 +125,54 @@ func AgySync(paths *config.Paths, p *Profile) (AgyResult, error) {
 	}
 
 	desired := map[string][]byte{}
-	for _, kind := range []struct {
-		itemType config.HubItemType
-		convert  func(name string, data []byte) (string, []byte, error)
-	}{
-		{config.HubRules, func(name string, data []byte) (string, []byte, error) {
+	if !refused[string(config.HubRules)] {
+		for _, rule := range profileRules(paths, p) {
+			ref := string(config.HubRules) + "/" + rule.Name
+			data, err := os.ReadFile(rule.Path)
+			if err != nil {
+				result.Skipped = append(result.Skipped, ref+": "+err.Error())
+				continue
+			}
+			if !ruleMatchesHarness(data, "agy") {
+				continue
+			}
 			out, err := convertAgyRule(data)
-			return name, out, err
-		}},
-		{config.HubAgents, convertAgyAgent},
-	} {
-		if refused[string(kind.itemType)] {
-			continue
+			if err != nil {
+				result.Skipped = append(result.Skipped, ref+": "+err.Error())
+				continue
+			}
+			rel := string(config.HubRules) + "/" + rule.Name
+			if _, dup := desired[rel]; dup {
+				result.Skipped = append(result.Skipped, fmt.Sprintf("%s: another profile item already becomes %s", ref, rel))
+				continue
+			}
+			if len(out) > agyRuleLimit {
+				result.Notes = append(result.Notes, fmt.Sprintf("%s: %s, over agy's %d-byte rule limit — agy truncates it",
+					rel, ompHumanSize(len(out)), agyRuleLimit))
+			}
+			desired[rel] = out
 		}
-		for _, name := range agyProfileFiles(p, kind.itemType) {
-			ref := string(kind.itemType) + "/" + name
-			data, err := os.ReadFile(filepath.Join(p.Path, string(kind.itemType), name))
+	}
+	if !refused[string(config.HubAgents)] {
+		for _, name := range agyProfileFiles(p, config.HubAgents) {
+			ref := string(config.HubAgents) + "/" + name
+			data, err := os.ReadFile(filepath.Join(p.Path, string(config.HubAgents), name))
 			if err != nil {
 				result.Skipped = append(result.Skipped, ref+": "+err.Error())
 				continue
 			}
-			target, out, err := kind.convert(strings.TrimSuffix(name, ".md"), data)
+			target, out, err := convertAgyAgent(strings.TrimSuffix(name, ".md"), data)
 			if err != nil {
 				result.Skipped = append(result.Skipped, ref+": "+err.Error())
 				continue
 			}
-			rel := string(kind.itemType) + "/" + target
+			rel := string(config.HubAgents) + "/" + target
 			if !strings.HasSuffix(rel, ".md") {
 				rel += ".md"
 			}
 			if _, dup := desired[rel]; dup {
 				result.Skipped = append(result.Skipped, fmt.Sprintf("%s: another profile item already becomes %s", ref, rel))
 				continue
-			}
-			if kind.itemType == config.HubRules && len(out) > agyRuleLimit {
-				result.Notes = append(result.Notes, fmt.Sprintf("%s: %s, over agy's %d-byte rule limit — agy truncates it",
-					rel, ompHumanSize(len(out)), agyRuleLimit))
 			}
 			desired[rel] = out
 		}

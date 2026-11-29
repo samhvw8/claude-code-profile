@@ -262,8 +262,14 @@ func (m *Manager) linkHubItem(profileName string, itemType config.HubItemType, i
 		return err
 	}
 
-	// Create symlink, unless an identical one is already there
-	if ok, _ := m.symMgr.Validate(profileItemPath, hubItemPath); !ok {
+	// Create symlink, unless a rule's harness: frontmatter excludes Claude Code.
+	if itemType == config.HubRules && !ruleFileMatchesHarness(hubItemPath, "claude") {
+		if isLink, _ := m.symMgr.IsSymlink(profileItemPath); isLink {
+			if err := os.Remove(profileItemPath); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+	} else if ok, _ := m.symMgr.Validate(profileItemPath, hubItemPath); !ok {
 		if err := m.symMgr.Create(profileItemPath, hubItemPath); err != nil {
 			return err
 		}
@@ -361,6 +367,14 @@ func (m *Manager) linkHubBundle(profileName, bundleName string) error {
 			linkName = filepath.Base(member.Name)
 		}
 		dst := filepath.Join(profile.Path, member.Type, linkName)
+		if member.Type == string(config.HubRules) && !ruleFileMatchesHarness(src, "claude") {
+			if symlink.PointsInto(dst, bundleDir) {
+				if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+			}
+			continue
+		}
 		if err := m.symMgr.Create(dst, src); err != nil {
 			return err
 		}

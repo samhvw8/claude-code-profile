@@ -160,12 +160,15 @@ func ompCheckPrompt(paths *config.Paths, p *Profile, prompt, answer string) OmpP
 		}
 	}
 
-	for _, name := range ompRuleNames(p) {
-		content, err := os.ReadFile(filepath.Join(p.Path, "rules", name))
+	for _, rule := range profileRules(paths, p) {
+		content, err := os.ReadFile(rule.Path)
 		if err != nil {
 			continue // unreadable: RULES.md reports it as skipped
 		}
-		check("rules/"+name, ompPromptNeedle(string(content)), "system prompt", prompt, true)
+		if !ruleMatchesHarness(content, "omp") {
+			continue
+		}
+		check("rules/"+rule.Name, ompPromptNeedle(string(stripHarnessFrontmatter(content))), "system prompt", prompt, true)
 	}
 
 	agentsContent, err := os.ReadFile(filepath.Join(OmpAgentDir(), "AGENTS.md"))

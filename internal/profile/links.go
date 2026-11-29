@@ -42,6 +42,13 @@ func SyncLinks(paths *config.Paths, p *Profile, logf func(format string, args ..
 			}
 			expected[linkName] = paths.HubItemPath(itemType, name)
 		}
+		if itemType == config.HubRules {
+			for linkName, target := range expected {
+				if !ruleFileMatchesHarness(target, "claude") {
+					delete(expected, linkName)
+				}
+			}
+		}
 
 		entries, err := os.ReadDir(itemDir)
 		if err != nil {

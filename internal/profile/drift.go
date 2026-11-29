@@ -125,6 +125,9 @@ func (d *Detector) detectItemTypeDrift(profile *Profile, itemType config.HubItem
 		linkName := name
 		if itemType == config.HubRules {
 			linkName = filepath.Base(name)
+			if !ruleFileMatchesHarness(d.paths.HubItemPath(itemType, name), "claude") {
+				continue
+			}
 		}
 		manifestLinkNames[linkName] = true
 	}
@@ -154,6 +157,9 @@ func (d *Detector) detectItemTypeDrift(profile *Profile, itemType config.HubItem
 				ItemType: itemType,
 				ItemName: name,
 			})
+			continue
+		}
+		if itemType == config.HubRules && !ruleFileMatchesHarness(hubPath, "claude") {
 			continue
 		}
 
@@ -236,7 +242,10 @@ func (d *Detector) detectItemTypeDrift(profile *Profile, itemType config.HubItem
 // are not mistaken for un-tracked "extra" items.
 func (d *Detector) bundleMemberLinkNames(profile *Profile, itemType config.HubItemType) map[string]bool {
 	names := make(map[string]bool)
-	for linkName := range BundleMemberLinks(d.paths, profile.Manifest, itemType) {
+	for linkName, target := range BundleMemberLinks(d.paths, profile.Manifest, itemType) {
+		if itemType == config.HubRules && !ruleFileMatchesHarness(target, "claude") {
+			continue
+		}
 		names[linkName] = true
 	}
 	return names
@@ -283,6 +292,10 @@ func (d *Detector) detectBundleDrift(profile *Profile) ([]DriftItem, error) {
 			linkName := member.Name
 			if member.Type == string(config.HubRules) {
 				linkName = filepath.Base(member.Name)
+				src := filepath.Join(d.paths.BundleDir(bundleName), member.Type, member.Name)
+				if !ruleFileMatchesHarness(src, "claude") {
+					continue
+				}
 			}
 			dst := filepath.Join(profile.Path, member.Type, linkName)
 			info, err := d.symMgr.Info(dst)

@@ -622,9 +622,26 @@ func buildTOMLHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile)
 					plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: target missing or unreadable", itemType, name))
 					continue
 				}
+				if itemType == config.HubRules && !ruleFileMatchesHarness(target, plugin.ID) {
+					continue
+				}
 				plan.Links[dir+"/"+name] = target
 			}
 		case "copy":
+			if itemType == config.HubRules {
+				for _, rule := range profileRules(paths, p) {
+					data, err := os.ReadFile(rule.Path)
+					if err != nil {
+						plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: %v", itemType, rule.Name, err))
+						continue
+					}
+					if !ruleMatchesHarness(data, plugin.ID) {
+						continue
+					}
+					plan.Copies[dir+"/"+rule.Name] = string(stripHarnessFrontmatter(data))
+				}
+				return
+			}
 			for _, name := range agyProfileFiles(p, itemType) {
 				data, err := os.ReadFile(filepath.Join(p.Path, string(itemType), name))
 				if err != nil {
@@ -644,7 +661,7 @@ func buildTOMLHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile)
 		case "link", "copy":
 			addItemSpec(config.HubRules, &HarnessItemSpec{Mode: m.Rules.Mode, Dir: m.Rules.Dir})
 		case "merge":
-			merged, skipped := buildMergedRules(p)
+			merged, skipped := buildMergedRules(paths, p, plugin.ID)
 			plan.Skipped = append(plan.Skipped, skipped...)
 			if merged != "" {
 				plan.Copies[filepath.ToSlash(filepath.Clean(m.Rules.File))] = merged
@@ -658,9 +675,9 @@ func buildTOMLHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile)
 	return plan, nil
 }
 
-func buildMergedRules(p *Profile) (string, []string) {
-	names := agyProfileFiles(p, config.HubRules)
-	if len(names) == 0 {
+func buildMergedRules(paths *config.Paths, p *Profile, harnessID string) (string, []string) {
+	rules := profileRules(paths, p)
+	if len(rules) == 0 {
 		return "", nil
 	}
 	var (
@@ -668,10 +685,13 @@ func buildMergedRules(p *Profile) (string, []string) {
 		skipped []string
 		written int
 	)
-	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(p.Path, string(config.HubRules), name))
+	for _, rule := range rules {
+		data, err := os.ReadFile(rule.Path)
 		if err != nil {
-			skipped = append(skipped, fmt.Sprintf("rules/%s: %v", name, err))
+			skipped = append(skipped, fmt.Sprintf("rules/%s: %v", rule.Name, err))
+			continue
+		}
+		if !ruleMatchesHarness(data, harnessID) {
 			continue
 		}
 		if written == 0 {
@@ -679,7 +699,7 @@ func buildMergedRules(p *Profile) (string, []string) {
 		} else {
 			b.WriteString("\n---\n\n")
 		}
-		b.WriteString(strings.TrimSpace(string(data)))
+		b.WriteString(strings.TrimSpace(string(stripHarnessFrontmatter(data))))
 		b.WriteString("\n")
 		written++
 	}
@@ -746,7 +766,25 @@ func buildHarnessInput(paths *config.Paths, harnessID string, p *Profile) Harnes
 		return out
 	}
 	in.Agents = readFiles(config.HubAgents)
-	in.Rules = readFiles(config.HubRules)
+	desiredRules := harnessDesiredLinks(paths, p.Manifest, config.HubRules)
+	for _, rule := range profileRules(paths, p) {
+		data, err := os.ReadFile(rule.Path)
+		if err != nil {
+			continue
+		}
+		if !ruleMatchesHarness(data, harnessID) {
+			continue
+		}
+		item := HarnessFileInput{
+			Name:    rule.Name,
+			Path:    absClean(rule.Path),
+			Content: string(stripHarnessFrontmatter(data)),
+		}
+		if hubPath, ok := desiredRules[rule.Name]; ok {
+			item.HubPath = absClean(hubPath)
+		}
+		in.Rules = append(in.Rules, item)
+	}
 	in.Commands = readFiles(config.HubCommands)
 	return in
 }
