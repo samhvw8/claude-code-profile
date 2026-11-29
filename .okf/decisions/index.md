@@ -4,6 +4,7 @@ Settled choices with their rationale. Do not re-open one without a user request;
 
 # Architecture and product
 
+* [Harness profile management (draft)](harness-profile-management.md) - 2026-11-28: Draft, not decided: per-session render folders that ccp owns, launched through ccp run; duplicates removed, nouns kept; profile@harness+account only on run, why and ls; an agent contract; live layering tests on agy, opencode, omp and pi.
 * [Account tokens: run a Claude account on profiles it is not linked to](account-tokens.md) - 2026-11-28: An optional 'claude setup-token' token per Claude account, in a secret store ccp owns; ccp run (and pooled picks of busy members) use it only on a profile the account is not linked to, through a token-run folder, without relinking.
 * [A profile's account rule](profile-account-rule.md) - 2026-11-26: ccp account use binds <name>, auto or auto:<pool> to a profile's profile.toml; the global shim ~/.ccp/bin/claude runs plain claude on it wherever the profile loads; deprecates ccp use --accounts.
 * [Linked project installs use a machine-local project ccp.toml](project-linked-sources.md) - 2026-11-25: ccp project install --link links source items into a project's .claude/ and records the source in <project>/ccp.toml and ccp.lock, kept out of git, not in ~/.ccp/ccp.toml.
