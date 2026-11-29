@@ -9,15 +9,12 @@
 package accountusage
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -39,8 +36,6 @@ const (
 	DefaultURL = "https://api.anthropic.com/api/oauth/usage"
 	// FreshFor is how long a saved read is used without asking again.
 	FreshFor = 5 * time.Minute
-
-	defaultAgyTimeout = 30 * time.Second
 
 	// An account at or above these is picked only when every other one is too.
 	busyFiveHour = 80
@@ -98,10 +93,14 @@ type Status struct {
 const (
 	OtherKindClaudeGlobal  = "claude global"
 	OtherKindClaudeProfile = "claude profile"
-	OtherKindAgyPlain      = "agy plain"
 )
 
-// OtherLogin is an unmanaged Claude Code or agy login outside ~/.ccp/accounts.
+// NoAgyUsage is the note of a signed-in agy account: ccp reads no agy usage
+// (Google does not support 'agy -p /usage' from outside clients on consumer
+// plans), so --account auto picks agy accounts by least recent use.
+const NoAgyUsage = "no usage read for agy; picked by least recent use"
+
+// OtherLogin is an unmanaged Claude Code login outside ~/.ccp/accounts.
 // It is shown read-only in `ccp account` and is never picked by --account auto.
 type OtherLogin struct {
 	Kind     string
@@ -115,23 +114,18 @@ type OtherLogin struct {
 	Note     string
 }
 
-// AgyRunner runs `agy <args>` in dir with env and returns stdout.
-type AgyRunner func(ctx context.Context, dir string, args, env []string) ([]byte, error)
-
 // Reader reads account logins and their usage.
 type Reader struct {
-	Store      migration.CredentialStore
-	Keychain   migration.KeychainInspector
-	GOOS       string
-	URL        string
-	HTTP       *http.Client
-	UserAgent  string
-	Now        func() time.Time
-	FreshFor   time.Duration
-	RunAgy     AgyRunner
-	HomeDir    string
-	AgyTimeout time.Duration
-	Env        []string
+	Store     migration.CredentialStore
+	GOOS      string
+	URL       string
+	HTTP      *http.Client
+	UserAgent string
+	Now       func() time.Time
+	FreshFor  time.Duration
+	// HomeDir locates agy account tokens (the sign-in check); "" means the
+	// user's home.
+	HomeDir string
 }
 
 // NewReader returns a reader for this machine's credential store.
@@ -140,14 +134,9 @@ func NewReader(version string) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	var kc migration.KeychainInspector
-	if inspector, ok := store.(migration.KeychainInspector); ok {
-		kc = inspector
-	}
 	home, _ := os.UserHomeDir()
 	return &Reader{
 		Store:    store,
-		Keychain: kc,
 		GOOS:     runtime.GOOS,
 		URL:      DefaultURL,
 		HTTP: &http.Client{
@@ -155,12 +144,10 @@ func NewReader(version string) (*Reader, error) {
 			// The token must never follow a redirect to another host.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		UserAgent:  "ccp/" + version,
-		Now:        time.Now,
-		FreshFor:   FreshFor,
-		RunAgy:     defaultAgyRunner,
-		HomeDir:    home,
-		AgyTimeout: defaultAgyTimeout,
+		UserAgent: "ccp/" + version,
+		Now:       time.Now,
+		FreshFor:  FreshFor,
+		HomeDir:   home,
 	}, nil
 }
 
@@ -194,9 +181,8 @@ func (r *Reader) readOne(s *Status) {
 	t := usageTarget{usage: &s.Usage, live: &s.Live, note: &s.Note}
 	cachePath := filepath.Join(s.Dir, UsageFile)
 	if profile.DefaultHarness(s.Harness) == profile.HarnessAgy {
-		saved := loadUsageFileAt(cachePath)
-		s.Usage = saved.Last
-		r.readAgy(s, saved, cachePath, t)
+		// No usage: an old .ccp-usage.json is ignored, never shown as live.
+		r.readAgy(s)
 		return
 	}
 	email, loggedIn, _ := r.readClaudeLogin(migration.LoginKey(r.GOOS, s.Dir), s.Dir, cachePath, t)
@@ -267,29 +253,10 @@ func (r *Reader) homeDir() (string, error) {
 	return os.UserHomeDir()
 }
 
-func (r *Reader) env() []string {
-	if r.Env != nil {
-		return r.Env
-	}
-	return os.Environ()
-}
-
-func (r *Reader) keychainInspector() migration.KeychainInspector {
-	if r.Keychain != nil {
-		return r.Keychain
-	}
-	if kc, ok := r.Store.(migration.KeychainInspector); ok {
-		return kc
-	}
-	return nil
-}
-
-func nonEmptyFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && !info.IsDir() && info.Size() > 0
-}
-
-func (r *Reader) readAgy(s *Status, saved usageFile, cachePath string, t usageTarget) {
+// readAgy tells whether an agy account is signed in, without running agy:
+// the file-mode token exists and is not empty (it is never read). agy usage is
+// not read at all.
+func (r *Reader) readAgy(s *Status) {
 	home, err := r.homeDir()
 	if err != nil {
 		s.Note = fmt.Sprintf("cannot find home directory: %v", err)
@@ -307,45 +274,10 @@ func (r *Reader) readAgy(s *Status, saved usageFile, cachePath string, t usageTa
 		return
 	}
 	s.LoggedIn = true
-
-	now := r.Now()
-	if r.cachedUsageValid(t, saved, now) {
-		return
-	}
-	snap, err := r.fetchAgy(s.Name, home)
-	r.saveUsageResultAt(cachePath, t, saved, now, snap, err)
+	s.Note = NoAgyUsage
 }
 
-func (r *Reader) fetchAgy(account, home string) (*Snapshot, error) {
-	flagArg, envEntry := profile.AgyLaunch(account)
-	args := []string{flagArg, "-p", "/usage", "--output-format", "json"}
-	env := profile.WithEnv(r.env(), envEntry)
-	if home != "" {
-		env = profile.WithEnv(env, "HOME="+home)
-	}
-	return r.runAgyUsage(home, args, env)
-}
-
-func (r *Reader) runAgyUsage(home string, args, env []string) (*Snapshot, error) {
-	runner := r.RunAgy
-	if runner == nil {
-		runner = defaultAgyRunner
-	}
-	timeout := r.AgyTimeout
-	if timeout <= 0 {
-		timeout = defaultAgyTimeout
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	out, err := runner(ctx, home, args, env)
-	if err != nil {
-		return nil, err
-	}
-	return parseAgyUsage(out)
-}
-
-// ReadOtherLogins returns unmanaged Claude Code and agy logins that exist
+// ReadOtherLogins returns unmanaged Claude Code logins that exist
 // outside ~/.ccp/accounts, caching usage in ~/.ccp/state/usage/<key>.json.
 func (r *Reader) ReadOtherLogins(paths *config.Paths) []OtherLogin {
 	cacheDir := filepath.Join(paths.CcpDir, "state", "usage")
@@ -413,53 +345,6 @@ func (r *Reader) ReadOtherLogins(paths *config.Paths) []OtherLogin {
 		}
 	}
 
-	// 3. agy plain (shared login), macOS only via attribute-only Keychain lookup.
-	if r.GOOS == "darwin" {
-		if inspector := r.keychainInspector(); inspector != nil {
-			probes = append(probes, func() *OtherLogin {
-				found, err := inspector.Exists("gemini", "antigravity")
-				if err != nil || !found {
-					return nil
-				}
-				out := OtherLogin{
-					Kind:     OtherKindAgyPlain,
-					Where:    "~/.gemini/antigravity-cli",
-					CacheKey: "agy-global",
-					Harness:  profile.HarnessAgy,
-				}
-				cachePath := filepath.Join(cacheDir, out.CacheKey+".json")
-				saved := loadUsageFileAt(cachePath)
-				out.Usage = saved.Last
-				t := usageTarget{usage: &out.Usage, live: &out.Live, note: &out.Note}
-				now := r.Now()
-				if r.cachedUsageValid(t, saved, now) {
-					return &out
-				}
-				home, homeErr := r.homeDir()
-				if homeErr != nil {
-					out.Usage = nil
-					out.Note = fmt.Sprintf("cannot find home directory: %v", homeErr)
-					return &out
-				}
-				childEnv, realSSH := stripCCPSshClient(r.env())
-				if realSSH {
-					tokenPath := filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
-					if !nonEmptyFile(tokenPath) {
-						out.Usage = nil
-						out.Note = "SSH session without file token (~/.gemini/antigravity-cli/antigravity-oauth-token)"
-						return &out
-					}
-				}
-				if home != "" {
-					childEnv = profile.WithEnv(childEnv, "HOME="+home)
-				}
-				snap, fetchErr := r.runAgyUsage(home, []string{"-p", "/usage", "--output-format", "json"}, childEnv)
-				r.saveUsageResultAt(cachePath, t, saved, now, snap, fetchErr)
-				return &out
-			})
-		}
-	}
-
 	results := make([]*OtherLogin, len(probes))
 	var wg sync.WaitGroup
 	for i, fn := range probes {
@@ -480,34 +365,6 @@ func (r *Reader) ReadOtherLogins(paths *config.Paths) []OtherLogin {
 	return out
 }
 
-// stripCCPSshClient removes SSH_CLIENT when it holds ccp's own "ccp 0 0" marker
-// and reports whether a real SSH session env var remains set.
-func stripCCPSshClient(env []string) (cleaned []string, realSSH bool) {
-	cleaned = make([]string, 0, len(env))
-	for _, entry := range env {
-		k, v, ok := strings.Cut(entry, "=")
-		if !ok {
-			cleaned = append(cleaned, entry)
-			continue
-		}
-		switch k {
-		case "SSH_CLIENT":
-			if v == "ccp 0 0" {
-				continue
-			}
-			if v != "" {
-				realSSH = true
-			}
-		case "SSH_CONNECTION", "SSH_TTY":
-			if v != "" {
-				realSSH = true
-			}
-		}
-		cleaned = append(cleaned, entry)
-	}
-	return cleaned, realSSH
-}
-
 func absCleanPath(p string) string {
 	if abs, err := filepath.Abs(p); err == nil {
 		return filepath.Clean(abs)
@@ -522,86 +379,6 @@ func sameResolvedDir(a, b string) bool {
 	ra, errA := filepath.EvalSymlinks(a)
 	rb, errB := filepath.EvalSymlinks(b)
 	return errA == nil && errB == nil && ra == rb
-}
-
-func defaultAgyRunner(ctx context.Context, dir string, args, env []string) ([]byte, error) {
-	exe, err := exec.LookPath("agy")
-	if err != nil {
-		return nil, errors.New("agy not found on PATH; install Antigravity CLI (agy) first")
-	}
-	cmd := exec.CommandContext(ctx, exe, args...)
-	cmd.Dir = dir
-	cmd.Env = env
-	cmd.WaitDelay = 2 * time.Second
-	configureAgyCmd(cmd)
-	out, err := cmd.Output()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, errors.New("agy usage timed out")
-	}
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return nil, fmt.Errorf("agy usage failed (exit %d)", exitErr.ExitCode())
-		}
-		return nil, fmt.Errorf("agy usage failed: %w", err)
-	}
-	return out, nil
-}
-
-func parseAgyUsage(data []byte) (*Snapshot, error) {
-	var resp struct {
-		Status  string `json:"status"`
-		Command struct {
-			Data struct {
-				Groups []struct {
-					Name    string `json:"name"`
-					Buckets []struct {
-						Window            string     `json:"window"`
-						RemainingFraction *float64   `json:"remaining_fraction"`
-						ResetTime         *time.Time `json:"reset_time"`
-					} `json:"buckets"`
-				} `json:"groups"`
-			} `json:"data"`
-		} `json:"command"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(data), &resp); err != nil {
-		return nil, errors.New("agy usage output is not the expected JSON")
-	}
-	if resp.Status != "" && resp.Status != "SUCCESS" {
-		return nil, fmt.Errorf("agy usage returned status %s", resp.Status)
-	}
-	snap := &Snapshot{}
-	for _, g := range resp.Command.Data.Groups {
-		for _, b := range g.Buckets {
-			if b.RemainingFraction == nil {
-				continue
-			}
-			used := (1 - *b.RemainingFraction) * 100
-			if used < 0 {
-				used = 0
-			} else if used > 100 {
-				used = 100
-			}
-			w := Window{Utilization: used}
-			if b.ResetTime != nil {
-				w.ResetsAt = *b.ResetTime
-			}
-			if g.Name == "Gemini Models" {
-				switch b.Window {
-				case "5h":
-					snap.FiveHour = &w
-				case "weekly":
-					snap.SevenDay = &w
-				}
-			} else if b.Window == "weekly" && g.Name != "" {
-				snap.Scoped = append(snap.Scoped, Scoped{Name: g.Name, Window: w})
-			}
-		}
-	}
-	if snap.FiveHour == nil && snap.SevenDay == nil {
-		return nil, errors.New("agy usage response has no Gemini Models 5h or weekly limit")
-	}
-	return snap, nil
 }
 
 type apiWindow struct {

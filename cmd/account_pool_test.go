@@ -387,7 +387,7 @@ func TestAccountPoolCommand(t *testing.T) {
 	if prof, pool := boundTo(t, paths, "w1"); pool != "other" || prof != "dev" {
 		t.Errorf("pool set: %q %q", prof, pool)
 	}
-	installFakeAccountReader(t, paths, &fakeAccountStore{}, nil)
+	installFakeAccountReader(t, paths, &fakeAccountStore{})
 	out, err := captureStdout(t, func() error { return runCcp(t, "account", "--json") })
 	if err != nil || !strings.Contains(out, `"pool": "other"`) {
 		t.Errorf("json: %v\n%s", err, out)

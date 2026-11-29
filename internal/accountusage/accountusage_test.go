@@ -1,15 +1,12 @@
 package accountusage
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -285,230 +282,83 @@ func TestReader_FailedReadWaits(t *testing.T) {
 	}
 }
 
-const agyAcctCSample = `{"conversation_id":"","status":"SUCCESS","response":"","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.6148027181625366,"reset_time":"2026-11-24T23:40:35Z"},{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.8139199018478394,"reset_time":"2026-11-20T01:40:35Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.030352680012583733,"reset_time":"2026-11-25T03:27:02Z"},{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":1,"reset_time":"2026-11-20T05:47:01Z"}]}]}}}`
-
-func setupAgy(t *testing.T, name string, tokenContent []byte, runner AgyRunner) (profile.Account, *Reader, string) {
+// fakeAgyOnPath puts an agy on PATH that records each start; agyStarted
+// reports whether anything ran it.
+func fakeAgyOnPath(t *testing.T) (agyStarted func() bool) {
 	t.Helper()
-	root := t.TempDir()
-	home := filepath.Join(root, "home")
-	acctDir := filepath.Join(root, "ccp", "accounts", name)
-	if err := os.MkdirAll(acctDir, 0755); err != nil {
+	bin := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "agy-ran")
+	script := "#!/bin/sh\necho ran >> " + marker + "\necho '{}'\n"
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if tokenContent != nil {
-		tokPath := filepath.Join(home, ".gemini", profile.AgyAppDataDirName(name), "antigravity-oauth-token")
-		if err := os.MkdirAll(filepath.Dir(tokPath), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(tokPath, tokenContent, 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	r := &Reader{
-		Store:      migration.FileStore{},
-		GOOS:       "linux",
-		Now:        func() time.Time { return now },
-		FreshFor:   FreshFor,
-		HomeDir:    home,
-		RunAgy:     runner,
-		AgyTimeout: time.Second,
-	}
-	return profile.Account{Name: name, Profile: "dev", Harness: profile.HarnessAgy, Dir: acctDir}, r, home
-}
-
-func TestReader_AgyNotLoggedIn(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		token []byte
-	}{
-		{"missing token file", nil},
-		{"empty token file", []byte{}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var calls int32
-			a, r, _ := setupAgy(t, "agy1", tc.token, func(context.Context, string, []string, []string) ([]byte, error) {
-				atomic.AddInt32(&calls, 1)
-				return []byte(agyAcctCSample), nil
-			})
-			s := r.Read([]profile.Account{a})[0]
-			if s.LoggedIn || calls != 0 || s.Note != "not logged in" {
-				t.Errorf("status %+v, calls %d", s, calls)
-			}
-		})
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return func() bool {
+		_, err := os.Stat(marker)
+		return err == nil
 	}
 }
 
-func TestReader_AgySampleAcctCAndCaching(t *testing.T) {
-	var calls int32
-	var gotDir string
-	var gotArgs, gotEnv []string
-	a, r, home := setupAgy(t, "acctC", []byte("secret-never-read"), func(_ context.Context, dir string, args, env []string) ([]byte, error) {
-		atomic.AddInt32(&calls, 1)
-		gotDir, gotArgs, gotEnv = dir, args, env
-		return []byte(agyAcctCSample), nil
-	})
-	// Make token file 0000 to verify ccp only stats it and never opens/reads it.
-	tokPath := filepath.Join(home, ".gemini", profile.AgyAppDataDirName("acctC"), "antigravity-oauth-token")
-	if err := os.Chmod(tokPath, 0000); err != nil {
+func agyAccount(t *testing.T, home, name string, token []byte) profile.Account {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "accounts", name)
+	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(tokPath, 0600) })
-
-	s := r.Read([]profile.Account{a})[0]
-	if !s.LoggedIn || !s.Live || s.Email != "" || s.Harness != profile.HarnessAgy || calls != 1 {
-		t.Fatalf("status %+v, calls %d", s, calls)
+	if token != nil {
+		tok := profile.AgyTokenPathIn(home, name)
+		if err := os.MkdirAll(filepath.Dir(tok), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tok, token, 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if gotDir != home {
-		t.Errorf("cwd = %q, want home %q", gotDir, home)
-	}
-	wantArgs := []string{"--app_data_dir=antigravity-cli-ccp-acctC", "-p", "/usage", "--output-format", "json"}
-	if !slices.Equal(gotArgs, wantArgs) {
-		t.Errorf("args = %v, want %v", gotArgs, wantArgs)
-	}
-	if !slices.Contains(gotEnv, "SSH_CLIENT=ccp 0 0") {
-		t.Errorf("env lacks SSH_CLIENT=ccp 0 0")
-	}
-	if v, ok := s.Usage.SevenDay.At(now); !ok || math.Abs(v-38.519728) > 0.01 {
-		t.Errorf("acctC 7d = %v (%v), want ~38.52", v, ok)
-	}
-	if v, ok := s.Usage.FiveHour.At(now); !ok || math.Abs(v-18.608010) > 0.01 {
-		t.Errorf("acctC 5h = %v (%v), want ~18.61", v, ok)
-	}
-	if len(s.Usage.Scoped) != 1 || s.Usage.Scoped[0].Name != "Claude and GPT models" || math.Abs(s.Usage.Scoped[0].Utilization-96.964732) > 0.01 {
-		t.Errorf("scoped = %+v", s.Usage.Scoped)
-	}
-
-	// Second read within 5 minutes reuses cache without invoking agy.
-	s = r.Read([]profile.Account{a})[0]
-	if s.Live || calls != 1 || s.Usage == nil {
-		t.Errorf("cached read: live=%v calls=%d usage=%v", s.Live, calls, s.Usage)
-	}
-
-	// Verify exact 0.617 -> 38.3% mapping.
-	r.Now = func() time.Time { return now.Add(6 * time.Minute) }
-	r.RunAgy = func(context.Context, string, []string, []string) ([]byte, error) {
-		atomic.AddInt32(&calls, 1)
-		return []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.617,"reset_time":"2026-11-24T23:40:35Z"},{"window":"5h","remaining_fraction":0.8,"reset_time":"2026-11-20T01:40:35Z"}]}]}}}`), nil
-	}
-	s = r.Read([]profile.Account{a})[0]
-	if !s.Live || calls != 2 {
-		t.Fatalf("stale refresh: live=%v calls=%d", s.Live, calls)
-	}
-	if v, _ := s.Usage.SevenDay.At(now); math.Abs(v-38.3) > 1e-6 {
-		t.Errorf("0.617 remaining gave %v%% used, want 38.3%%", v)
-	}
-	if v, _ := s.Usage.FiveHour.At(now); math.Abs(v-20) > 1e-6 {
-		t.Errorf("0.8 remaining gave %v%% used, want 20%%", v)
-	}
+	return profile.Account{Name: name, Profile: "dev", Harness: profile.HarnessAgy, Dir: dir}
 }
 
-func TestReader_AgyFailureCacheAndTimeout(t *testing.T) {
-	var calls int32
-	a, r, _ := setupAgy(t, "agy1", []byte("tok"), func(ctx context.Context, _ string, _ []string, _ []string) ([]byte, error) {
-		atomic.AddInt32(&calls, 1)
-		<-ctx.Done()
-		return nil, errors.New("agy usage timed out")
-	})
-	r.AgyTimeout = 20 * time.Millisecond
-	s := r.Read([]profile.Account{a})[0]
-	if !s.LoggedIn || s.Live || !strings.Contains(s.Note, "timed out") || calls != 1 {
-		t.Fatalf("timeout read: %+v calls=%d", s, calls)
-	}
-	// Failure is cached for FreshFor.
-	s = r.Read([]profile.Account{a})[0]
-	if calls != 1 || !strings.Contains(s.Note, "timed out") {
-		t.Errorf("cached failure: %+v calls=%d", s, calls)
-	}
-}
-
-func TestReader_MixedClaudeAndAgyParallel(t *testing.T) {
-	claudeAcc, r, _, srv := setup(t, cred(now.Add(time.Hour)))
-	_ = srv
-	// Avoid loopback bind in sandboxed environments: test Mixed Read with expired Claude + fake Agy.
-	claudeAcc, r, _, _ = setup(t, cred(now.Add(-time.Minute)))
+// agy accounts get a sign-in check from the token file only: no usage, no agy
+// process, and an old .ccp-usage.json is ignored.
+func TestReader_AgySignInWithoutUsage(t *testing.T) {
+	agyStarted := fakeAgyOnPath(t)
 	home := t.TempDir()
-	r.HomeDir = home
-	agyDir := t.TempDir()
-	tokPath := filepath.Join(home, ".gemini", profile.AgyAppDataDirName("agy1"), "antigravity-oauth-token")
-	os.MkdirAll(filepath.Dir(tokPath), 0755)
-	os.WriteFile(tokPath, []byte("tok"), 0600)
-	r.RunAgy = func(context.Context, string, []string, []string) ([]byte, error) {
-		return []byte(agyAcctCSample), nil
-	}
-	agyAcc := profile.Account{Name: "agy1", Profile: "dev", Harness: profile.HarnessAgy, Dir: agyDir}
-	got := r.Read([]profile.Account{claudeAcc, agyAcc})
-	if len(got) != 2 || !got[0].LoggedIn || !got[1].LoggedIn || !got[1].Live {
-		t.Fatalf("mixed read = %+v", got)
-	}
-}
-
-func TestReader_AgyMissingBinary(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-	a, r, _ := setupAgy(t, "agy1", []byte("tok"), nil)
-	s := r.Read([]profile.Account{a})[0]
-	if !s.LoggedIn || s.Live || !strings.Contains(s.Note, "agy not found") {
-		t.Errorf("missing agy: %+v", s)
-	}
-}
-
-func TestParseAgyUsage_EdgeCases(t *testing.T) {
-	if _, err := parseAgyUsage([]byte("not-json")); err == nil {
-		t.Error("invalid JSON accepted")
-	}
-	if _, err := parseAgyUsage([]byte(`{"status":"ERROR"}`)); err == nil || !strings.Contains(err.Error(), "ERROR") {
-		t.Errorf("non-SUCCESS status err = %v", err)
-	}
-	if _, err := parseAgyUsage([]byte(`{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Other","buckets":[{"window":"weekly","remaining_fraction":0.5}]}]}}}`)); err == nil {
-		t.Error("missing Gemini Models accepted")
-	}
-	snap, err := parseAgyUsage([]byte(`{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":1.5},{"window":"weekly","remaining_fraction":-0.2}]}]}}}`))
-	if err != nil {
-		t.Fatalf("clamping parse failed: %v", err)
-	}
-	if v, ok := snap.FiveHour.At(now); !ok || v != 0 || !snap.FiveHour.ResetsAt.IsZero() {
-		t.Errorf("5h clamped = %v (%v) reset=%v", v, ok, snap.FiveHour.ResetsAt)
-	}
-	if v, ok := snap.SevenDay.At(now); !ok || v != 100 {
-		t.Errorf("7d clamped = %v (%v)", v, ok)
-	}
-}
-
-func TestDefaultAgyRunner_PropagatesHomeDirAndExitError(t *testing.T) {
-	binDir := t.TempDir()
-	a, r, home := setupAgy(t, "agy1", []byte("tok"), nil)
-	t.Setenv("HOME", t.TempDir()) // deliberately different from r.HomeDir
-	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
-
-	script := "#!/bin/sh\nif [ \"$HOME\" != \"" + home + "\" ]; then\n  echo \"wrong HOME: $HOME\" >&2\n  exit 2\nfi\nprintf '%s' '{\"status\":\"SUCCESS\",\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"5h\",\"remaining_fraction\":0.5,\"reset_time\":\"2026-11-20T01:40:35Z\"}]}]}}}'\n"
-	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte(script), 0755); err != nil {
+	r := &Reader{Store: migration.FileStore{}, GOOS: "linux", Now: func() time.Time { return now }, FreshFor: FreshFor, HomeDir: home}
+	in := agyAccount(t, home, "agy-in", []byte("tok"))
+	empty := agyAccount(t, home, "agy-empty", []byte{})
+	out := agyAccount(t, home, "agy-out", nil)
+	// A read saved by an older ccp, fresh enough to have been reused.
+	old := `{"last":{"fetched_at":"` + now.Format(time.RFC3339) + `","five_hour":{"utilization":12}}}`
+	if err := os.WriteFile(filepath.Join(in.Dir, UsageFile), []byte(old), 0600); err != nil {
 		t.Fatal(err)
 	}
-
-	s := r.Read([]profile.Account{a})[0]
-	if !s.LoggedIn || !s.Live || s.Usage == nil || s.Usage.FiveHour == nil || s.Usage.FiveHour.Utilization != 50 {
-		t.Fatalf("defaultAgyRunner with custom HomeDir: %+v", s)
+	got := r.Read([]profile.Account{in, empty, out})
+	if s := got[0]; !s.LoggedIn || s.Usage != nil || s.Live || s.Note != NoAgyUsage {
+		t.Errorf("signed in: %+v", s)
 	}
-
-	// Non-zero exit from agy records exit code error.
-	a2, r2, _ := setupAgy(t, "agy2", []byte("tok"), nil)
-	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\nexit 7\n"), 0755); err != nil {
-		t.Fatal(err)
+	for _, s := range got[1:] {
+		if s.LoggedIn || s.Usage != nil || s.Note != "not logged in" {
+			t.Errorf("%s: %+v", s.Name, s)
+		}
 	}
-	s2 := r2.Read([]profile.Account{a2})[0]
-	if !s2.LoggedIn || s2.Live || !strings.Contains(s2.Note, "exit 7") {
-		t.Errorf("exit error: %+v", s2)
+	if agyStarted() {
+		t.Fatal("a usage read started agy")
 	}
 }
 
-func TestPick_MultipleAgyAccounts(t *testing.T) {
+// With no agy usage, Pick takes the signed-in agy account ccp started least
+// recently.
+func TestPick_AgyAccountsByLeastRecentUse(t *testing.T) {
 	statuses := []Status{
-		{Name: "agy-busy", Harness: profile.HarnessAgy, LoggedIn: true, Usage: snap(60, 40, now)},
-		{Name: "agy-free", Harness: profile.HarnessAgy, LoggedIn: true, Usage: snap(15, 20, now)},
-		{Name: "agy-out", Harness: profile.HarnessAgy, LoggedIn: false, Usage: snap(0, 0, now)},
+		{Name: "agy-recent", Harness: profile.HarnessAgy, LoggedIn: true, LastUsed: now.Add(-time.Minute)},
+		{Name: "agy-old", Harness: profile.HarnessAgy, LoggedIn: true, LastUsed: now.Add(-time.Hour)},
+		{Name: "agy-out", Harness: profile.HarnessAgy, LoggedIn: false},
 	}
 	picked, _, err := Pick(statuses, now)
-	if err != nil || picked.Name != "agy-free" {
+	if err != nil || picked.Name != "agy-old" {
 		t.Errorf("picked = %+v, err = %v", picked, err)
+	}
+	if _, _, err := Pick(statuses[2:], now); err == nil {
+		t.Error("picked an agy account that is not signed in")
 	}
 }
 
@@ -591,7 +441,6 @@ func TestReader_ReadOtherLogins_ClaudeDarwinAndCache(t *testing.T) {
 	cur := now
 	r := &Reader{
 		Store:     store,
-		Keychain:  store,
 		GOOS:      "darwin",
 		URL:       srv.URL,
 		HTTP:      srv.Client(),
@@ -599,7 +448,6 @@ func TestReader_ReadOtherLogins_ClaudeDarwinAndCache(t *testing.T) {
 		Now:       func() time.Time { return cur },
 		FreshFor:  FreshFor,
 		HomeDir:   home,
-		Env:       []string{"PATH=/usr/bin"},
 	}
 
 	got := r.ReadOtherLogins(paths)
@@ -683,89 +531,18 @@ func TestReader_ReadOtherLogins_LinuxDeduplicatesGlobalSymlink(t *testing.T) {
 	}
 }
 
-func TestReader_ReadOtherLogins_AgyPlainAndGuards(t *testing.T) {
+
+// The plain agy login is no longer an other login, and listing them never
+// starts agy.
+func TestReader_ReadOtherLogins_NoAgyPlain(t *testing.T) {
+	agyStarted := fakeAgyOnPath(t)
 	paths, home := otherTestPaths(t)
-	store := &fakeCredKeychain{
-		secrets:  map[string][]byte{},
-		services: map[[2]string]bool{},
-	}
-
-	var calls int32
-	var gotArgs, gotEnv []string
-	runner := func(_ context.Context, _ string, args, env []string) ([]byte, error) {
-		atomic.AddInt32(&calls, 1)
-		gotArgs, gotEnv = args, env
-		return []byte(agyAcctCSample), nil
-	}
-
-	cur := now
-	r := &Reader{
-		Store:      store,
-		Keychain:   store,
-		GOOS:       "darwin",
-		Now:        func() time.Time { return cur },
-		FreshFor:   FreshFor,
-		HomeDir:    home,
-		RunAgy:     runner,
-		AgyTimeout: time.Second,
-		Env:        []string{"PATH=/usr/bin", "SSH_CLIENT=ccp 0 0"},
-	}
-
-	// Not signed in (no gemini/antigravity in Keychain): omitted, runner never called.
-	if got := r.ReadOtherLogins(paths); len(got) != 0 || calls != 0 {
-		t.Fatalf("signed-out agy: got=%+v calls=%d", got, calls)
-	}
-
-	// Signed in in Keychain, with SSH_CLIENT=ccp 0 0 stripped before spawning plain agy.
-	store.services[[2]string{"gemini", "antigravity"}] = true
-	got := r.ReadOtherLogins(paths)
-	if len(got) != 1 || got[0].Kind != OtherKindAgyPlain || got[0].Email != "" || !got[0].Live || calls != 1 {
-		t.Fatalf("agy plain = %+v, calls=%d", got, calls)
-	}
-	wantArgs := []string{"-p", "/usage", "--output-format", "json"}
-	if !slices.Equal(gotArgs, wantArgs) {
-		t.Errorf("args = %v, want %v (no --app_data_dir)", gotArgs, wantArgs)
-	}
-	for _, e := range gotEnv {
-		if strings.HasPrefix(e, "SSH_CLIENT=") {
-			t.Errorf("SSH_CLIENT=ccp 0 0 leaked into child env: %v", gotEnv)
-		}
-	}
-
-	// Real SSH without ~/.gemini/antigravity-cli/antigravity-oauth-token skips spawn and shows note.
-	cur = cur.Add(6 * time.Minute)
-	for _, sshEnv := range [][]string{
-		{"PATH=/usr/bin", "SSH_CLIENT=10.0.0.1 12345 22"},
-		{"PATH=/usr/bin", "SSH_CONNECTION=10.0.0.1 12345 10.0.0.2 22"},
-		{"PATH=/usr/bin", "SSH_TTY=/dev/pts/0"},
-		{"PATH=/usr/bin", "SSH_CLIENT=ccp 0 0", "SSH_TTY=/dev/pts/0"},
-	} {
-		r.Env = sshEnv
-		got = r.ReadOtherLogins(paths)
-		if len(got) != 1 || calls != 1 || got[0].Usage != nil || !strings.Contains(got[0].Note, "SSH") {
-			t.Errorf("env %v: got=%+v calls=%d", sshEnv, got, calls)
-		}
-	}
-
-	// Real SSH WITH non-empty file token runs plain agy and caches to agy-global.json (0600).
-	tokPath := filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
-	os.MkdirAll(filepath.Dir(tokPath), 0755)
-	os.WriteFile(tokPath, []byte("tok"), 0600)
-	r.Env = []string{"PATH=/usr/bin", "SSH_TTY=/dev/pts/0"}
-	got = r.ReadOtherLogins(paths)
-	if len(got) != 1 || calls != 2 || !got[0].Live || got[0].Usage == nil {
-		t.Fatalf("SSH with file token: got=%+v calls=%d", got, calls)
-	}
-	info, err := os.Stat(filepath.Join(paths.CcpDir, "state", "usage", "agy-global.json"))
-	if err != nil || info.Mode().Perm() != 0600 {
-		t.Errorf("agy-global.json stat: err=%v mode=%v", err, info)
-	}
-
-	// Non-darwin skips agy plain Keychain lookup.
-	r.GOOS = "linux"
+	store := &fakeCredKeychain{secrets: map[string][]byte{}, services: map[[2]string]bool{{"gemini", "antigravity"}: true}}
+	r := &Reader{Store: store, GOOS: "darwin", Now: func() time.Time { return now }, FreshFor: FreshFor, HomeDir: home}
 	if got := r.ReadOtherLogins(paths); len(got) != 0 {
-		t.Errorf("linux agy plain = %+v, want empty", got)
+		t.Errorf("other logins = %+v", got)
+	}
+	if agyStarted() {
+		t.Fatal("ReadOtherLogins started agy")
 	}
 }
-
-

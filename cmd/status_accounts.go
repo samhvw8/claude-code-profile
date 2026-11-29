@@ -88,10 +88,18 @@ func printAccounts(statuses []accountusage.Status) {
 		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, harness, prof, pool, email, five, week, scoped, asOf, last)
 	}
 	w.Flush()
+	agy := false
 	for _, s := range statuses {
+		if profile.DefaultHarness(s.Harness) == profile.HarnessAgy {
+			agy = agy || s.LoggedIn
+			continue // one line below, not one per account
+		}
 		if s.LoggedIn && s.Note != "" {
 			fmt.Printf("  %s: %s\n", s.Name, s.Note)
 		}
+	}
+	if agy {
+		fmt.Printf("  agy accounts: %s\n", accountusage.NoAgyUsage)
 	}
 	fmt.Println()
 }
@@ -102,7 +110,6 @@ func printOtherLogins(others []accountusage.OtherLogin) {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "  KIND\tWHERE\tEMAIL\t5H\t7D\tAS OF")
 	hasClaudeProfile := false
-	hasAgy := false
 	for _, o := range others {
 		email, five, week, asOf := o.Email, "-", "-", "-"
 		if email == "" {
@@ -115,9 +122,6 @@ func printOtherLogins(others []accountusage.OtherLogin) {
 		if o.Kind == accountusage.OtherKindClaudeProfile {
 			hasClaudeProfile = true
 		}
-		if o.Harness == profile.HarnessAgy {
-			hasAgy = true
-		}
 		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\n", o.Kind, o.Where, email, five, week, asOf)
 	}
 	w.Flush()
@@ -126,14 +130,9 @@ func printOtherLogins(others []accountusage.OtherLogin) {
 			fmt.Printf("  %s (%s): %s\n", o.Kind, o.Where, o.Note)
 		}
 	}
-	if hasClaudeProfile || hasAgy {
+	if hasClaudeProfile {
 		fmt.Println()
-		if hasClaudeProfile {
-			fmt.Println("  ccp migrate --accounts --dry-run previews moving profile logins into accounts (it moves every profile, including the global login)")
-		}
-		if hasAgy {
-			fmt.Println("  add more agy logins with: ccp account add <name> --harness agy")
-		}
+		fmt.Println("  ccp migrate --accounts --dry-run previews moving profile logins into accounts (it moves every profile, including the global login)")
 	}
 	fmt.Println()
 }
