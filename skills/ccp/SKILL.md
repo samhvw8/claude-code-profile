@@ -240,7 +240,9 @@ profile default   ── (no accounts: plain claude, personal login)
 A **pool** is an optional name on an account (`pool = "company"` in its `.ccp-account.toml`), for
 seats shared across profiles. `--account auto:<pool>` picks the pool's account with the most limit
 left **whatever profile it is linked to**: `ccp run` relinks a Claude account to the requested
-profile, but only while no Claude Code session runs on it; agy accounts run on any profile as is.
+profile, but only while no Claude Code session runs on it; agy accounts run on any profile as is,
+but agy loads skills, rules and agents from the shared `~/.gemini/config` (one profile at a time):
+`ccp run` warns when it holds another profile, and `ccp agy sync <profile>` switches it for every agy session.
 `ccp env` and `ccp session` never relink: they only take pool members already linked to the
 profile. An account is in at most one pool.
 

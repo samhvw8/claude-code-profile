@@ -3,7 +3,7 @@ type: Filesystem Layout
 title: The ~/.ccp directory layout
 description: What lives under ~/.ccp — hub, store, sources, profiles, shared data — and how each class of data is shared.
 tags: [architecture, filesystem, hub, profiles]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-23T07:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T01:00:00Z }
 sources:
   - id: dev-reference
     resource: "docs/dev-reference.md (removed 2026-09-14 by the OKF migration)"
@@ -58,6 +58,7 @@ sources:
 │   ├── harnesses/<id>.json     # Copy/link ownership ledger and opt-in marker per custom harness
 │   ├── project-links.toml      # Project roots with ccp project install --link links; machine-local
 │   ├── settings/<profile>.json  # What ccp last wrote to each settings.json; machine-local
+│   ├── agy-settings/<account>.json     # Session settings for an agy account run (main agy settings + the account's list items), passed with --settings
 │   └── usage/<key>.json         # Cached usage of unmanaged logins (0600, 5m window); machine-local
 └── ccp.toml                    # Config + installed sources
 

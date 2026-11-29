@@ -1,7 +1,7 @@
 ---
 type: Decision
-title: "agy accounts use file-based token storage with --app_data_dir and SSH_CLIENT"
-description: "2026-11-20: Account bindings gain harness = \"agy\" (default claude). Each agy account runs in ~/.gemini/antigravity-cli-ccp-<name>/ with SSH_CLIENT set and merged settings.json. Since 2026-11-28 ccp reads no agy usage (agy accounts are picked by least recent use)."
+title: "agy accounts use file-based token storage with --app_data_dir, SSH_CLIENT and the force variable"
+description: "2026-11-20: Account bindings gain harness = \"agy\" (default claude). Each agy account runs in ~/.gemini/antigravity-cli-ccp-<name>/ with SSH_CLIENT and AGY_CLI_FORCE_FILE_TOKEN_STORAGE set (the second since 2026-11-28: agy 1.5.16+ ignores SSH_CLIENT while the Keychain is unlocked). Since 2026-11-28 ccp reads no agy usage (agy accounts are picked by least recent use), passes the merged main settings with --settings instead of writing agy's settings.json, and warns when agy's shared config holds another profile."
 tags: [decision, agy, accounts, activation]
 decided: 2026-11-20
 generated: { by: claude-code/claude-fable-5-2, at: 2026-11-28T16:40:00Z }
@@ -27,25 +27,85 @@ Account bindings in `.ccp-account.toml` gain `harness = "agy"`; absent means `"c
 `.ccp-usage.json`, `.ccp-last-used`, with **no symlinks**) and its Antigravity state in
 `~/.gemini/antigravity-cli-ccp-<name>/` (derived by `profile.AgyAppDataDirName`).
 
-`profile.AgyLaunch` always returns both `--app_data_dir=antigravity-cli-ccp-<name>` and
-`SSH_CLIENT=ccp 0 0` together:
+`profile.AgyLaunch` always returns `--app_data_dir=antigravity-cli-ccp-<name>`, `SSH_CLIENT=ccp 0 0`
+and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` together ([why](#the-force-variable-2026-11-28)):
 
-- `ccp account add <name> [<profile>] --harness agy` creates both folders and writes the merged
-  `settings.json`.
+- `ccp account add <name> [<profile>] --harness agy` creates both folders (it only validates the
+  main `settings.json`; it writes no settings into agy's data dir).
 - `ccp run --account <name>` defaults to `agy`, inserts `--app_data_dir=...` immediately after the
-  executable, sets `SSH_CLIENT=ccp 0 0`, keeps `CLAUDE_CONFIG_DIR` on the profile folder (the one
+  executable, sets `SSH_CLIENT=ccp 0 0` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, keeps `CLAUDE_CONFIG_DIR` on the profile folder (the one
   named, else the bound one),
-  refreshes `settings.json`, and touches `.ccp-last-used`. `--account auto` derives the candidates'
+  passes `--settings=<session settings>` (below), and touches `.ccp-last-used`. `--account auto` derives the candidates'
   harness from the command basename (`agy` vs everything else); with no command, see
   [harness detection](#harness-detection-for-auto-2026-11-24).
 - `ccp env` and `ccp session` refuse `agy` accounts because shell/mise/direnv exports cannot pass
   `--app_data_dir`. `ccp use --accounts` stays Claude-only.
-- Before each run (and at creation), `~/.gemini/antigravity-cli-ccp-<name>/settings.json` is written
-  atomically (`0600`) from `~/.gemini/antigravity-cli/settings.json` while keeping extra account
-  items in `permissions.allow`, `permissions.deny`, `permissions.ask`, and `trustedWorkspaces`.
+- Before each run, ccp writes `~/.ccp/state/agy-settings/<name>.json` (`0600`, ccp's own file):
+  `~/.gemini/antigravity-cli/settings.json` plus the account's extra items in `permissions.allow`,
+  `permissions.deny`, `permissions.ask` and `trustedWorkspaces`, read from the account's
+  `settings.json`. agy gets it with `--settings`, which applies it for the session and never saves
+  it ([below](#session-settings-and-profile-content-2026-11-28)). Without a main file there is no
+  session file and no flag. A `--settings` given after `--` is refused, like `--app_data_dir`.
 - Sign-in (`internal/accountusage`): an agy account counts as signed in when
   `antigravity-oauth-token` exists and is non-empty; the file is never read and agy is never run.
   ccp reads **no agy usage** ([below](#no-agy-usage-reads-2026-11-28)).
+
+# Session settings and profile content (2026-11-28)
+
+**Settings.** Until now ccp wrote the merged settings into `~/.gemini/antigravity-cli-ccp-<name>/settings.json`
+before each run. agy owns that file and rewrites it (fact 6), and ccp does not write into files
+another program owns. agy 1.5.19 has a public flag, `--settings`, documented as "Settings for this
+session only, never saved: a JSON object of settings.json keys, inline or as a file path". So ccp
+writes the same merge to its own `~/.ccp/state/agy-settings/<name>.json` and passes it with that
+flag. `ccp account remove --all` deletes the file. Verified by hand on 1.5.19: a file path is read,
+a missing file or invalid JSON stops agy with a clear error, and a valid file runs normally.
+agy also refuses a key it does not know (`--settings: unknown setting "$schema"`), so ccp drops
+top-level keys that start with `$` from the session file. A live `ccp run --account <agy> -- -p`
+then ran on its bound profile and on another one (with the warning), and left the account's
+`settings.json` unchanged. Those runs used the Keychain login, not the account's own: see
+[the force variable](#the-force-variable-2026-11-28). A key that a later agy no longer knows would stop the
+run with that same error.
+Whether `--settings` replaces a key or merges into it is not verified. The merged file holds both
+lists either way.
+
+**Profile content.** agy reads skills, rules, agents, `AGENTS.md` and `GEMINI.md` only from the
+shared `~/.gemini/config/` (fact 3), and `ccp agy sync` fills it with one profile. So
+`ccp run P --account X -- agy` gets the account and `CLAUDE_CONFIG_DIR` of P, but another profile's
+content when the shared config holds that profile. `AgySync` now records the profile it mirrored
+(`profile` in `~/.ccp/state/agy.json`). When that profile is not P, `ccp run` prints
+`ccp: agy loads skills, rules and agents from ~/.gemini/config, which holds profile A, not P; run
+'ccp agy sync P' to switch it (every agy session sees the change)` and still runs. It does not
+refuse: the login is the part the account gives, and refusing would undo "any profile" (below).
+A state from before this record prints nothing until the next sync.
+
+Options for true per-run content were compared on 2026-11-28 (`--add-dir` with a ccp-made profile
+folder, the hidden `--gemini_dir`, a fake `HOME`, a mount or FUSE view, `.agents/` in the repo, a
+guarded global sync). Live test on agy 1.5.19 in `-p` mode: `agy --add-dir <abs dir>` loaded all
+five parts from that folder (`AGENTS.md`, `GEMINI.md`, `.agents/rules/` with `trigger: always_on`,
+`.agents/skills/<name>/SKILL.md`, `.agents/agents/<name>.md`) with no trust prompt, and listed the
+folder as a workspace folder. Not built yet: the folder becomes part of the agent's workspace, and
+interactive trust is not tested. Upstream issue #1784 (open) asks to make `--gemini-dir` public.
+
+# The force variable (2026-11-28)
+
+Since agy 1.5.16 ("when your login Keychain is unlocked, `agy` now reuses it and falls back to
+file-based token storage when locked"), `SSH_CLIENT` no longer selects the file token on macOS.
+On agy 1.5.19 a `ccp run --account <name>` session logged `keyringAuth: loaded token`, showed the
+Keychain login, and never touched the account's `antigravity-oauth-token`: every agy account ran on
+the one Keychain login, and picking by least recent use spread nothing.
+
+`AgyLaunch` now also returns `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (an env var in the agy binary;
+`profile.AgyForceFileTokenEnv`). `SSH_CLIENT=ccp 0 0` stays for agy before 1.5.16. Verified on
+1.5.19 with the Keychain unlocked: a `ccp run --account <name>` session logs "Using file-based token
+storage because AGY_CLI_FORCE_FILE_TOKEN_STORAGE is set", loads and refreshes the account's own
+token file, and signs in as another Google account than the Keychain one. The same holds for a
+launch that adds a per-session folder (`--gemini_dir`, a relative `--app_data_dir` and `--settings`).
+
+`ccp doctor` prints a note for an agy account whose login file is more than two hours older than
+its last start through ccp (`agyStaleLoginNote`: two modification times, the file is never read).
+agy refreshes an hourly token when it starts on the account's own login, so such a start ran on
+another login. One start with the fixed ccp clears the note. Not verified: Linux, agy before 1.5.16,
+and a locked Keychain (file storage is agy's fallback there).
 
 # No agy usage reads (2026-11-28)
 
@@ -103,7 +163,7 @@ change from run to run with the quota, and Claude Code and agy are not interchan
 
 1. `agy` stores its Google login in a single macOS Keychain item (`gemini`/`antigravity`) across all
    processes; no flag or env var selects another Keychain item.
-2. When `SSH_CLIENT` (or `SSH_CONNECTION`/`SSH_TTY`) is set, `agy` bypasses the Keychain and stores
+2. (agy before 1.5.16, or a locked Keychain; see [the force variable](#the-force-variable-2026-11-28).) When `SSH_CLIENT` (or `SSH_CONNECTION`/`SSH_TTY`) is set, `agy` bypasses the Keychain and stores
    the token at `<appDataDir>/antigravity-oauth-token` (`0600`).
 3. Hidden flag `--app_data_dir=<name>` (relative under `~/.gemini`) moves `appDataDir` while leaving
    shared config (`~/.gemini/config`) shared.
@@ -129,7 +189,7 @@ change from run to run with the quota, and Claude Code and agy are not interchan
 
 - Conversations, history, and MCP sign-ins live inside `~/.gemini/antigravity-cli-ccp-<name>/`, so
   `agy -c` continues only within one account.
-- `SSH_CLIENT` is inherited by every child command `agy` runs.
+- `SSH_CLIENT` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` are inherited by every child command `agy` runs.
 - Depends on undocumented `agy` flags and behavior (`--app_data_dir`, SSH file-token trigger,
   `/usage` JSON schema); upstream issue `#1610` tracks official multi-account support.
 

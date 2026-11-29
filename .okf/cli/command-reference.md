@@ -3,7 +3,7 @@ type: CLI Reference
 title: Command reference
 description: Every ccp command group with a one-line description and an example; hidden commands are marked.
 tags: [cli, reference, commands]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-11-24T05:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T01:00:00Z }
 sources:
   - id: ccp-spec
     resource: "docs/ccp-spec.md, CLI Command Reference (removed 2026-09-14 by the OKF migration)"
@@ -38,7 +38,7 @@ Hidden as of 2026-09-14:[^hidden-cmds] `auto`, `env`, `harness`, `hub outdated`,
 | `ccp which [--path]` | Show the active profile (and account), or its directory | `ccp which --path` |
 | `ccp account [list] [--json]` | List accounts with harness, profile, pool, email, 5-hour and weekly use and last use; text output also shows unmanaged logins read-only (`Other logins (not accounts)`) | `ccp account` |
 | `ccp account add <name> [<profile>] [--harness claude\|agy] [--pool <p>]` | Create an account for a profile (default: the current one), optionally in a pool; Claude accounts log in via `ccp run --account <name>` and `/login`, `--harness agy` accounts sign in via `ccp run --account <name>` | `ccp account add ca1 companyA` |
-| `ccp account remove <name> [--all] [--force]` | Delete an account's login (it can log in again), or with `--all` the login and its data (account folder; for agy also `~/.gemini/antigravity-cli-ccp-<name>/`); refused while a session runs on it, asks to confirm unless `--force` (alias `rm`) | `ccp account remove ca1` |
+| `ccp account remove <name> [--all] [--force]` | Delete an account's login (it can log in again), or with `--all` the login and its data (account folder; for agy also `~/.gemini/antigravity-cli-ccp-<name>/` and `~/.ccp/state/agy-settings/<name>.json`); refused while a session runs on it, asks to confirm unless `--force` (alias `rm`) | `ccp account remove ca1` |
 | `ccp account use [<name>\|auto\|auto:<pool>] [--profile <p>] [--clear]` | Bind an [account rule](/decisions/profile-account-rule.md) to a profile (default: the current one); plain `claude` runs on it wherever the profile loads, through the shim `~/.ccp/bin/claude`. No value prints the rule | `ccp account use auto --profile companyA` |
 | `ccp account pool <name> <pool>\|--clear` | Put an account in a pool for `--account auto:<pool>`, or take it out (rewrites only the pool) | `ccp account pool ca1 company` |
 | `ccp status` | Status and health; with accounts, each one's harness, profile, pool (POOL column), email, 5-hour and 7-day use and last use | `ccp status` |

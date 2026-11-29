@@ -84,10 +84,12 @@ profile, hub-changing commands, and `ccp bootstrap`. `ccp agy` is hidden
 `harness = "agy"` in `.ccp-account.toml` (`~/.ccp/accounts/<name>/`, no symlinks) and an isolated
 agy data folder `~/.gemini/antigravity-cli-ccp-<name>/`. `ccp run --account <name>` (or
 `ccp run <profile> --account auto -- agy`, or `--account auto` with no command when every candidate account is agy) runs `agy`, with any flags given after `--` (`ccp run --account <name> -- --model <m>`), with `--app_data_dir=antigravity-cli-ccp-<name>`
-and `SSH_CLIENT="ccp 0 0"` (on any profile; the bound one is only the default, `--relink` changes it) so `agy` uses file-based token storage instead of the shared Keychain,
-refreshes `~/.gemini/antigravity-cli-ccp-<name>/settings.json` from main while keeping extra list
-items (`permissions.{allow,deny,ask}`, `trustedWorkspaces`), and leaves `CLAUDE_CONFIG_DIR` on the
-profile folder. ccp reads no agy quota (since 2026-11-28); `--account auto` picks agy accounts by least recent use. Rationale and limits:
+and `SSH_CLIENT="ccp 0 0"` plus `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (on any profile; the bound one is only the default, `--relink` changes it) so `agy` uses file-based token storage instead of the shared Keychain,
+passes `--settings=~/.ccp/state/agy-settings/<name>.json` (main settings plus the account's extra list
+items in `permissions.{allow,deny,ask}` and `trustedWorkspaces`; ccp never writes agy's own
+`settings.json`), and leaves `CLAUDE_CONFIG_DIR` on the profile folder. agy still loads skills,
+rules and agents from the shared `~/.gemini/config`: when it holds another profile, `ccp run` warns
+and names `ccp agy sync <profile>`. ccp reads no agy quota (since 2026-11-28); `--account auto` picks agy accounts by least recent use. Rationale and limits:
 [agy accounts decision](/decisions/agy-accounts-file-token-mode.md).
 
 [^agy-loader-tests]: agy v1.5.6 loads `AGENTS.md`/`GEMINI.md` always-on without frontmatter, `rules/*.md` only with `trigger` frontmatter, `skills/<name>/SKILL.md` with a non-empty description, and `agents/<name>.md` with `name`, `description`, `tools`, `subagent`, `mainAgent`, `model`.
