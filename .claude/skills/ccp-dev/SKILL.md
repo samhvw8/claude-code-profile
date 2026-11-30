@@ -32,6 +32,12 @@ internal/
 
 **Watch out:** Max 7 user-facing concepts (6 in use). Prefer flags on existing commands over new commands.
 
+### Reaching the other harnesses
+- A command that changes the active profile or hub items calls `followHarnesses` (`cmd/follow.go`), or sets it as a Cobra `PostRun`. It is the one place a change reaches agy, opencode, pi, omp (style only) and custom harnesses, and only those the user opted into.
+- `ccp profile sync` adds a full omp sync (`syncOptedInOmp`) and runs `syncNamedHarnesses` for `--harness`. A new built-in harness goes into `builtinHarnesses` and that switch in `cmd/profile_sync.go`.
+- Global harness folders hold the active profile only (`globalActive` ignores `CLAUDE_CONFIG_DIR`). Never write another profile into them without an explicit request.
+- Test harness writes with a scratch HOME (`accountCmdEnv`). A real run with `./ccp` rewrites agy's `hooks.json` to call the repo build: re-run the installed `ccp agy sync` afterwards.
+
 ### Picker TUI (`internal/picker/`)
 
 | File | Model | Use |

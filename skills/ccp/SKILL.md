@@ -87,7 +87,22 @@ Linking or unlinking a hook updates `settings.json`'s `hooks` right away; no
 ccp profile capture default               # Save non-hook edits into the fragment
 ccp profile sync default                  # Relink items; regenerate settings.json
 ccp profile sync default --force          # Regenerate even if it drops uncaptured edits
+ccp profile sync --harness agy,omp        # Also sync these harnesses (opts them in)
 ```
+
+Syncing the active profile also gives every harness synced before (agy, omp,
+opencode, pi, custom) a full sync, so one `ccp profile sync` replaces
+`ccp omp sync && ccp opencode sync && ccp agy sync`. omp gets the full
+`ccp omp sync`, which removes links the profile does not use, hand-made ones too.
+
+- `--harness` opts a harness in for good; name only harnesses the user uses.
+  ccp has no command to opt out of pi.
+- In a session with `CLAUDE_CONFIG_DIR` set (an account session), name the
+  profile: `ccp profile sync default`. Without the name it fails with "no active profile".
+- A profile that is not active syncs only Claude Code; the other harnesses keep
+  the active profile unless `--harness` switches them.
+- omp counts as opted in while ccp owns a file there. After every ccp link in omp
+  is gone, run `ccp profile sync --harness omp` again.
 
 Without `--force`, sync never drops uncaptured edits: it updates hooks only and
 names the keys; `ccp profile capture` followed by sync then applies everything. Template switches and fragment edits apply normally,
@@ -107,7 +122,7 @@ omp (oh-my-pi) does not read `~/.claude` unless opted in, so ccp mirrors a profi
 ```bash
 ccp omp link skills/debugging commands/ship.md  # Link hub items to omp
 ccp omp link                                    # Interactive picker (no args)
-ccp omp sync                                    # Reconcile omp with active profile
+ccp omp sync                                    # Reconcile omp with active profile (ccp profile sync does this too once opted in)
 ccp omp list                                    # Links + missing/stale/inert vs profile
 ccp omp unlink skills/debugging                 # Remove ccp links
 ccp omp --profile work sync                     # Target an omp named profile
@@ -156,7 +171,7 @@ adding or changing tool policy:
    - Keep `<profile>/CLAUDE.md`, `hub/rules/`, and `hub/skills/` as the single
      source of truth (naming both Claude Code and `omp` tool bindings where they
      differ).
-   - Run `ccp omp sync && ccp opencode sync` to link `AGENTS.md -> <profile>/CLAUDE.md`,
+   - Run `ccp profile sync` (first time: `--harness omp,opencode`) to link `AGENTS.md -> <profile>/CLAUDE.md`,
      `skills/`, `agents/`, `commands/`, `RULES.md`, and `APPEND_SYSTEM.md`.
    - Run `ccp doctor --verify-omp` to verify in 0 LLM tokens via
      `omp --mode rpc --no-session` (`get_state`) and `~/.omp/agent/config.yml`
@@ -186,7 +201,7 @@ adding or changing tool policy:
        - **Delegation & live teams:** `task` (`name` + `write agent://<id>`) and
          `eval` `workpool`/`agent` on `omp`; `Agent`
          (`CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`) on Claude Code.
-   - **Verify:** Run `ccp omp sync && ccp opencode sync && ccp doctor --verify-omp`
+   - **Verify:** Run `ccp profile sync && ccp doctor --verify-omp`
      (plus `mise run dot:check` when dotfiles-managed).
 
 ### Output styles
