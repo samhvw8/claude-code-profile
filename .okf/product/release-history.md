@@ -3,7 +3,7 @@ type: Changelog
 title: Release history
 description: What changed in each ccp release that the spec recorded, newest first.
 tags: [product, releases, history]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T15:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T14:00:00Z }
 sources:
   - id: ccp-spec
     resource: "docs/ccp-spec.md revision history (removed 2026-09-14 by the OKF migration)"
@@ -20,6 +20,7 @@ The authoritative version is the latest git tag (also stated in `CLAUDE.md`).
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 0.64.0 | 2026-11-30 | Changed: `ccp profile sync` of the active profile gives every opted-in harness a full sync, omp's links included (before, omp's links moved only on a profile switch); omp prints only changes. Added: `profile sync --harness <ids>` syncs the named harnesses (agy, omp, opencode, pi, custom ids) and opts them in ([command flags](/cli/command-flags.md)). |
 | 0.63.0 | 2026-11-29 | Added: `ccp agy sync` writes a plugin ccp owns, `plugins/ccp/`: the profile's Claude Code hooks run unchanged through the hidden `ccp hook-adapt agy`, its commands become skills agy runs on `/<name>`, and the `mcp.json` servers agy does not already have go to `mcp_config.json` (mode 0600) ([decision](/decisions/agy-hooks-commands-plugin.md)). Added: `ccp account token <name> [--clear]` stores a `claude setup-token` token; `ccp run` uses it on a profile the account is not linked to, through a token-run folder ([decision](/decisions/account-tokens.md)). Added: a rule's `harness:` frontmatter limits which harnesses get it. Changed: ccp reads no agy usage; agy accounts are picked by least recent use. Fixed: agy accounts set `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` and pass ccp's own `--settings` file; `ccp run` warns when agy's shared config holds another profile ([agy accounts](/decisions/agy-accounts-file-token-mode.md)). |
 | 0.62.0 | 2026-11-26 | Added: `ccp account use [<name>|auto|auto:<pool>] [--profile p] [--clear]` binds an account rule to a profile (`account` in `profile.toml`); plain `claude` follows it wherever the profile loads through the shim `~/.ccp/bin/claude` and hidden `ccp run --profile-rule` ([decision](/decisions/profile-account-rule.md)). A session on an account keeps it; with no rule, an invalid rule or no usable account, claude runs with the environment unchanged (a note on stderr for the last two). `ccp account` lists the rules. Deprecated: `ccp use --accounts` and `--pool` (they still write a project shim). |
 | 0.61.0 | 2026-11-25 | Added: `ccp project install <source> <items> --link` links source items into a project's `.claude/` for this machine only ([decision](/decisions/project-linked-sources.md)): absolute links into `~/.ccp/sources/`, the source in the project's own `ccp.toml` (marker first line) and its commit in `ccp.lock`, all kept out of git through `.git/info/exclude`. `ccp project install` with no arguments recreates the links; new `ccp project update [source]`; `project list` marks links; `project remove` drops them without touching the clone. `ccp source remove` refuses a clone that a project recorded in `~/.ccp/state/project-links.toml` still links. |
