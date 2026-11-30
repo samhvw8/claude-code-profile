@@ -4,7 +4,7 @@ title: "Output styles"
 description: "The output-styles hub item type: linked into Claude Code like commands, and carried into omp, pi, opencode and agy as a generated file because they have no output styles."
 resource: internal/profile/style_carriers.go
 tags: [feature, output-styles, integration, omp, pi, opencode, agy]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-12T12:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T11:00:00Z }
 sources:
   - id: pi-config-docs
     resource: "pi 0.99.2 docs/configuration.md (installed package)"
@@ -129,7 +129,9 @@ A renamed or rewritten style would otherwise keep its old text in the other harn
 unrelated command removed it. It re-syncs opencode and pi once the user has synced them by hand,
 and refreshes omp's style carrier once ccp owns anything in omp — a style carrier it still owns
 there counts, so deselecting a style always reaches omp. omp's links and context still
-follow profile switches only ([profile switching](/features/omp/profile-switching.md)).
+follow profile switches only ([profile switching](/features/omp/profile-switching.md)), and
+`profile sync` of the active profile, which gives omp a full `ccp omp sync` once ccp owns anything
+there. `profile sync --harness <ids>` runs each named harness's own sync, opting it in.
 
 Changes are not live: editing a hub style's file directly updates Claude Code at once through the
 link, and the other harnesses on the next of those events or an explicit sync. `ccp link --help`

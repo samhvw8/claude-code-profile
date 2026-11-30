@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-11-30
+* **Update**: `ccp profile sync` of the active profile also gives omp a full sync (links, RULES.md, AGENTS.md) once ccp owns anything there; before, omp's links moved only on a profile switch. New `--harness <ids>` runs each named harness's own sync (agy, omp, opencode, pi, custom ids) and opts it in; names are checked before any write, and it refuses `--all`. A plain sync of a profile that is not active says how to switch the harnesses. omp prints only changes (its standing "agent ignored" notes stay in `ccp omp list`). Verified on this Mac (real `default` profile: a removed omp link came back) and on the Ubuntu machine (scratch HOME: restore and prune). Known limits: in a session with `CLAUDE_CONFIG_DIR` set, name the profile; deleting every ccp link in omp opts omp out, and `--harness omp` opts it in again. Updated [command flags](/cli/command-flags.md), [command reference](/cli/command-reference.md), [output styles](/features/output-styles.md#following-the-profile), [omp profile switching](/features/omp/profile-switching.md), README, `skills/ccp/SKILL.md` (limits and the one-command sync in the workflows) and `.claude/skills/ccp-dev/SKILL.md` (how a change reaches the harnesses). Test: `cmd/profile_sync_test.go`.
+
 ## 2026-11-29
 * **Release**: v0.63.0 — [release history](/product/release-history.md).
 * **Update**: [agy plugin](/decisions/agy-hooks-commands-plugin.md#verified) — `ccp hook-adapt` lifts the keys of `call_mcp_tool`'s `Arguments` into `tool_input` (keys seen on agy 1.5.20); Linux runs recorded (podman container, Ubuntu machine); two tests no longer fail under root.

@@ -4,7 +4,7 @@ title: Following profile switches in omp
 description: How ccp use -g and ccp bootstrap keep omp in step with the active profile, and what counts as opting in.
 resource: internal/profile/omp.go
 tags: [omp, activation, profiles]
-generated: { by: claude-code/claude-opus-5, at: 2026-09-14T00:50:10Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T11:00:00Z }
 sources:
   - id: dev-reference
     resource: "docs/dev-reference.md, section omp (oh-my-pi) Portability (removed 2026-09-14 by the OKF migration)"
@@ -23,7 +23,8 @@ outgoing profile's manifest *before* the symlink moves. A link no profile asked 
 Note: 2 omp link(s) are not in profile 'dev' — 'ccp omp sync' would prune them
 ```
 
-`ccp omp sync` remains the reconciling command. A failed follow-up warns rather than failing the
+`ccp omp sync` remains the reconciling command; `ccp profile sync` of the active profile runs it too
+once ccp owns anything in omp. A failed follow-up warns rather than failing the
 switch, because the switch already happened. The migrated product spec still called this follow
 "additive… never prunes"; that described an earlier version.
 

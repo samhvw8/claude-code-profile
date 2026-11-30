@@ -3,7 +3,7 @@ type: CLI Reference
 title: Command reference
 description: Every ccp command group with a one-line description and an example; hidden commands are marked.
 tags: [cli, reference, commands]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T01:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T11:00:00Z }
 sources:
   - id: ccp-spec
     resource: "docs/ccp-spec.md, CLI Command Reference (removed 2026-09-14 by the OKF migration)"
@@ -62,7 +62,7 @@ Hidden as of 2026-09-14:[^hidden-cmds] `auto`, `env`, `harness`, `hub outdated`,
 | `ccp profile rename <old> <new>` | Rename (the new name is validated); linked accounts move with it | `ccp profile rename dev development` |
 | `ccp profile clone <src> <new>` | Clone (hidden) | `ccp profile clone default dev` |
 | `ccp profile diff <a> [b]` | Compare two profiles (hidden) | `ccp profile diff dev prod` |
-| `ccp profile sync [name]` | Regenerate symlinks and settings.json | `ccp profile sync --all` |
+| `ccp profile sync [name] [--harness h,...]` | Regenerate symlinks and settings.json; for the active profile, also a full sync of every opted-in harness (omp links included) | `ccp profile sync --harness agy,omp` |
 | `ccp profile edit [name]` | Add/remove hub items | `ccp profile edit -i` |
 | `ccp profile capture [name]` | Save manual settings edits as a fragment ([details](/reference/settings-templates.md)) | `ccp profile capture --dry-run` |
 

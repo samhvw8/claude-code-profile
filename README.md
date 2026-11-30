@@ -142,7 +142,7 @@ ccp project install https://github.com/owner/repo skills/x --link
 | `ccp profile create <name>` | Create new profile (flags or `-i` interactive) |
 | `ccp profile list` | List all profiles |
 | `ccp profile edit <name>` | Add/remove hub items |
-| `ccp profile sync [--all]` | Regenerate symlinks and settings |
+| `ccp profile sync [--all] [--harness h,...]` | Regenerate symlinks and settings; the active profile also syncs every opted-in harness |
 | `ccp profile fix <name>` | Reconcile profile to match manifest |
 | `ccp profile delete <name>` | Delete a profile |
 

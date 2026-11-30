@@ -3,7 +3,7 @@ type: CLI Reference
 title: Command flags
 description: Flags for ccp commands that take more than a positional argument.
 tags: [cli, reference, flags]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T01:00:00Z }
+generated: { by: claude-code/claude-opus-5-5, at: 2026-11-30T11:00:00Z }
 sources:
   - id: ccp-spec
     resource: "docs/ccp-spec.md, Command Flags (removed 2026-09-14 by the OKF migration)"
@@ -61,6 +61,7 @@ removed in v0.28 ([release history](/product/release-history.md)). Commands:
 | `profile fix` | `-f, --force` | Drop non-existent hub items from the manifest without asking |
 | `profile fix` | `--all` | All profiles; skips hub_missing prompts (add `--force` to auto-remove) |
 | `profile sync` | `--all` | All profiles (does not imply `--force`) |
+| `profile sync` | `--harness=agy,omp,...` | Also sync these harnesses (agy, omp, opencode, pi, custom ids), opting them in; with a profile that is not active, switches them to it. Names are checked before any write; not with `--all` |
 | `profile sync` | `-f, --force` | Regenerate settings.json even if it drops uncaptured edits; hooks ccp did not create are kept ([settings](/reference/settings-templates.md)) |
 | `profile edit` | `--add-<type>=a,b` / `--remove-<type>=a` | Add/remove skills, hooks, rules, commands |
 | `profile edit` | `--template=<name>` | Set the settings template |
