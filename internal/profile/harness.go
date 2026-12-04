@@ -88,7 +88,7 @@ func ExpandHarnessPath(tmpl string) (string, error) {
 		}
 		parts := envExprRe.FindStringSubmatch(match)
 		name, hasDefault, defVal := parts[1], parts[2] != "", parts[3]
-		if v := os.Getenv(name); v != "" {
+		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
 			return v
 		}
 		if hasDefault {
@@ -1356,11 +1356,11 @@ func isProfileCcpLink(symMgr *symlink.Manager, linkPath string, paths *config.Pa
 		return false
 	}
 	if !filepath.IsAbs(raw) {
-		raw = filepath.Join(ompRealPath(filepath.Dir(linkPath)), raw)
+		raw = filepath.Join(resolveDeepestPath(filepath.Dir(linkPath)), raw)
 	}
-	target := ompRealPath(raw)
-	resolvedParentTarget := filepath.Join(ompRealPath(filepath.Dir(raw)), filepath.Base(raw))
-	realProfiles := ompRealPath(paths.ProfilesDir)
+	target := resolveDeepestPath(raw)
+	resolvedParentTarget := filepath.Join(resolveDeepestPath(filepath.Dir(raw)), filepath.Base(raw))
+	realProfiles := resolveDeepestPath(paths.ProfilesDir)
 	return isStrictlyUnderDir(target, realProfiles) || isStrictlyUnderDir(resolvedParentTarget, realProfiles)
 }
 
@@ -1707,6 +1707,10 @@ func HarnessRemove(paths *config.Paths, id string) (HarnessResult, error) {
 	if err := ValidateHarnessID(id); err != nil {
 		return HarnessResult{}, err
 	}
+	return harnessRemoveByID(paths, id)
+}
+
+func harnessRemoveByID(paths *config.Paths, id string) (HarnessResult, error) {
 	var result HarnessResult
 	statePath := harnessStatePath(paths, id)
 	st, err := loadHarnessState(paths, statePath)
@@ -1726,7 +1730,13 @@ func HarnessRemove(paths *config.Paths, id string) (HarnessResult, error) {
 	}
 
 	// Remove or forget any output-style carriers belonging to this harness.
-	if err := retireOtherHarnessStyleCarriers(paths, harnessCarrierGroup(id), []string{st.Root}, "", &result); err != nil {
+	roots := []string{st.Root}
+	if st.Root == "" && id == "pi" {
+		if piDir := PiAgentDir(); piDir != "" {
+			roots = []string{piDir}
+		}
+	}
+	if err := retireOtherHarnessStyleCarriers(paths, harnessCarrierGroup(id), roots, "", &result); err != nil {
 		_ = saveHarnessState(statePath, st)
 		return result, err
 	}
@@ -1755,6 +1765,12 @@ type HarnessFollowResult struct {
 
 // HarnessFollowAll re-syncs every opted-in custom harness for profile p.
 func HarnessFollowAll(paths *config.Paths, p *Profile) []HarnessFollowResult {
+	return HarnessFollowExcept(paths, p, nil)
+}
+
+// HarnessFollowExcept re-syncs opted-in custom harnesses for profile p,
+// skipping any harness ID in skip.
+func HarnessFollowExcept(paths *config.Paths, p *Profile, skip []string) []HarnessFollowResult {
 	entries, err := os.ReadDir(paths.HarnessStateDir())
 	if err != nil {
 		return nil
@@ -1765,7 +1781,7 @@ func HarnessFollowAll(paths *config.Paths, p *Profile) []HarnessFollowResult {
 			continue
 		}
 		id := strings.TrimSuffix(e.Name(), ".json")
-		if ValidateHarnessID(id) != nil {
+		if ValidateHarnessID(id) != nil || slices.Contains(skip, id) {
 			continue
 		}
 		res, err := HarnessSync(paths, id, p)

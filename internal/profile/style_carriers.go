@@ -169,6 +169,24 @@ func (l *carrierLedger) follows(group string) bool {
 	return slices.Contains(l.Follow, group)
 }
 
+func clearCarrierFollow(paths *config.Paths, group string) error {
+	_, err := updateCarrierLedger(paths, func(ledger *carrierLedger) error {
+		filtered := ledger.Follow[:0]
+		for _, g := range ledger.Follow {
+			if g != group {
+				filtered = append(filtered, g)
+			}
+		}
+		if len(filtered) == 0 {
+			ledger.Follow = nil
+		} else {
+			ledger.Follow = slices.Clone(filtered)
+		}
+		return nil
+	})
+	return err
+}
+
 // carrierAction is what a sync does to one carrier path. carrierPlan is the
 // single decision table: sync executes it, status only describes it, so the
 // two can never disagree.

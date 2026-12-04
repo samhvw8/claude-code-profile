@@ -295,12 +295,13 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		var customCount int
 		var bad []string
 		for _, pl := range plugins {
-			if pl.Builtin && pl.Err == nil {
+			if pl.Builtin {
+				if pl.OptedIn && pl.Err != nil {
+					bad = append(bad, fmt.Sprintf("%s: %v", pl.ID, pl.Err))
+				}
 				continue
 			}
-			if !pl.Builtin {
-				customCount++
-			}
+			customCount++
 			if pl.Err != nil {
 				bad = append(bad, fmt.Sprintf("%s: %v", pl.ID, pl.Err))
 			}

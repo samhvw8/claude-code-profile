@@ -471,6 +471,132 @@ func TestPiSync_UnreadableOrBrokenClaudeMdKeepsAgentsMd(t *testing.T) {
 	}
 }
 
+func TestPiRemove_CleansFilesAndLegacyFollow(t *testing.T) {
+	paths, p, home := setupHarnessTestEnv(t)
+	piDir := filepath.Join(home, ".pi-remove-test")
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
+
+	if err := os.WriteFile(filepath.Join(p.Path, "CLAUDE.md"), []byte("# Remove me\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := updateCarrierLedger(paths, func(l *carrierLedger) error {
+		l.Follow = append(l.Follow, carrierGroupPi)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := PiSync(paths, p); err != nil {
+		t.Fatalf("PiSync: %v", err)
+	}
+	ledgerAfterSync, err := loadCarrierLedger(paths)
+	if err != nil {
+		t.Fatalf("loadCarrierLedger after sync: %v", err)
+	}
+	if ledgerAfterSync.follows(carrierGroupPi) {
+		t.Errorf("PiSync left legacy %s follow entry behind", carrierGroupPi)
+	}
+
+	res, err := PiRemove(paths)
+	if err != nil {
+		t.Fatalf("PiRemove: %v", err)
+	}
+	if len(res.Removed) == 0 {
+		t.Errorf("expected PiRemove to remove synced files, got %+v", res)
+	}
+	if PiOptedIn(paths) {
+		t.Errorf("PiOptedIn = true after PiRemove, want false")
+	}
+	for _, rel := range []string{"AGENTS.md", "prompts/deploy.md", "APPEND_SYSTEM.md"} {
+		if _, err := os.Lstat(filepath.Join(piDir, filepath.FromSlash(rel))); !os.IsNotExist(err) {
+			t.Errorf("%s survived PiRemove: %v", rel, err)
+		}
+	}
+
+	// Legacy-only opt-in (style carrier + Follow, no pi.json) must also opt out via PiRemove.
+	stylePath := filepath.Join(piDir, "APPEND_SYSTEM.md")
+	if _, _, err := syncStyleCarriers(paths, p, carrierGroupPi, stylePath); err != nil {
+		t.Fatalf("legacy syncStyleCarriers: %v", err)
+	}
+	if _, err := updateCarrierLedger(paths, func(l *carrierLedger) error {
+		l.Follow = append(l.Follow, carrierGroupPi)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !PiOptedIn(paths) {
+		t.Fatalf("expected PiOptedIn = true for legacy follow")
+	}
+	if _, err := PiRemove(paths); err != nil {
+		t.Fatalf("PiRemove on legacy opt-in: %v", err)
+	}
+	if PiOptedIn(paths) {
+		t.Errorf("PiOptedIn = true after legacy PiRemove, want false")
+	}
+	if _, err := os.Lstat(stylePath); !os.IsNotExist(err) {
+		t.Errorf("legacy style carrier survived PiRemove: %v", err)
+	}
+}
+
+func TestPiSync_BrokenAgentsSymlinkUnderSymlinkedCcp(t *testing.T) {
+	paths, p, home := setupHarnessTestEnv(t)
+	realCcp := filepath.Join(home, "real-ccp")
+	if err := os.Rename(paths.CcpDir, realCcp); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realCcp, paths.CcpDir); err != nil {
+		t.Fatal(err)
+	}
+	p.Path = filepath.Join(paths.ProfilesDir, p.Name)
+
+	piDir := filepath.Join(home, ".pi-broken-symlink-ccp")
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
+	if err := os.MkdirAll(piDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an old AGENTS.md -> ~/.ccp/profiles/dev/CLAUDE.md symlink whose target is missing (broken).
+	agentsPath := filepath.Join(piDir, "AGENTS.md")
+	if err := os.Symlink(filepath.Join(p.Path, "CLAUDE.md"), agentsPath); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := PiSync(paths, p)
+	if err != nil {
+		t.Fatalf("PiSync: %v", err)
+	}
+	if slices.Contains(res.Occupied, "AGENTS.md") {
+		t.Errorf("broken AGENTS.md symlink into symlinked CcpDir reported Occupied: %+v", res)
+	}
+	if !slices.Contains(res.Written, "AGENTS.md") {
+		t.Errorf("expected AGENTS.md upgraded to merged copy, got %+v", res)
+	}
+}
+
+func TestPiSync_WhitespaceAndTildeAgentDir(t *testing.T) {
+	paths, p, home := setupHarnessTestEnv(t)
+
+	// Case 1: whitespace-only PI_CODING_AGENT_DIR falls back to ~/.pi/agent.
+	t.Setenv("PI_CODING_AGENT_DIR", "   \t  ")
+	wantDefault := filepath.Join(home, ".pi", "agent")
+	if got := PiAgentDir(); got != wantDefault {
+		t.Errorf("PiAgentDir() with whitespace = %q, want %q", got, wantDefault)
+	}
+
+	// Case 2: tilde-prefixed PI_CODING_AGENT_DIR expands to $HOME.
+	t.Setenv("PI_CODING_AGENT_DIR", "~/custom-pi-home")
+	wantTilde := filepath.Join(home, "custom-pi-home")
+	if got := PiAgentDir(); got != wantTilde {
+		t.Errorf("PiAgentDir() with ~/ = %q, want %q", got, wantTilde)
+	}
+	res, err := PiSync(paths, p)
+	if err != nil {
+		t.Fatalf("PiSync with ~/ PI_CODING_AGENT_DIR: %v", err)
+	}
+	if res.Root != wantTilde {
+		t.Errorf("PiSync root = %q, want %q", res.Root, wantTilde)
+	}
+}
+
 func TestPiSync_LinkToCopyUpgradeDoesNotReportRemoved(t *testing.T) {
 	paths, p, home := setupHarnessTestEnv(t)
 	piDir := filepath.Join(home, ".pi-upgrade-report")

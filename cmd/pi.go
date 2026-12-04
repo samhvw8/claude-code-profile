@@ -35,8 +35,16 @@ var piSyncCmd = &cobra.Command{
 	RunE:  runPiSync,
 }
 
+var piRemoveCmd = &cobra.Command{
+	Use:   "remove",
+	Short: "Opt out of pi and remove ccp-owned files in pi",
+	Args:  cobra.NoArgs,
+	RunE:  runPiRemove,
+}
+
 func init() {
 	piCmd.AddCommand(piSyncCmd)
+	piCmd.AddCommand(piRemoveCmd)
 	rootCmd.AddCommand(piCmd)
 }
 
@@ -66,8 +74,25 @@ func runPiSync(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Mirrored profile '%s' into %s\n", p.Name, profile.PiAgentDir())
+	fmt.Printf("Mirrored profile '%s' into %s\n", p.Name, result.Root)
 	warnInactiveCarrier(paths, p)
 	reportHarnessResult(result, true)
+	return nil
+}
+
+func runPiRemove(cmd *cobra.Command, args []string) error {
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		return err
+	}
+	if !paths.IsInitialized() {
+		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
+	}
+	result, err := profile.PiRemove(paths)
+	if err != nil {
+		return err
+	}
+	fmt.Println("Opted out of pi")
+	reportHarnessResult(result, false)
 	return nil
 }

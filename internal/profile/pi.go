@@ -2,8 +2,6 @@ package profile
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
 )
@@ -11,14 +9,11 @@ import (
 // PiAgentDir returns pi's user-level agent directory: PI_CODING_AGENT_DIR when
 // set, else ~/.pi/agent — the same rule pi uses.
 func PiAgentDir() string {
-	if dir := os.Getenv("PI_CODING_AGENT_DIR"); dir != "" {
-		return dir
-	}
-	home, err := os.UserHomeDir()
+	dir, err := ExpandHarnessPath("${env:PI_CODING_AGENT_DIR:-~/.pi/agent}")
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".pi", "agent")
+	return dir
 }
 
 // PiOptedIn reports whether ccp has synced to pi before: either through the
@@ -37,7 +32,27 @@ func PiSync(paths *config.Paths, p *Profile) (HarnessResult, error) {
 	if PiAgentDir() == "" {
 		return HarnessResult{}, fmt.Errorf("cannot locate pi's agent directory")
 	}
-	return HarnessSyncBuiltin(paths, "pi", p)
+	res, err := HarnessSyncBuiltin(paths, "pi", p)
+	if err != nil {
+		return res, err
+	}
+	if err := clearCarrierFollow(paths, carrierGroupPi); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// PiRemove removes ccp-owned files, links, output-style carriers, state, and
+// legacy follow opt-in for pi.
+func PiRemove(paths *config.Paths) (HarnessResult, error) {
+	res, err := harnessRemoveByID(paths, "pi")
+	if err != nil {
+		return res, err
+	}
+	if err := clearCarrierFollow(paths, carrierGroupPi); err != nil {
+		return res, err
+	}
+	return res, nil
 }
 
 // PiFollowProfile re-syncs after the active profile changed, once the user has

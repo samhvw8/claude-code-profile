@@ -86,6 +86,7 @@ func runHarnessList(cmd *cobra.Command, args []string) error {
 			ID      string `json:"id"`
 			Name    string `json:"name,omitempty"`
 			Kind    string `json:"kind"`
+			Builtin bool   `json:"builtin"`
 			Path    string `json:"path"`
 			Root    string `json:"root,omitempty"`
 			OptedIn bool   `json:"opted_in"`
@@ -93,7 +94,7 @@ func runHarnessList(cmd *cobra.Command, args []string) error {
 		}
 		out := make([]itemJSON, len(plugins))
 		for i, p := range plugins {
-			j := itemJSON{ID: p.ID, Name: p.Name, Kind: p.Kind, Path: p.Path, Root: p.Root, OptedIn: p.OptedIn}
+			j := itemJSON{ID: p.ID, Name: p.Name, Kind: p.Kind, Builtin: p.Builtin, Path: p.Path, Root: p.Root, OptedIn: p.OptedIn}
 			if p.Err != nil {
 				j.Error = p.Err.Error()
 			}
@@ -102,10 +103,6 @@ func runHarnessList(cmd *cobra.Command, args []string) error {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		return enc.Encode(out)
-	}
-	if len(plugins) == 0 {
-		fmt.Printf("No custom harnesses found in %s or on PATH (ccp-harness-<id>).\n", paths.HarnessesDir())
-		return nil
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "  ID\tKIND\tOPTED IN\tROOT\tPATH")
@@ -187,16 +184,28 @@ func runHarnessCheck(cmd *cobra.Command, args []string) error {
 	}
 	var plugins []profile.HarnessPlugin
 	profileName := ""
+	failed := 0
 	if len(args) >= 1 {
-		if b, _, bErr := profile.FindBuiltinHarness(paths, args[0]); bErr == nil {
-			plugins = []profile.HarnessPlugin{b}
-		} else {
-			pl, fErr := profile.FindHarness(paths, args[0])
-			if fErr != nil {
+		all, err := profile.DiscoverHarnesses(paths)
+		if err != nil {
+			return err
+		}
+		for _, pl := range all {
+			if pl.ID != args[0] {
+				continue
+			}
+			if pl.Err != nil {
+				fmt.Printf("%s: FAIL — %v\n", pl.ID, pl.Err)
+				failed++
+				continue
+			}
+			plugins = append(plugins, pl)
+		}
+		if len(plugins) == 0 && failed == 0 {
+			if _, fErr := profile.FindHarness(paths, args[0]); fErr != nil {
 				fmt.Printf("%s: FAIL — %v\n", args[0], fErr)
 				return fmt.Errorf("1 harness plugin(s) failed check")
 			}
-			plugins = []profile.HarnessPlugin{pl}
 		}
 		if len(args) == 2 {
 			profileName = args[1]
@@ -207,18 +216,22 @@ func runHarnessCheck(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return err
 		}
-		if len(plugins) == 0 {
-			fmt.Printf("No custom harnesses found in %s or on PATH (ccp-harness-<id>).\n", paths.HarnessesDir())
-			return nil
+	}
+	var p *profile.Profile
+	if len(plugins) > 0 {
+		var err error
+		p, err = resolveHarnessTargetProfile(paths, profileName)
+		if err != nil {
+			return err
 		}
 	}
-	p, err := resolveHarnessTargetProfile(paths, profileName)
-	if err != nil {
-		return err
-	}
 
-	failed := 0
 	for _, pl := range plugins {
+		if pl.Err != nil {
+			fmt.Printf("%s: FAIL — %v\n", pl.ID, pl.Err)
+			failed++
+			continue
+		}
 		plan, err := profile.HarnessBuildPlan(paths, pl, p)
 		if err != nil {
 			fmt.Printf("%s: FAIL — %v\n", pl.ID, err)
@@ -285,11 +298,15 @@ func reportHarnessResult(r profile.HarnessResult, verbose bool) {
 // followCustomHarnesses re-syncs every opted-in custom harness after the active
 // profile changed. Failures are warnings: the profile change already happened.
 func followCustomHarnesses(paths *config.Paths, profileName string) {
+	followCustomHarnessesExcept(paths, profileName, nil)
+}
+
+func followCustomHarnessesExcept(paths *config.Paths, profileName string, skip []string) {
 	active := harnessProfile(paths, profileName)
 	if active == nil {
 		return
 	}
-	for _, res := range profile.HarnessFollowAll(paths, active) {
+	for _, res := range profile.HarnessFollowExcept(paths, active, skip) {
 		if res.Err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: could not sync harness %s: %v\n", res.ID, res.Err)
 			continue

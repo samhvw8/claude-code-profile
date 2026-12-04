@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
@@ -17,6 +18,10 @@ import (
 // profile switches ('ccp use -g', bootstrap) on their own. Failures are
 // warnings: the change itself already happened.
 func followHarnesses(paths *config.Paths, profileName string) {
+	followHarnessesExcept(paths, profileName, nil)
+}
+
+func followHarnessesExcept(paths *config.Paths, profileName string, skip []string) {
 	// Accounts and token-run folders linked to the profile see its new
 	// top-level entries now, not only when 'ccp run/session/env --account' runs again.
 	profile.RefreshAccounts(paths, profileName)
@@ -31,27 +36,35 @@ func followHarnesses(paths *config.Paths, profileName string) {
 		fmt.Fprintf(os.Stderr, "Warning: %s\n", note)
 	}
 
-	followOpencode(paths, profileName)
-	followAgy(paths, profileName)
-	followCustomHarnesses(paths, profileName)
+	if !slices.Contains(skip, "opencode") {
+		followOpencode(paths, profileName)
+	}
+	if !slices.Contains(skip, "agy") {
+		followAgy(paths, profileName)
+	}
+	followCustomHarnessesExcept(paths, profileName, skip)
 
 	active := harnessProfile(paths, profileName)
 	if active == nil {
 		return
 	}
-	if res, err := profile.PiFollowProfile(paths, active); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not sync pi: %v\n", err)
-	} else if res.HasChanges() {
-		fmt.Println("pi:")
-		reportHarnessResult(res, false)
+	if !slices.Contains(skip, "pi") {
+		if res, err := profile.PiFollowProfile(paths, active); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: could not sync pi: %v\n", err)
+		} else if res.HasChanges() {
+			fmt.Println("pi:")
+			reportHarnessResult(res, false)
+		}
 	}
-	lines, err := profile.OmpRefreshStyle(paths, active)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not sync omp: %v\n", err)
-		return
-	}
-	for _, line := range lines {
-		fmt.Printf("omp: %s\n", line)
+	if !slices.Contains(skip, "omp") {
+		lines, err := profile.OmpRefreshStyle(paths, active)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: could not sync omp: %v\n", err)
+			return
+		}
+		for _, line := range lines {
+			fmt.Printf("omp: %s\n", line)
+		}
 	}
 }
 

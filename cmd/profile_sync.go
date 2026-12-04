@@ -133,7 +133,7 @@ func runProfileSync(cmd *cobra.Command, args []string) error {
 	if err := syncNamedHarnesses(paths, p, syncHarnesses); err != nil {
 		return err
 	}
-	followHarnesses(paths, p.Name)
+	followHarnessesExcept(paths, p.Name, syncHarnesses)
 	if !slices.Contains(syncHarnesses, "omp") {
 		syncOptedInOmp(paths, p.Name)
 	}
@@ -158,7 +158,7 @@ func checkHarnessIDs(paths *config.Paths, ids []string) error {
 		return err
 	}
 	for _, pl := range plugins {
-		if pl.Err == nil {
+		if pl.Err == nil && !slices.Contains(valid, pl.ID) {
 			valid = append(valid, pl.ID)
 		}
 	}
