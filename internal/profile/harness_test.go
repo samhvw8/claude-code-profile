@@ -275,7 +275,16 @@ func TestExecHarnessPlugin_SyncAndPathGuards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plugins) != 1 || plugins[0].ID != "mytool" || plugins[0].Kind != HarnessKindExec {
+	var foundMytool, foundPi bool
+	for _, pl := range plugins {
+		if pl.ID == "mytool" && pl.Kind == HarnessKindExec && !pl.Builtin {
+			foundMytool = true
+		}
+		if pl.ID == "pi" && pl.Kind == HarnessKindTOML && pl.Builtin {
+			foundPi = true
+		}
+	}
+	if !foundMytool || !foundPi {
 		t.Fatalf("DiscoverHarnesses = %+v", plugins)
 	}
 
@@ -322,12 +331,41 @@ func TestCouncilRegressions_RulesLinkSkillsCopyAndEnvGuards(t *testing.T) {
 		t.Fatalf("expected rules linked, got %+v", res)
 	}
 
-	// 2. [skills] mode = "copy" is rejected during validation.
+	// 2. [skills] mode = "copy" is rejected during validation, and [context] merge/link mismatches fail.
 	os.WriteFile(filepath.Join(paths.HarnessesDir(), "badskills.toml"), []byte(
 		"root = \""+filepath.Join(home, ".bs")+"\"\n[skills]\nmode = \"copy\"\ndir = \"skills\"\n",
 	), 0644)
 	if _, err := FindHarness(paths, "badskills"); err == nil {
 		t.Fatal("expected [skills] mode = \"copy\" to fail validation")
+	}
+	os.WriteFile(filepath.Join(paths.HarnessesDir(), "badctx1.toml"), []byte(
+		"root = \""+filepath.Join(home, ".bc1")+"\"\n[context]\nmode = \"merge\"\nlink = \"AGENTS.md\"\n",
+	), 0644)
+	if _, err := FindHarness(paths, "badctx1"); err == nil {
+		t.Fatal("expected [context] mode = \"merge\" with link to fail validation")
+	}
+	os.WriteFile(filepath.Join(paths.HarnessesDir(), "badctx2.toml"), []byte(
+		"root = \""+filepath.Join(home, ".bc2")+"\"\n[context]\nmode = \"link\"\nfile = \"AGENTS.md\"\n",
+	), 0644)
+	if _, err := FindHarness(paths, "badctx2"); err == nil {
+		t.Fatal("expected [context] mode = \"link\" with file to fail validation")
+	}
+
+	// [context] mode = "merge" writes CLAUDE.md + rules into the configured file.
+	ctxMergeRoot := filepath.Join(home, ".ctx-merge")
+	os.WriteFile(filepath.Join(paths.HarnessesDir(), "cmerge.toml"), []byte(
+		"root = \""+ctxMergeRoot+"\"\n[context]\nmode = \"merge\"\nfile = \"CONTEXT.md\"\n",
+	), 0644)
+	cmergeRes, err := HarnessSync(paths, "cmerge", p)
+	if err != nil {
+		t.Fatalf("cmerge sync: %v", err)
+	}
+	if !slices.Contains(cmergeRes.Written, "CONTEXT.md") {
+		t.Fatalf("expected CONTEXT.md written, got %+v", cmergeRes)
+	}
+	ctxData, err := os.ReadFile(filepath.Join(ctxMergeRoot, "CONTEXT.md"))
+	if err != nil || !strings.Contains(string(ctxData), "# Dev Instructions") || !strings.Contains(string(ctxData), "# Rule 1") {
+		t.Fatalf("CONTEXT.md = %q (%v)", ctxData, err)
 	}
 
 	// 3. Unset ${env:VAR} without default, relative root, and dangerous roots fail.

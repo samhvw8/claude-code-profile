@@ -286,14 +286,21 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// Check 7b: custom harness plugins (only shown when any exist)
+	// Check 7b: custom harness plugins (only shown when any exist or fail)
 	if plugins, err := profile.DiscoverHarnesses(paths); err != nil {
 		fmt.Println("Checking custom harnesses... FAIL")
 		fmt.Printf("  → %v\n", err)
 		issues++
-	} else if len(plugins) > 0 {
+	} else {
+		var customCount int
 		var bad []string
 		for _, pl := range plugins {
+			if pl.Builtin && pl.Err == nil {
+				continue
+			}
+			if !pl.Builtin {
+				customCount++
+			}
 			if pl.Err != nil {
 				bad = append(bad, fmt.Sprintf("%s: %v", pl.ID, pl.Err))
 			}
@@ -304,8 +311,8 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 				fmt.Printf("  → %s\n", b)
 			}
 			issues += len(bad)
-		} else {
-			fmt.Printf("Checking custom harnesses... OK (%d)\n", len(plugins))
+		} else if customCount > 0 {
+			fmt.Printf("Checking custom harnesses... OK (%d)\n", customCount)
 		}
 	}
 

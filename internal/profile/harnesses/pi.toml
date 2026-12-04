@@ -1,0 +1,18 @@
+id = "pi"
+name = "pi"
+root = "${env:PI_CODING_AGENT_DIR:-~/.pi/agent}"
+
+[context]
+mode = "merge"
+file = "AGENTS.md"
+
+[skills]
+mode = "link"
+dir = "skills"
+
+[commands]
+mode = "link"
+dir = "prompts"
+
+[output_style]
+file = "APPEND_SYSTEM.md"

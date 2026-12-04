@@ -17,14 +17,15 @@ var piCmd = &cobra.Command{
 	Long: `Mirror a ccp profile into pi (~/.pi/agent, or PI_CODING_AGENT_DIR).
 
 pi natively loads AGENTS.md, skills/, prompts/, and APPEND_SYSTEM.md from its
-agent directory. ccp links AGENTS.md to the profile's CLAUDE.md, links skills
-and commands into skills/ and prompts/, and writes the active output style into
-APPEND_SYSTEM.md (removing it when the profile selects none or a built-in
-style). Agents and rules are not linked because pi does not load them there.
+agent directory, and has no separate rules loader. ccp merges the profile's
+CLAUDE.md and profile rules into AGENTS.md (tracked by the copy ledger,
+replacing an earlier ccp-profile AGENTS.md symlink and never overwriting a
+hand-written AGENTS.md), links skills and commands into skills/ and prompts/,
+and writes the active output style into APPEND_SYSTEM.md.
 
 After the first sync, ccp keeps pi current whenever the active profile changes:
 'ccp use -g', link and unlink, 'profile edit', 'profile sync' and 'ccp bootstrap'.
-Existing non-ccp files and hand-edited style files are left alone.`,
+Existing non-ccp files and hand-edited copies are left alone.`,
 }
 
 var piSyncCmd = &cobra.Command{

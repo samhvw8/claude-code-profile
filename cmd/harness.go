@@ -185,24 +185,31 @@ func runHarnessCheck(cmd *cobra.Command, args []string) error {
 	if !paths.IsInitialized() {
 		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
 	}
-	var ids []string
+	var plugins []profile.HarnessPlugin
 	profileName := ""
 	if len(args) >= 1 {
-		ids = []string{args[0]}
+		if b, _, bErr := profile.FindBuiltinHarness(paths, args[0]); bErr == nil {
+			plugins = []profile.HarnessPlugin{b}
+		} else {
+			pl, fErr := profile.FindHarness(paths, args[0])
+			if fErr != nil {
+				fmt.Printf("%s: FAIL — %v\n", args[0], fErr)
+				return fmt.Errorf("1 harness plugin(s) failed check")
+			}
+			plugins = []profile.HarnessPlugin{pl}
+		}
 		if len(args) == 2 {
 			profileName = args[1]
 		}
 	} else {
-		plugins, err := profile.DiscoverHarnesses(paths)
+		var err error
+		plugins, err = profile.DiscoverHarnesses(paths)
 		if err != nil {
 			return err
 		}
 		if len(plugins) == 0 {
 			fmt.Printf("No custom harnesses found in %s or on PATH (ccp-harness-<id>).\n", paths.HarnessesDir())
 			return nil
-		}
-		for _, pl := range plugins {
-			ids = append(ids, pl.ID)
 		}
 	}
 	p, err := resolveHarnessTargetProfile(paths, profileName)
@@ -211,10 +218,10 @@ func runHarnessCheck(cmd *cobra.Command, args []string) error {
 	}
 
 	failed := 0
-	for _, id := range ids {
-		plan, err := profile.HarnessCheck(paths, id, p)
+	for _, pl := range plugins {
+		plan, err := profile.HarnessBuildPlan(paths, pl, p)
 		if err != nil {
-			fmt.Printf("%s: FAIL — %v\n", id, err)
+			fmt.Printf("%s: FAIL — %v\n", pl.ID, err)
 			failed++
 			continue
 		}
@@ -223,7 +230,7 @@ func runHarnessCheck(cmd *cobra.Command, args []string) error {
 			styleNote = ", style=" + plan.StyleFile
 		}
 		fmt.Printf("%s: OK — root=%s (%d links, %d copies%s)\n",
-			id, plan.Root, len(plan.Links), len(plan.Copies), styleNote)
+			pl.ID, plan.Root, len(plan.Links), len(plan.Copies), styleNote)
 		for _, s := range plan.Skipped {
 			fmt.Printf("  skipped: %s\n", s)
 		}
