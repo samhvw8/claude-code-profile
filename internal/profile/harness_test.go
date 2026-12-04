@@ -818,3 +818,45 @@ func TestCouncilRound2Regressions(t *testing.T) {
 		t.Fatalf("expected directory reported as Occupied, got %+v", dirRes)
 	}
 }
+
+func TestManifestValidation_RejectsPathCollisions(t *testing.T) {
+	paths, _, home := setupHarnessTestEnv(t)
+	os.MkdirAll(paths.HarnessesDir(), 0755)
+	cases := []struct {
+		name string
+		toml string
+	}{
+		{
+			name: "context-vs-rules-file",
+			toml: "root = \"" + filepath.Join(home, ".col1") + "\"\n[context]\nmode = \"merge\"\nfile = \"AGENTS.md\"\n[rules]\nmode = \"merge\"\nfile = \"AGENTS.md\"\n",
+		},
+		{
+			name: "context-vs-style-file",
+			toml: "root = \"" + filepath.Join(home, ".col2") + "\"\n[context]\nmode = \"merge\"\nfile = \"SHARED.md\"\n[output_style]\nfile = \"SHARED.md\"\n",
+		},
+		{
+			name: "skills-vs-commands-dir",
+			toml: "root = \"" + filepath.Join(home, ".col3") + "\"\n[skills]\nmode = \"link\"\ndir = \"shared\"\n[commands]\nmode = \"link\"\ndir = \"shared\"\n",
+		},
+		{
+			name: "nested-dir-under-dir",
+			toml: "root = \"" + filepath.Join(home, ".col4") + "\"\n[skills]\nmode = \"link\"\ndir = \"items\"\n[commands]\nmode = \"copy\"\ndir = \"items/prompts\"\n",
+		},
+		{
+			name: "file-inside-dir",
+			toml: "root = \"" + filepath.Join(home, ".col5") + "\"\n[skills]\nmode = \"link\"\ndir = \"skills\"\n[output_style]\nfile = \"skills/STYLE.md\"\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(paths.HarnessesDir(), tc.name+".toml")
+			if err := os.WriteFile(path, []byte(tc.toml), 0644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := loadHarnessManifest(path, tc.name)
+			if err == nil {
+				t.Errorf("expected path collision error for %s, got nil", tc.name)
+			}
+		})
+	}
+}

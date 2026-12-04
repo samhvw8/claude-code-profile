@@ -224,6 +224,7 @@ type HarnessPlan struct {
 	StyleFile  string            `json:"style_file,omitempty"`
 	Skipped    []string          `json:"skipped,omitempty"`
 	Notes      []string          `json:"notes,omitempty"`
+	keepCopies []string
 }
 
 // HarnessResult reports what a custom harness sync or remove did.
@@ -655,6 +656,52 @@ func validateManifestSpec(m *HarnessManifest) error {
 			return fmt.Errorf("[output_style].file: %w", err)
 		}
 	}
+
+	type manifestTarget struct {
+		section string
+		path    string
+	}
+	var targets []manifestTarget
+	addTarget := func(section, raw string) {
+		targets = append(targets, manifestTarget{
+			section: section,
+			path:    filepath.ToSlash(filepath.Clean(raw)),
+		})
+	}
+	if m.Context != nil {
+		if m.Context.Mode == "merge" {
+			addTarget("[context].file", m.Context.File)
+		} else {
+			addTarget("[context].link", m.Context.Link)
+		}
+	}
+	if m.Skills != nil {
+		addTarget("[skills].dir", m.Skills.Dir)
+	}
+	if m.Commands != nil {
+		addTarget("[commands].dir", m.Commands.Dir)
+	}
+	if m.Agents != nil {
+		addTarget("[agents].dir", m.Agents.Dir)
+	}
+	if m.Rules != nil {
+		if m.Rules.Mode == "merge" {
+			addTarget("[rules].file", m.Rules.File)
+		} else {
+			addTarget("[rules].dir", m.Rules.Dir)
+		}
+	}
+	if m.OutputStyle != nil {
+		addTarget("[output_style].file", m.OutputStyle.File)
+	}
+	for i := 0; i < len(targets); i++ {
+		for j := i + 1; j < len(targets); j++ {
+			a, b := targets[i], targets[j]
+			if a.path == b.path || strings.HasPrefix(b.path, a.path+"/") || strings.HasPrefix(a.path, b.path+"/") {
+				return fmt.Errorf("path collision between %s (%q) and %s (%q)", a.section, a.path, b.section, b.path)
+			}
+		}
+	}
 	return nil
 }
 
@@ -750,10 +797,13 @@ func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest
 				plan.Links[filepath.ToSlash(filepath.Clean(m.Context.Link))] = absClean(claudeMD)
 			}
 		case "merge":
-			merged, skipped := buildMergedContext(paths, p, id)
+			targetRel := filepath.ToSlash(filepath.Clean(m.Context.File))
+			merged, skipped, hadReadErr := buildMergedContext(paths, p, id)
 			plan.Skipped = append(plan.Skipped, skipped...)
-			if merged != "" {
-				plan.Copies[filepath.ToSlash(filepath.Clean(m.Context.File))] = merged
+			if hadReadErr {
+				plan.keepCopies = append(plan.keepCopies, targetRel)
+			} else if merged != "" {
+				plan.Copies[targetRel] = merged
 			}
 		}
 	}
@@ -783,6 +833,7 @@ func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest
 					data, err := os.ReadFile(rule.Path)
 					if err != nil {
 						plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: %v", itemType, rule.Name, err))
+						plan.keepCopies = append(plan.keepCopies, dir+"/"+rule.Name)
 						continue
 					}
 					if !ruleMatchesHarness(data, id) {
@@ -796,6 +847,7 @@ func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest
 				data, err := os.ReadFile(filepath.Join(p.Path, string(itemType), name))
 				if err != nil {
 					plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: %v", itemType, name, err))
+					plan.keepCopies = append(plan.keepCopies, dir+"/"+name)
 					continue
 				}
 				plan.Copies[dir+"/"+name] = string(data)
@@ -811,10 +863,13 @@ func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest
 		case "link", "copy":
 			addItemSpec(config.HubRules, &HarnessItemSpec{Mode: m.Rules.Mode, Dir: m.Rules.Dir})
 		case "merge":
-			merged, skipped := buildMergedRules(paths, p, id)
+			targetRel := filepath.ToSlash(filepath.Clean(m.Rules.File))
+			merged, skipped, hadReadErr := buildMergedRules(paths, p, id)
 			plan.Skipped = append(plan.Skipped, skipped...)
-			if merged != "" {
-				plan.Copies[filepath.ToSlash(filepath.Clean(m.Rules.File))] = merged
+			if hadReadErr {
+				plan.keepCopies = append(plan.keepCopies, targetRel)
+			} else if merged != "" {
+				plan.Copies[targetRel] = merged
 			}
 		}
 	}
@@ -825,20 +880,22 @@ func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest
 	return plan, nil
 }
 
-func buildMergedRulesBody(paths *config.Paths, p *Profile, harnessID string) (string, []string) {
+func buildMergedRulesBody(paths *config.Paths, p *Profile, harnessID string) (string, []string, bool) {
 	rules := profileRules(paths, p)
 	if len(rules) == 0 {
-		return "", nil
+		return "", nil, false
 	}
 	var (
-		b       strings.Builder
-		skipped []string
-		written int
+		b          strings.Builder
+		skipped    []string
+		written    int
+		hadReadErr bool
 	)
 	for _, rule := range rules {
 		data, err := os.ReadFile(rule.Path)
 		if err != nil {
 			skipped = append(skipped, fmt.Sprintf("rules/%s: %v", rule.Name, err))
+			hadReadErr = true
 			continue
 		}
 		if !ruleMatchesHarness(data, harnessID) {
@@ -851,36 +908,39 @@ func buildMergedRulesBody(paths *config.Paths, p *Profile, harnessID string) (st
 		b.WriteString("\n")
 		written++
 	}
-	return b.String(), skipped
+	return b.String(), skipped, hadReadErr
 }
 
-func buildMergedRules(paths *config.Paths, p *Profile, harnessID string) (string, []string) {
-	body, skipped := buildMergedRulesBody(paths, p, harnessID)
+func buildMergedRules(paths *config.Paths, p *Profile, harnessID string) (string, []string, bool) {
+	body, skipped, hadReadErr := buildMergedRulesBody(paths, p, harnessID)
 	if body == "" {
-		return "", skipped
+		return "", skipped, hadReadErr
 	}
-	return fmt.Sprintf("<!-- generated by ccp from profile %s rules -->\n\n%s", p.Name, body), skipped
+	return fmt.Sprintf("<!-- generated by ccp from profile %s rules -->\n\n%s", p.Name, body), skipped, hadReadErr
 }
 
-func buildMergedContext(paths *config.Paths, p *Profile, harnessID string) (string, []string) {
+func buildMergedContext(paths *config.Paths, p *Profile, harnessID string) (string, []string, bool) {
 	var skipped []string
 	var claudeBody string
+	var hadReadErr bool
 	claudeMD := filepath.Join(p.Path, "CLAUDE.md")
 	data, err := os.ReadFile(claudeMD)
 	if err != nil {
-		if !os.IsNotExist(err) {
+		if _, lerr := os.Lstat(claudeMD); lerr == nil || !os.IsNotExist(err) {
 			skipped = append(skipped, fmt.Sprintf("CLAUDE.md: %v", err))
+			hadReadErr = true
 		}
 	} else {
 		claudeBody = strings.TrimSpace(string(data))
 	}
 
-	rulesBody, ruleSkipped := buildMergedRulesBody(paths, p, harnessID)
+	rulesBody, ruleSkipped, ruleReadErr := buildMergedRulesBody(paths, p, harnessID)
 	skipped = append(skipped, ruleSkipped...)
+	hadReadErr = hadReadErr || ruleReadErr
 	rulesBody = strings.TrimSpace(rulesBody)
 
 	if claudeBody == "" && rulesBody == "" {
-		return "", skipped
+		return "", skipped, hadReadErr
 	}
 
 	var b strings.Builder
@@ -895,7 +955,7 @@ func buildMergedContext(paths *config.Paths, p *Profile, harnessID string) (stri
 		b.WriteString(rulesBody)
 	}
 	b.WriteString("\n")
-	return b.String(), skipped
+	return b.String(), skipped, hadReadErr
 }
 
 func buildHarnessInput(paths *config.Paths, harnessID string, p *Profile) HarnessInput {
@@ -1438,7 +1498,9 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 				dirty = true
 				return result, err
 			}
-			result.Removed = append(result.Removed, rel)
+			if _, upgrading := plan.Copies[rel]; !upgrading && plan.StyleFile != rel {
+				result.Removed = append(result.Removed, rel)
+			}
 			dirty = true
 		}
 	}
@@ -1467,7 +1529,11 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 	if plan.StyleFile != "" {
 		checkRel(plan.StyleFile)
 	}
-	frozen := func(rel string) bool { return refusedProblems[rel] != "" }
+	keepCopies := make(map[string]bool, len(plan.keepCopies))
+	for _, rel := range plan.keepCopies {
+		keepCopies[rel] = true
+	}
+	frozen := func(rel string) bool { return refusedProblems[rel] != "" || keepCopies[rel] }
 
 	// 2. Retire any old output-style carrier no longer at plan.StyleFile BEFORE
 	// syncCopies/ompReplaceLink so moving a path from style_file -> copy/link

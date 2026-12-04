@@ -389,3 +389,119 @@ func TestPiSync_DoesNotOptOmpInWithSkills(t *testing.T) {
 		t.Errorf("ompScanLinks = %+v, want empty when only pi synced", links)
 	}
 }
+
+func TestPiSync_UnreadableOrBrokenClaudeMdKeepsAgentsMd(t *testing.T) {
+	paths, p, home := setupHarnessTestEnv(t)
+	piDir := filepath.Join(home, ".pi-broken-claudemd")
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
+
+	claudePath := filepath.Join(p.Path, "CLAUDE.md")
+	if err := os.WriteFile(claudePath, []byte("# Keep me safe\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PiSync(paths, p); err != nil {
+		t.Fatalf("initial PiSync: %v", err)
+	}
+	agentsPath := filepath.Join(piDir, "AGENTS.md")
+	wantBytes, err := os.ReadFile(agentsPath)
+	if err != nil {
+		t.Fatalf("AGENTS.md missing after initial PiSync: %v", err)
+	}
+
+	// Case 1: CLAUDE.md becomes a broken symlink with no readable rules -> AGENTS.md must stay intact.
+	if err := os.Remove(claudePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(home, "nonexistent-claude.md"), claudePath); err != nil {
+		t.Fatal(err)
+	}
+	res1, err := PiSync(paths, p)
+	if err != nil {
+		t.Fatalf("PiSync with broken CLAUDE.md: %v", err)
+	}
+	if len(res1.Skipped) == 0 {
+		t.Errorf("expected Skipped to mention CLAUDE.md, got empty")
+	}
+	gotBytes, err := os.ReadFile(agentsPath)
+	if err != nil {
+		t.Fatalf("AGENTS.md wiped after broken CLAUDE.md: %v", err)
+	}
+	if string(gotBytes) != string(wantBytes) {
+		t.Errorf("AGENTS.md changed = %q, want %q", string(gotBytes), string(wantBytes))
+	}
+
+	// Case 2: Add a readable rule while CLAUDE.md is still broken -> AGENTS.md must NOT be truncated to just the rule.
+	ruleDir := filepath.Join(p.Path, string(config.HubRules))
+	if err := os.MkdirAll(ruleDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ruleDir, "r1.md"), []byte("Rule body\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PiSync(paths, p); err != nil {
+		t.Fatalf("PiSync with broken CLAUDE.md + rule: %v", err)
+	}
+	gotBytes2, err := os.ReadFile(agentsPath)
+	if err != nil {
+		t.Fatalf("AGENTS.md missing on rule + broken CLAUDE.md: %v", err)
+	}
+	if string(gotBytes2) != string(wantBytes) {
+		t.Errorf("AGENTS.md truncated when CLAUDE.md broken = %q, want %q", string(gotBytes2), string(wantBytes))
+	}
+
+	// Case 3: Zero rules in profile + broken CLAUDE.md -> existing AGENTS.md still stays intact (not wiped).
+	p.Manifest.Hub.Rules = nil
+	if err := p.Manifest.Save(ManifestPath(p.Path)); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(ruleDir)
+	res3, err := PiSync(paths, p)
+	if err != nil {
+		t.Fatalf("PiSync with zero rules + broken CLAUDE.md: %v", err)
+	}
+	if len(res3.Skipped) == 0 {
+		t.Errorf("expected Skipped to mention CLAUDE.md in zero-rules case, got empty")
+	}
+	gotBytes3, err := os.ReadFile(agentsPath)
+	if err != nil {
+		t.Fatalf("AGENTS.md wiped in zero-rules + broken CLAUDE.md: %v", err)
+	}
+	if string(gotBytes3) != string(wantBytes) {
+		t.Errorf("AGENTS.md changed in zero-rules case = %q, want %q", string(gotBytes3), string(wantBytes))
+	}
+}
+
+func TestPiSync_LinkToCopyUpgradeDoesNotReportRemoved(t *testing.T) {
+	paths, p, home := setupHarnessTestEnv(t)
+	piDir := filepath.Join(home, ".pi-upgrade-report")
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
+
+	claudePath := filepath.Join(p.Path, "CLAUDE.md")
+	if err := os.WriteFile(claudePath, []byte("# Profile\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(piDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(claudePath, filepath.Join(piDir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveHarnessState(harnessStatePath(paths, "pi"), &harnessState{
+		Root:  piDir,
+		Files: map[string]string{},
+		Links: []string{"AGENTS.md"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := PiSync(paths, p)
+	if err != nil {
+		t.Fatalf("PiSync upgrade: %v", err)
+	}
+	if !slices.Contains(res.Written, "AGENTS.md") {
+		t.Errorf("expected AGENTS.md in Written, got %+v", res)
+	}
+	if slices.Contains(res.Removed, "AGENTS.md") {
+		t.Errorf("expected AGENTS.md NOT in Removed during link->copy upgrade, got %+v", res)
+	}
+}
