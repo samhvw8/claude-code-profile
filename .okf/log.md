@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-04
+* 22:02 **Release**: v0.65.0 — [release history](/product/release-history.md).
 * 21:53 **Fix**: Fix 10 pi/harness review findings + link->copy dedupe: isolate pi links from omp opt-in, clean harness copies on ccp reset, preserve copies on source read error/broken symlink, reject manifest path collisions, add ccp pi remove, harden symlinked ~/.ccp and PI_CODING_AGENT_DIR handling, deduplicate --harness follow, fix doctor/harness list/check
 * 20:09 **Decision**: pi sync merges CLAUDE.md and harness-filtered rules into AGENTS.md via [context] mode = "merge", loads pi.toml from //go:embed harnesses/*.toml with anti-shadowing, keeps prompts/ command links after verifying pi 1.8.0 prompt-templates, and adds negative security tests for targetParentInsideCcp. See [pi decision](/decisions/pi-merged-context-and-builtin-manifests.md).
 
