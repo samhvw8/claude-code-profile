@@ -630,6 +630,7 @@ func OmpManaged(paths *config.Paths) ([]string, error) {
 // decision to touch omp and the write itself share a scope.
 func ompManagedInRoots(paths *config.Paths, roots []string) ([]string, error) {
 	symMgr := symlink.New()
+	piLinks := piManagedLinkSet(paths)
 
 	var managed []string
 	for _, agentDir := range roots {
@@ -647,6 +648,9 @@ func ompManagedInRoots(paths *config.Paths, roots []string) ([]string, error) {
 			}
 			for _, entry := range entries {
 				linkPath := filepath.Join(dir, entry.Name())
+				if piLinks[canonicalLinkPath(linkPath)] {
+					continue
+				}
 				if _, _, ok := resolveCcpLink(symMgr, linkPath, paths.CcpDir); ok {
 					managed = append(managed, linkPath)
 				}
@@ -654,8 +658,10 @@ func ompManagedInRoots(paths *config.Paths, roots []string) ([]string, error) {
 		}
 
 		agentsPath := filepath.Join(agentDir, "AGENTS.md")
-		if _, _, isCcpLink := resolveCcpLink(symMgr, agentsPath, paths.CcpDir); isCcpLink {
-			managed = append(managed, agentsPath)
+		if !piLinks[canonicalLinkPath(agentsPath)] {
+			if _, _, isCcpLink := resolveCcpLink(symMgr, agentsPath, paths.CcpDir); isCcpLink {
+				managed = append(managed, agentsPath)
+			}
 		}
 
 		rulesPath := filepath.Join(agentDir, "RULES.md")
@@ -986,6 +992,7 @@ func ompScanLinks(paths *config.Paths) ([]ompLink, error) {
 		return nil, errOmpNoHome
 	}
 	symMgr := symlink.New()
+	piLinks := piManagedLinkSet(paths)
 
 	var links []ompLink
 	for _, itemType := range ompScannedTypes {
@@ -999,6 +1006,9 @@ func ompScanLinks(paths *config.Paths) ([]ompLink, error) {
 		}
 		for _, entry := range entries {
 			linkPath := filepath.Join(dir, entry.Name())
+			if piLinks[canonicalLinkPath(linkPath)] {
+				continue
+			}
 			target, broken, ok := resolveCcpLink(symMgr, linkPath, paths.CcpDir)
 			if !ok {
 				continue

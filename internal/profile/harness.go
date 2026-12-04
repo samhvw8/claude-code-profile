@@ -1762,3 +1762,94 @@ func HarnessLinkUnchanged(link HarnessLink) bool {
 	cur, err := os.Readlink(link.Path)
 	return err == nil && cur == link.Target
 }
+
+func canonicalLinkPath(p string) string {
+	clean := filepath.Clean(p)
+	return filepath.Join(resolveDeepestPath(filepath.Dir(clean)), filepath.Base(clean))
+}
+
+func piManagedLinkSet(paths *config.Paths) map[string]bool {
+	st, err := loadHarnessState(paths, harnessStatePath(paths, "pi"))
+	if err != nil || st.Root == "" || len(st.Links) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(st.Links))
+	for _, rel := range st.Links {
+		if parentDirProblem(st.Root, rel) != "" {
+			continue
+		}
+		out[canonicalLinkPath(filepath.Join(st.Root, filepath.FromSlash(rel)))] = true
+	}
+	return out
+}
+
+// HarnessCopy records a ccp-generated file under a harness root and its
+// recorded SHA-256 hash before 'ccp reset' deletes ~/.ccp.
+type HarnessCopy struct {
+	Path string
+	hash string
+}
+
+// HarnessManagedCopies returns every ccp-generated copy tracked in harness
+// state files across opted-in built-in and custom harnesses (for 'ccp reset').
+func HarnessManagedCopies(paths *config.Paths) map[string][]HarnessCopy {
+	entries, err := os.ReadDir(paths.HarnessStateDir())
+	if err != nil {
+		return nil
+	}
+	out := map[string][]HarnessCopy{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(e.Name(), ".json")
+		if id != "pi" && ValidateHarnessID(id) != nil {
+			continue
+		}
+		st, err := loadHarnessState(paths, filepath.Join(paths.HarnessStateDir(), e.Name()))
+		if err != nil || st.Root == "" {
+			continue
+		}
+		for _, rel := range sortedKeys(st.Files) {
+			if parentDirProblem(st.Root, rel) != "" {
+				continue
+			}
+			copyPath := filepath.Join(st.Root, filepath.FromSlash(rel))
+			info, err := os.Lstat(copyPath)
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			out[st.Root] = append(out[st.Root], HarnessCopy{Path: copyPath, hash: st.Files[rel]})
+		}
+	}
+	return out
+}
+
+// RemoveHarnessCopies deletes tracked harness copies that still match their
+// recorded hash and preserves files that were modified since ccp wrote them.
+func RemoveHarnessCopies(copies []HarnessCopy) (removed, kept []string) {
+	for _, c := range copies {
+		info, err := os.Lstat(c.Path)
+		switch {
+		case os.IsNotExist(err):
+			continue
+		case err != nil || !info.Mode().IsRegular():
+			kept = append(kept, c.Path)
+			continue
+		}
+		data, err := os.ReadFile(c.Path)
+		switch {
+		case os.IsNotExist(err):
+			continue
+		case err != nil || hashOf(data) != c.hash:
+			kept = append(kept, c.Path)
+		case os.Remove(c.Path) == nil:
+			removed = append(removed, c.Path)
+		default:
+			kept = append(kept, c.Path)
+		}
+	}
+	sort.Strings(removed)
+	sort.Strings(kept)
+	return removed, kept
+}

@@ -88,6 +88,10 @@ func runReset(cmd *cobra.Command, args []string) error {
 	for _, root := range sortedHarnessRoots(customHarnessLinks) {
 		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(customHarnessLinks[root]), root)
 	}
+	customHarnessCopies := profile.HarnessManagedCopies(paths)
+	for _, root := range sortedHarnessRoots(customHarnessCopies) {
+		fmt.Printf("  Will remove: %d ccp generated file(s) in %s (unless hand-edited)\n", len(customHarnessCopies[root]), root)
+	}
 	// Output-style carriers in omp, pi, opencode and agy are listed now, while the
 	// ledger that proves ccp wrote them still exists; left behind, nothing would
 	// keep them current.
@@ -162,6 +166,16 @@ func runReset(cmd *cobra.Command, args []string) error {
 		}
 		if n > 0 {
 			fmt.Printf("Removed %d ccp link(s) from %s\n", n, root)
+		}
+	}
+
+	for _, root := range sortedHarnessRoots(customHarnessCopies) {
+		removed, kept := profile.RemoveHarnessCopies(customHarnessCopies[root])
+		for _, path := range removed {
+			fmt.Printf("Removed %s\n", path)
+		}
+		for _, path := range kept {
+			fmt.Printf("Kept %s: it changed since ccp wrote it\n", path)
 		}
 	}
 

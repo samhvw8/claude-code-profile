@@ -301,6 +301,6 @@ func followCustomHarnesses(paths *config.Paths, profileName string) {
 	}
 }
 
-func sortedHarnessRoots(m map[string][]profile.HarnessLink) []string {
+func sortedHarnessRoots[T any](m map[string][]T) []string {
 	return slices.Sorted(maps.Keys(m))
 }

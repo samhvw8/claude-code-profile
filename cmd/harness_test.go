@@ -61,3 +61,54 @@ func TestHarnessCLI_ListCheckSyncRemoveAndReset(t *testing.T) {
 		t.Errorf("skills/s1 link survived reset: %v", err)
 	}
 }
+
+func TestReset_RemovesPiCopiesAndKeepsHandEdited(t *testing.T) {
+	paths := accountCmdEnv(t, "work")
+	if err := os.Symlink(paths.ProfileDir("work"), paths.GlobalClaudeDir); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Dir(paths.GlobalClaudeDir)
+	piRoot := filepath.Join(home, ".pi-reset-test")
+	t.Setenv("PI_CODING_AGENT_DIR", piRoot)
+
+	os.WriteFile(filepath.Join(paths.ProfileDir("work"), "CLAUDE.md"), []byte("# Work CLAUDE\n"), 0644)
+	if _, err := captureStdout(t, func() error { return runCcp(t, "pi", "sync") }); err != nil {
+		t.Fatalf("pi sync: %v", err)
+	}
+
+	// Add a custom TOML harness whose generated copy is hand-edited before reset.
+	customRoot := filepath.Join(home, ".custom-copy-tool")
+	os.MkdirAll(paths.HarnessesDir(), 0755)
+	os.WriteFile(filepath.Join(paths.HarnessesDir(), "copytool.toml"), []byte(
+		"root = \""+customRoot+"\"\n[context]\nmode = \"merge\"\nfile = \"AGENTS.md\"\n",
+	), 0644)
+	if _, err := captureStdout(t, func() error { return runCcp(t, "harness", "sync", "copytool") }); err != nil {
+		t.Fatalf("harness sync copytool: %v", err)
+	}
+
+	agentsUnedited := filepath.Join(piRoot, "AGENTS.md")
+	agentsEdited := filepath.Join(customRoot, "AGENTS.md")
+	if _, err := os.Stat(agentsUnedited); err != nil {
+		t.Fatalf("pi AGENTS.md missing before reset: %v", err)
+	}
+	if err := os.WriteFile(agentsEdited, []byte("# Hand edited by user\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	resetForce = true
+	t.Cleanup(func() { resetForce = false })
+	if _, err := captureStdout(t, func() error { return runCcp(t, "reset", "--force") }); err != nil {
+		t.Fatalf("reset --force: %v", err)
+	}
+
+	if _, err := os.Lstat(agentsUnedited); !os.IsNotExist(err) {
+		t.Errorf("unedited pi AGENTS.md survived reset: %v", err)
+	}
+	got, err := os.ReadFile(agentsEdited)
+	if err != nil {
+		t.Fatalf("hand-edited AGENTS.md should survive reset, got err: %v", err)
+	}
+	if string(got) != "# Hand edited by user\n" {
+		t.Errorf("hand-edited AGENTS.md content = %q", string(got))
+	}
+}

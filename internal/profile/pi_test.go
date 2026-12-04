@@ -353,3 +353,39 @@ func TestManifestPlan_TargetParentInsideCcpSecurity(t *testing.T) {
 		t.Errorf("expected real hub file and leaf dotfiles symlink allowed, got: %v", err)
 	}
 }
+
+func TestPiSync_DoesNotOptOmpInWithSkills(t *testing.T) {
+	paths, p, home := setupHarnessTestEnv(t)
+	piDir := filepath.Join(home, ".pi", "agent")
+	t.Setenv("PI_CODING_AGENT_DIR", piDir)
+
+	skillDir := filepath.Join(paths.HubItemDir(config.HubSkills), "pi-shared-skill")
+	if err := os.MkdirAll(skillDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: pi-shared-skill\n---\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := NewManager(paths).LinkHubItem(p.Name, config.HubSkills, "pi-shared-skill"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := PiSync(paths, p); err != nil {
+		t.Fatalf("PiSync: %v", err)
+	}
+
+	optedIn, err := OmpOptedIn(paths)
+	if err != nil {
+		t.Fatalf("OmpOptedIn: %v", err)
+	}
+	if optedIn {
+		t.Errorf("OmpOptedIn = true after PiSync alone, want false")
+	}
+	links, err := ompScanLinks(paths)
+	if err != nil {
+		t.Fatalf("ompScanLinks: %v", err)
+	}
+	if len(links) != 0 {
+		t.Errorf("ompScanLinks = %+v, want empty when only pi synced", links)
+	}
+}
