@@ -42,8 +42,8 @@ type carrierRecord struct {
 }
 
 type carrierLedger struct {
-	// Follow lists groups that follow the active profile automatically once
-	// synced by hand. omp, opencode and agy have their own opt-in.
+	// Follow records legacy auto-follow groups (such as pre-manifest pi entries);
+	// omp, opencode, agy, pi and custom harnesses have their own opt-in state.
 	Follow   []string                 `json:"follow,omitempty"`
 	Carriers map[string]carrierRecord `json:"carriers"`
 }
@@ -96,7 +96,7 @@ func updateCarrierLedger(paths *config.Paths, update func(*carrierLedger) error)
 		}
 		notes = append(notes, fmt.Sprintf("the output-style ledger was not valid JSON and was moved to %s; "+
 			"ccp starts a new one. Carriers that still hold ccp's text are adopted again, any other is left alone "+
-			"and reported; pi stops following until 'ccp pi sync' is run again", bak))
+			"and reported; any legacy follow entry was cleared (run sync again if needed)", bak))
 		ledger, err = &carrierLedger{Carriers: map[string]carrierRecord{}}, nil
 	}
 	if err != nil {

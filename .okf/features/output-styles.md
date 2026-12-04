@@ -112,9 +112,10 @@ Every ledger change goes through one locked load-change-save (`updateCarrierLedg
 Each written carrier is reported with its size, since the whole style is paid for in tokens in
 every session of every harness that carries it.
 
-The ledger also records which groups follow automatically (pi). `ccp reset` lists the carriers ccp
-still owns before `~/.ccp` goes and removes them after, re-checking each hash first; one changed in
-between is kept. `ccp omp unlink --all` removes omp's.
+The ledger also records legacy auto-follow groups (`Follow`). `ccp reset` lists both owned
+style carriers and ccp-generated harness copies before `~/.ccp` goes and removes them after,
+re-checking each hash first; any file changed in between is kept. `ccp omp unlink --all` removes
+omp's, and `ccp pi remove` removes pi's carriers, links, copies, state, and legacy follow marker.
 
 The header names the source style and does not name the harness, so omp and pi sharing one
 directory cannot make their syncs undo each other.
@@ -139,15 +140,19 @@ says so.
 
 # pi
 
-`ccp pi sync [profile]` (hidden) mirrors a profile into `pi`'s agent directory — `PI_CODING_AGENT_DIR`,
-else `~/.pi/agent` — using the embedded `harnesses/pi.toml` manifest (`HarnessPlan`): it merges
-`CLAUDE.md` and harness-filtered rules into `AGENTS.md` (through the hash ledger, upgrading an
-earlier `ccp`-profile symlink while protecting user-owned `AGENTS.md`), links `skills/` and
-`prompts/`, writes the `APPEND_SYSTEM.md` output-style carrier, and opts in to following (see
-[pi decision](/decisions/pi-merged-context-and-builtin-manifests.md)). Carriers are global and
-follow the active profile: syncing another profile by hand (`ccp pi sync dev`, `ccp opencode sync dev`)
-prints a note that the active profile's next change replaces it. A pi carrier is no omp
-opt-in: omp's opt-in looks only at its links, `AGENTS.md` and `RULES.md`.
+`ccp pi sync [profile]` (hidden) mirrors a profile into `pi`'s agent directory — trimmed
+`PI_CODING_AGENT_DIR` (with `~/` expansion), else `~/.pi/agent` — using the embedded
+`harnesses/pi.toml` manifest (`HarnessPlan`): it merges `CLAUDE.md` and harness-filtered rules into
+`AGENTS.md` (through the hash ledger, upgrading an earlier `ccp`-profile symlink while preserving
+existing copies on read error or broken symlink and never overwriting user-owned `AGENTS.md`), links
+`skills/` and `prompts/`, writes the `APPEND_SYSTEM.md` output-style carrier, records opt-in in
+`~/.ccp/state/harnesses/pi.json` (clearing any legacy ledger `Follow` entry), and cleans up via
+`ccp pi remove` (see [pi decision](/decisions/pi-merged-context-and-builtin-manifests.md)).
+Carriers are global and follow the active profile (skipped by `followHarnessesExcept` when already
+synced via `ccp profile sync --harness pi`): syncing another profile by hand (`ccp pi sync dev`,
+`ccp opencode sync dev`) prints a note that the active profile's next change replaces it. Links and
+carriers written by `pi` (tracked in `pi.json` and carrier group `pi`) are never counted as an
+`omp` opt-in, even when `PI_CODING_AGENT_DIR` points to the same directory.
 
 # init
 

@@ -154,6 +154,7 @@ Behavior: [agy integration](/features/agy.md).
 | Command | Description | Example |
 |---------|-------------|---------|
 | `ccp pi sync [profile]` | Mirror a profile via embedded `harnesses/pi.toml` (merge `CLAUDE.md` + rules into `AGENTS.md`, link `skills/` and `prompts/`, write output style into `APPEND_SYSTEM.md`) into `pi`'s agent directory (default: active profile); opts in to following | `ccp pi sync` |
+| `ccp pi remove` | Remove ccp-owned copies, links, output-style carriers, state, and legacy follow marker for `pi` | `ccp pi remove` |
 
 Behavior: [output styles](/features/output-styles.md).
 
@@ -161,8 +162,8 @@ Behavior: [output styles](/features/output-styles.md).
 
 | Command | Description | Example |
 |---------|-------------|---------|
-| `ccp harness list [--json]` | List custom harness plugins in `~/.ccp/harnesses/` and on `PATH` (`ccp-harness-<id>`) | `ccp harness list` |
-| `ccp harness check [id] [profile]` | Validate plugin(s) and preview their sync plan without writing | `ccp harness check codex` |
+| `ccp harness list [--json]` | List embedded built-in harnesses and custom plugins in `~/.ccp/harnesses/` and on `PATH` (`ccp-harness-<id>`); `--json` includes `"builtin"` | `ccp harness list` |
+| `ccp harness check [id] [profile]` | Validate plugin(s) (including built-ins and reserved-ID shadow errors) and preview their sync plan without writing | `ccp harness check codex` |
 | `ccp harness sync <id> [profile]` | Mirror a profile into a custom harness (default: active profile); opts in to following | `ccp harness sync codex` |
 | `ccp harness remove <id>` | Remove ccp-owned copies, links, style carrier and opt out of following | `ccp harness remove codex` |
 
