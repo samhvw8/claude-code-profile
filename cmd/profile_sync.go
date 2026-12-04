@@ -192,16 +192,11 @@ func syncNamedHarnesses(paths *config.Paths, p *profile.Profile, ids []string) e
 			}
 			reportOpencodeResult(r, true)
 		case "pi":
-			lines, err := profile.PiSync(paths, p)
+			r, err := profile.PiSync(paths, p)
 			if err != nil {
 				return fmt.Errorf("pi: %w", err)
 			}
-			if len(lines) == 0 {
-				lines = []string{"already up to date"}
-			}
-			for _, line := range lines {
-				fmt.Printf("  %s\n", line)
-			}
+			reportHarnessResult(r, true)
 		case "omp":
 			r, err := profile.OmpSync(paths, p)
 			if err != nil {

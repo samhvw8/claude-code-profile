@@ -8,9 +8,19 @@ import (
 	"github.com/samhvw8/claude-code-profile/internal/config"
 )
 
-// pi (the pi coding agent) appends <agent-dir>/APPEND_SYSTEM.md to its system
-// prompt, which is the one profile part ccp carries there: the output style.
-// pi has no output styles of its own.
+// pi (the pi coding agent) natively loads AGENTS.md, skills/, prompts/, and
+// APPEND_SYSTEM.md from <agent-dir> (PI_CODING_AGENT_DIR or ~/.pi/agent).
+// Agents and rules are excluded because pi does not load them from <agent-dir>.
+
+func piHarnessManifest(dir string) *HarnessManifest {
+	return &HarnessManifest{
+		Root:        dir,
+		Context:     &HarnessContextSpec{Link: "AGENTS.md"},
+		Skills:      &HarnessItemSpec{Mode: "link", Dir: "skills"},
+		Commands:    &HarnessItemSpec{Mode: "link", Dir: "prompts"},
+		OutputStyle: &HarnessStyleSpec{File: "APPEND_SYSTEM.md"},
+	}
+}
 
 // PiAgentDir returns pi's user-level agent directory: PI_CODING_AGENT_DIR when
 // set, else ~/.pi/agent — the same rule pi uses.
@@ -25,41 +35,38 @@ func PiAgentDir() string {
 	return filepath.Join(home, ".pi", "agent")
 }
 
-// PiOptedIn reports whether ccp has synced to pi before: the test for following
-// automatically. It is recorded in the carrier ledger, not read off
-// APPEND_SYSTEM.md, because a profile without an output style removes that file
-// and must still be followed.
+// PiOptedIn reports whether ccp has synced to pi before: either through the
+// harness state file or a legacy style-carrier ledger entry.
 func PiOptedIn(paths *config.Paths) bool {
+	if HarnessOptedIn(paths, "pi") {
+		return true
+	}
 	ledger, err := loadCarrierLedger(paths)
 	return err == nil && ledger.follows(carrierGroupPi)
 }
 
-// PiSync writes the profile's output style into pi's APPEND_SYSTEM.md, or
-// removes ccp's file when the profile selects none, and opts in to following.
-// It returns lines for the report, none when nothing changed.
-func PiSync(paths *config.Paths, p *Profile) ([]string, error) {
+// PiSync mirrors the profile's AGENTS.md, skills, prompts, and output style
+// into pi's agent directory via HarnessPlan, and records opt-in for following.
+func PiSync(paths *config.Paths, p *Profile) (HarnessResult, error) {
 	dir := PiAgentDir()
 	if dir == "" {
-		return nil, fmt.Errorf("cannot locate pi's agent directory")
+		return HarnessResult{}, fmt.Errorf("cannot locate pi's agent directory")
 	}
-	lines, _, err := syncStyleCarriers(paths, p, carrierGroupPi, filepath.Join(dir, "APPEND_SYSTEM.md"))
+	plan, err := buildManifestHarnessPlan(paths, "pi", piHarnessManifest(dir), p)
 	if err != nil {
-		return lines, err
+		return HarnessResult{}, err
 	}
-	_, err = updateCarrierLedger(paths, func(ledger *carrierLedger) error {
-		if !ledger.follows(carrierGroupPi) {
-			ledger.Follow = append(ledger.Follow, carrierGroupPi)
-		}
-		return nil
-	})
-	return lines, err
+	if err := validateHarnessPlan(paths, &plan, false); err != nil {
+		return HarnessResult{}, err
+	}
+	return applyHarnessPlan(paths, "pi", p, plan)
 }
 
 // PiFollowProfile re-syncs after the active profile changed, once the user has
 // opted in by running 'ccp pi sync'.
-func PiFollowProfile(paths *config.Paths, p *Profile) ([]string, error) {
+func PiFollowProfile(paths *config.Paths, p *Profile) (HarnessResult, error) {
 	if !PiOptedIn(paths) {
-		return nil, nil
+		return HarnessResult{}, nil
 	}
 	return PiSync(paths, p)
 }

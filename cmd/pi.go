@@ -12,25 +12,24 @@ import (
 var piCmd = &cobra.Command{
 	Annotations: map[string]string{harnessAnnotation: "true"},
 	Use:         "pi",
-	Short:       "Carry a profile's output style into pi",
+	Short:       "Mirror a profile into pi (AGENTS.md, skills, prompts, output style)",
 	Hidden:      true,
-	Long: `Carry a ccp profile's output style into pi (~/.pi/agent, or
-PI_CODING_AGENT_DIR).
+	Long: `Mirror a ccp profile into pi (~/.pi/agent, or PI_CODING_AGENT_DIR).
 
-pi has no output styles, but it appends APPEND_SYSTEM.md in its agent directory
-to every system prompt. ccp writes the body of the style the profile's
-outputStyle setting selects into that file, and removes it when the profile
-selects none or a built-in style. A file ccp did not write is never touched.
+pi natively loads AGENTS.md, skills/, prompts/, and APPEND_SYSTEM.md from its
+agent directory. ccp links AGENTS.md to the profile's CLAUDE.md, links skills
+and commands into skills/ and prompts/, and writes the active output style into
+APPEND_SYSTEM.md (removing it when the profile selects none or a built-in
+style). Agents and rules are not linked because pi does not load them there.
 
 After the first sync, ccp keeps pi current whenever the active profile changes:
 'ccp use -g', link and unlink, 'profile edit', 'profile sync' and 'ccp bootstrap'.
-A carrier ccp wrote earlier under another PI_CODING_AGENT_DIR is kept current
-too, and one you edited by hand is left alone.`,
+Existing non-ccp files and hand-edited style files are left alone.`,
 }
 
 var piSyncCmd = &cobra.Command{
 	Use:   "sync [profile]",
-	Short: "Write a profile's output style into pi (default: active profile)",
+	Short: "Mirror a profile into pi (default: active profile)",
 	Args:  cobra.MaximumNArgs(1),
 	RunE:  runPiSync,
 }
@@ -62,17 +61,12 @@ func runPiSync(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("profile not found (no active profile, or no such name)")
 	}
 
-	lines, err := profile.PiSync(paths, p)
+	result, err := profile.PiSync(paths, p)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("Synced profile '%s' into %s\n", p.Name, profile.PiAgentDir())
+	fmt.Printf("Mirrored profile '%s' into %s\n", p.Name, profile.PiAgentDir())
 	warnInactiveCarrier(paths, p)
-	if len(lines) == 0 {
-		lines = []string{"already up to date"}
-	}
-	for _, line := range lines {
-		fmt.Printf("  %s\n", line)
-	}
+	reportHarnessResult(result, true)
 	return nil
 }

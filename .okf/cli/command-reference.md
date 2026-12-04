@@ -153,7 +153,7 @@ Behavior: [agy integration](/features/agy.md).
 
 | Command | Description | Example |
 |---------|-------------|---------|
-| `ccp pi sync [profile]` | Write a profile's output style into pi's `APPEND_SYSTEM.md` (default: active profile); opts in to following | `ccp pi sync` |
+| `ccp pi sync [profile]` | Link `AGENTS.md`, `skills/`, and `prompts/`, and write the output style into `APPEND_SYSTEM.md` in `pi`'s agent directory (default: active profile); opts in to following | `ccp pi sync` |
 
 Behavior: [output styles](/features/output-styles.md).
 

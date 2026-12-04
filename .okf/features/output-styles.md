@@ -139,8 +139,9 @@ says so.
 
 # pi
 
-`ccp pi sync [profile]` (hidden) writes the carrier into pi's agent directory —
-`PI_CODING_AGENT_DIR`, else `~/.pi/agent` — and opts in to following. Carriers are global and follow
+`ccp pi sync [profile]` (hidden) mirrors `AGENTS.md`, `skills/`, `prompts/`, and the `APPEND_SYSTEM.md`
+output-style carrier into pi's agent directory — `PI_CODING_AGENT_DIR`, else `~/.pi/agent` — via
+`HarnessPlan` and opts in to following. Carriers are global and follow
 the active profile: syncing another profile by hand (`ccp pi sync dev`, `ccp opencode sync dev`)
 prints a note that the active profile's next change replaces it. A pi carrier is no omp
 opt-in: omp's opt-in looks only at its links, `AGENTS.md` and `RULES.md`.

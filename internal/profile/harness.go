@@ -251,6 +251,9 @@ func harnessStatePath(paths *config.Paths, id string) string {
 }
 
 func harnessCarrierGroup(id string) string {
+	if id == "pi" {
+		return carrierGroupPi
+	}
 	return "harness:" + id + ":"
 }
 
@@ -579,7 +582,7 @@ func HarnessBuildPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile) (Ha
 	if err != nil {
 		return HarnessPlan{}, err
 	}
-	if err := ValidateHarnessPlan(paths, &plan); err != nil {
+	if err := validateHarnessPlan(paths, &plan, plugin.Kind == HarnessKindExec); err != nil {
 		return HarnessPlan{}, err
 	}
 	return plan, nil
@@ -590,6 +593,10 @@ func buildTOMLHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile)
 	if err != nil {
 		return HarnessPlan{}, err
 	}
+	return buildManifestHarnessPlan(paths, plugin.ID, m, p)
+}
+
+func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest, p *Profile) (HarnessPlan, error) {
 	root, err := ExpandHarnessPath(m.Root)
 	if err != nil {
 		return HarnessPlan{}, err
@@ -622,7 +629,7 @@ func buildTOMLHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile)
 					plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: target missing or unreadable", itemType, name))
 					continue
 				}
-				if itemType == config.HubRules && !ruleFileMatchesHarness(target, plugin.ID) {
+				if itemType == config.HubRules && !ruleFileMatchesHarness(target, id) {
 					continue
 				}
 				plan.Links[dir+"/"+name] = target
@@ -635,7 +642,7 @@ func buildTOMLHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile)
 						plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: %v", itemType, rule.Name, err))
 						continue
 					}
-					if !ruleMatchesHarness(data, plugin.ID) {
+					if !ruleMatchesHarness(data, id) {
 						continue
 					}
 					plan.Copies[dir+"/"+rule.Name] = string(stripHarnessFrontmatter(data))
@@ -661,7 +668,7 @@ func buildTOMLHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile)
 		case "link", "copy":
 			addItemSpec(config.HubRules, &HarnessItemSpec{Mode: m.Rules.Mode, Dir: m.Rules.Dir})
 		case "merge":
-			merged, skipped := buildMergedRules(paths, p, plugin.ID)
+			merged, skipped := buildMergedRules(paths, p, id)
 			plan.Skipped = append(plan.Skipped, skipped...)
 			if merged != "" {
 				plan.Copies[filepath.ToSlash(filepath.Clean(m.Rules.File))] = merged
@@ -902,6 +909,10 @@ func sanitizeStderr(s string) string {
 //   - every relative path stays inside root with no duplicate or ancestor/descendant collisions
 //   - every link target resolves strictly inside paths.CcpDir (after EvalSymlinks)
 func ValidateHarnessPlan(paths *config.Paths, plan *HarnessPlan) error {
+	return validateHarnessPlan(paths, plan, true)
+}
+
+func validateHarnessPlan(paths *config.Paths, plan *HarnessPlan, strictTargets bool) error {
 	if plan.Root == "" || !filepath.IsAbs(plan.Root) {
 		return fmt.Errorf("harness plan root %q must be an absolute path", plan.Root)
 	}
@@ -924,7 +935,11 @@ func ValidateHarnessPlan(paths *config.Paths, plan *HarnessPlan) error {
 			return fmt.Errorf("link %q target %q must be an absolute path", rel, target)
 		}
 		cleanTarget := filepath.Clean(target)
-		if !targetInsideCcp(paths, cleanTarget) {
+		targetOK := targetInsideCcp(paths, cleanTarget)
+		if !strictTargets {
+			targetOK = targetParentInsideCcp(paths, cleanTarget)
+		}
+		if !targetOK {
 			return fmt.Errorf("link %q target %q must resolve strictly inside %s", rel, target, paths.CcpDir)
 		}
 		normLinks[cleanRel] = cleanTarget
@@ -1060,6 +1075,22 @@ func targetInsideCcp(paths *config.Paths, target string) bool {
 		return false
 	}
 	return isStrictlyUnderDir(realTarget, realCcp)
+}
+
+// targetParentInsideCcp accepts targets inside ~/.ccp whose leaf may itself be
+// a symlink managed by stow/dotfiles (e.g. ~/.ccp/profiles/default/CLAUDE.md ->
+// ~/.dotfiles/...), as long as the target exists and its parent dir resolves
+// inside ~/.ccp. Used only for ccp-constructed manifest plans, never exec plugins.
+func targetParentInsideCcp(paths *config.Paths, target string) bool {
+	if targetInsideCcp(paths, target) {
+		return true
+	}
+	if _, err := os.Stat(target); err != nil {
+		return false
+	}
+	realCcp, errC := filepath.EvalSymlinks(paths.CcpDir)
+	realParent, errP := filepath.EvalSymlinks(filepath.Dir(target))
+	return errC == nil && errP == nil && underDir(realParent, realCcp)
 }
 
 func isStrictlyUnderDir(path, base string) bool {
@@ -1451,7 +1482,7 @@ type HarnessLink struct {
 }
 
 // HarnessManagedLinks returns every ccp-owned symlink across all opted-in
-// custom harnesses, grouped by harness root directory (for 'ccp reset').
+// custom harnesses and built-in harnesses using harness state (for 'ccp reset').
 func HarnessManagedLinks(paths *config.Paths) map[string][]HarnessLink {
 	entries, err := os.ReadDir(paths.HarnessStateDir())
 	if err != nil {
@@ -1464,7 +1495,7 @@ func HarnessManagedLinks(paths *config.Paths) map[string][]HarnessLink {
 			continue
 		}
 		id := strings.TrimSuffix(e.Name(), ".json")
-		if ValidateHarnessID(id) != nil {
+		if id != "pi" && ValidateHarnessID(id) != nil {
 			continue
 		}
 		st, err := loadHarnessState(paths, filepath.Join(paths.HarnessStateDir(), e.Name()))

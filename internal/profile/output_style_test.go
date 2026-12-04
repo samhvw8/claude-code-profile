@@ -201,8 +201,8 @@ func TestPiSync_OptIn(t *testing.T) {
 	_, piDir := ompStyleEnv(t)
 	paths, _, p := outputStyleTestProfile(t, "STE Lite")
 
-	if lines, err := PiFollowProfile(paths, p); err != nil || len(lines) != 0 {
-		t.Fatalf("follow before opt-in = %q, %v", lines, err)
+	if res, err := PiFollowProfile(paths, p); err != nil || res.HasChanges() {
+		t.Fatalf("follow before opt-in = %+v, %v", res, err)
 	}
 	if _, err := os.Stat(filepath.Join(piDir, "APPEND_SYSTEM.md")); !os.IsNotExist(err) {
 		t.Fatal("wrote into pi before the user opted in")
@@ -217,9 +217,9 @@ func TestPiSync_OptIn(t *testing.T) {
 		t.Errorf("OmpOptedIn = %v, %v after only 'ccp pi sync'", optedIn, err)
 	}
 	mustWrite(t, filepath.Join(p.Path, "settings.json"), `{}`)
-	lines, err := PiFollowProfile(paths, p)
-	if err != nil || len(lines) != 1 || !strings.Contains(lines[0], "removed") {
-		t.Errorf("follow after deselecting = %q, %v", lines, err)
+	res, err := PiFollowProfile(paths, p)
+	if err != nil || len(res.Style) != 1 || !strings.Contains(res.Style[0], "removed") {
+		t.Errorf("follow after deselecting = %+v, %v", res, err)
 	}
 	if !PiOptedIn(paths) {
 		t.Error("opt-in lost when the carrier was removed")

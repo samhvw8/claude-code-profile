@@ -39,21 +39,19 @@ func followHarnesses(paths *config.Paths, profileName string) {
 	if active == nil {
 		return
 	}
-	for _, h := range []struct {
-		name   string
-		follow func(*config.Paths, *profile.Profile) ([]string, error)
-	}{
-		{"pi", profile.PiFollowProfile},
-		{"omp", profile.OmpRefreshStyle},
-	} {
-		lines, err := h.follow(paths, active)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: could not sync %s: %v\n", h.name, err)
-			continue
-		}
-		for _, line := range lines {
-			fmt.Printf("%s: %s\n", h.name, line)
-		}
+	if res, err := profile.PiFollowProfile(paths, active); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not sync pi: %v\n", err)
+	} else if res.HasChanges() {
+		fmt.Println("pi:")
+		reportHarnessResult(res, false)
+	}
+	lines, err := profile.OmpRefreshStyle(paths, active)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not sync omp: %v\n", err)
+		return
+	}
+	for _, line := range lines {
+		fmt.Printf("omp: %s\n", line)
 	}
 }
 
