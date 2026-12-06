@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-06
+* 22:28 **Update**: Release v0.65.1
 * 22:07 **Fix**: Exclude accounts with ended subscriptions via /api/oauth/profile and guard stale reset windows after failed usage reads in accountusage.Pick
 
 ## 2026-12-04
