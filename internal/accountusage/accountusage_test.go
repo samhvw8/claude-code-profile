@@ -546,3 +546,281 @@ func TestReader_ReadOtherLogins_NoAgyPlain(t *testing.T) {
 		t.Fatal("ReadOtherLogins started agy")
 	}
 }
+
+func TestPick_SubscriptionEndedExcluded(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      []Status
+		want    string
+		wantErr error
+	}{
+		{
+			name: "active beats past_due with 0% usage",
+			in: []Status{
+				{Name: "gt3", LoggedIn: true, SubscriptionStatus: "past_due", Usage: snap(0, 0, now)},
+				{Name: "gt2", LoggedIn: true, SubscriptionStatus: "active", Live: true, Usage: snap(50, 22, now)},
+			},
+			want: "gt2",
+		},
+		{
+			name: "active at 100% beats canceled at 0%",
+			in: []Status{
+				{Name: "ended", LoggedIn: true, SubscriptionStatus: "canceled", Usage: snap(0, 0, now)},
+				{Name: "busy", LoggedIn: true, SubscriptionStatus: "active", Live: true, Usage: snap(100, 100, now)},
+			},
+			want: "busy",
+		},
+		{
+			name: "free and unpaid excluded",
+			in: []Status{
+				{Name: "a", LoggedIn: true, SubscriptionStatus: "free", Usage: snap(0, 0, now)},
+				{Name: "b", LoggedIn: true, SubscriptionStatus: "unpaid", Usage: snap(0, 0, now)},
+				{Name: "c", LoggedIn: true, SubscriptionStatus: "trialing", Live: true, Usage: snap(40, 10, now)},
+			},
+			want: "c",
+		},
+		{
+			name: "all ended returns ErrNoActiveSubscription",
+			in: []Status{
+				{Name: "gt3", LoggedIn: true, SubscriptionStatus: "past_due"},
+				{Name: "gt4", LoggedIn: true, SubscriptionStatus: "canceled"},
+			},
+			wantErr: ErrNoActiveSubscription,
+		},
+		{
+			name: "mixed logged-out and ended returns ErrNoActiveSubscription",
+			in: []Status{
+				{Name: "gt1", LoggedIn: false},
+				{Name: "gt3", LoggedIn: true, SubscriptionStatus: "past_due"},
+			},
+			wantErr: ErrNoActiveSubscription,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _, err := Pick(tt.in, now)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tt.wantErr)
+				}
+				if !strings.Contains(err.Error(), "gt3 (past_due)") {
+					t.Errorf("err = %q, want account+status", err.Error())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Name != tt.want {
+				t.Errorf("picked %s, want %s", got.Name, tt.want)
+			}
+		})
+	}
+}
+
+func TestPick_FailedUsageWithResetWindowDoesNotBeatLive(t *testing.T) {
+	old := now.Add(-45 * time.Hour)
+	failedReset := Status{
+		Name:        "gt3",
+		LoggedIn:    true,
+		UsageFailed: true,
+		Usage: &Snapshot{
+			FetchedAt: old,
+			SevenDay:  &Window{Utilization: 61, ResetsAt: now.Add(-7 * time.Hour)},
+		},
+	}
+	liveBusy := Status{
+		Name:     "gt2",
+		LoggedIn: true,
+		Live:     true,
+		Usage:    snap(47, 22, now),
+	}
+	got, _, err := Pick([]Status{failedReset, liveBusy}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "gt2" {
+		t.Errorf("picked %s, want gt2 (failed reset snapshot must not become Tier 0 at 0%%)", got.Name)
+	}
+
+	// Failed usage whose window has NOT reset yet still uses its cached utilization.
+	failedSameWindow := Status{
+		Name:        "cached",
+		LoggedIn:    true,
+		UsageFailed: true,
+		Usage: &Snapshot{
+			FetchedAt: now.Add(-10 * time.Minute),
+			FiveHour:  &Window{Utilization: 10, ResetsAt: now.Add(2 * time.Hour)},
+			SevenDay:  &Window{Utilization: 5, ResetsAt: now.Add(48 * time.Hour)},
+		},
+	}
+	got, _, err = Pick([]Status{liveBusy, failedSameWindow}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != "cached" {
+		t.Errorf("picked %s, want cached when window has not reset", got.Name)
+	}
+}
+
+func TestSubscriptionInactive_Table(t *testing.T) {
+	inactive := []string{
+		"past_due", "PAST_DUE", " canceled ", "cancelled", "unpaid",
+		"incomplete", "incomplete_expired", "paused", "expired",
+		"inactive", "ended", "revoked", "none", "free",
+	}
+	for _, st := range inactive {
+		if !SubscriptionInactive(st) {
+			t.Errorf("SubscriptionInactive(%q) = false, want true", st)
+		}
+	}
+	usable := []string{"", "active", "ACTIVE", "trialing", "enterprise_custom", "future_status"}
+	for _, st := range usable {
+		if SubscriptionInactive(st) {
+			t.Errorf("SubscriptionInactive(%q) = true, want false", st)
+		}
+	}
+}
+
+func TestReader_ProfileSubscriptionStatus(t *testing.T) {
+	t.Run("past_due with 429 usage caches and recovers when reactivated", func(t *testing.T) {
+		a, r, usageCalls, usageSrv := setup(t, cred(now.Add(time.Hour)))
+		usageSrv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			atomic.AddInt32(usageCalls, 1)
+			w.WriteHeader(http.StatusTooManyRequests)
+		})
+		var profileCalls int32
+		profileBody := `{"organization":{"organization_type":"claude_max","subscription_status":"past_due"}}`
+		profileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			atomic.AddInt32(&profileCalls, 1)
+			if req.Header.Get("Authorization") != "Bearer "+token {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Write([]byte(profileBody))
+		}))
+		t.Cleanup(profileSrv.Close)
+
+		cur := now
+		r.Now = func() time.Time { return cur }
+		r.ProfileURL = profileSrv.URL
+
+		s := r.Read([]profile.Account{a})[0]
+		if !s.LoggedIn || !s.SubscriptionEnded() || s.SubscriptionStatus != "past_due" || !s.UsageFailed {
+			t.Fatalf("unexpected status: %+v", s)
+		}
+		if s.Note != "subscription past_due; skipped by auto" {
+			t.Errorf("note = %q", s.Note)
+		}
+		if atomic.LoadInt32(usageCalls) != 1 || atomic.LoadInt32(&profileCalls) != 1 {
+			t.Errorf("calls: usage=%d profile=%d", *usageCalls, profileCalls)
+		}
+
+		// Cached within FreshFor: neither endpoint is called again.
+		s = r.Read([]profile.Account{a})[0]
+		if !s.SubscriptionEnded() || s.Note != "subscription past_due; skipped by auto" {
+			t.Errorf("cached status: %+v", s)
+		}
+		if atomic.LoadInt32(usageCalls) != 1 || atomic.LoadInt32(&profileCalls) != 1 {
+			t.Errorf("cached calls: usage=%d profile=%d", *usageCalls, profileCalls)
+		}
+
+		// After FreshFor, profile recovers to active and usage succeeds.
+		cur = cur.Add(6 * time.Minute)
+		profileBody = `{"organization":{"organization_type":"claude_max","subscription_status":"active"}}`
+		usageSrv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			atomic.AddInt32(usageCalls, 1)
+			w.Write([]byte(`{"five_hour":{"utilization":12},"seven_day":{"utilization":34}}`))
+		})
+		s = r.Read([]profile.Account{a})[0]
+		if s.SubscriptionEnded() || s.SubscriptionStatus != "active" || !s.Live || s.UsageFailed || s.Note != "" {
+			t.Errorf("recovered status: %+v", s)
+		}
+	})
+
+	t.Run("claude_team active with has_claude_max false and has_claude_pro false", func(t *testing.T) {
+		a, r, _, _ := setup(t, cred(now.Add(time.Hour)))
+		profileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`{"account":{"has_claude_max":false,"has_claude_pro":false},"organization":{"organization_type":"claude_team","subscription_status":"active"}}`))
+		}))
+		t.Cleanup(profileSrv.Close)
+		r.ProfileURL = profileSrv.URL
+
+		s := r.Read([]profile.Account{a})[0]
+		if s.SubscriptionEnded() || s.SubscriptionStatus != "active" {
+			t.Errorf("team status: %+v", s)
+		}
+	})
+
+	t.Run("claude_free without and with trial", func(t *testing.T) {
+		a, r, _, _ := setup(t, cred(now.Add(time.Hour)))
+		body := `{"organization":{"organization_type":"claude_free","subscription_status":null,"claude_code_trial_ends_at":null}}`
+		profileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(body))
+		}))
+		t.Cleanup(profileSrv.Close)
+		r.ProfileURL = profileSrv.URL
+		r.FreshFor = 0
+
+		s := r.Read([]profile.Account{a})[0]
+		if !s.SubscriptionEnded() || s.SubscriptionStatus != "free" || !strings.Contains(s.Note, "free") {
+			t.Errorf("free status: %+v", s)
+		}
+
+		body = `{"organization":{"organization_type":"claude_free","subscription_status":null,"claude_code_trial_ends_at":"2026-11-25T00:00:00Z"}}`
+		s = r.Read([]profile.Account{a})[0]
+		if s.SubscriptionEnded() || s.SubscriptionStatus != "trialing" {
+			t.Errorf("trialing status: %+v", s)
+		}
+	})
+
+	t.Run("profile endpoint failure fails open and never leaks token", func(t *testing.T) {
+		a, r, _, _ := setup(t, cred(now.Add(time.Hour)))
+		var profileCalls int32
+		profileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			atomic.AddInt32(&profileCalls, 1)
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(token))
+		}))
+		t.Cleanup(profileSrv.Close)
+		r.ProfileURL = profileSrv.URL
+
+		s := r.Read([]profile.Account{a})[0]
+		if s.SubscriptionEnded() || !s.Live || s.Note != "" {
+			t.Errorf("fail open status: %+v", s)
+		}
+		data, _ := os.ReadFile(filepath.Join(a.Dir, UsageFile))
+		if strings.Contains(string(data), token) {
+			t.Error("usage file leaked token")
+		}
+		// Profile error is also cached for FreshFor.
+		r.Read([]profile.Account{a})
+		if atomic.LoadInt32(&profileCalls) != 1 {
+			t.Errorf("profile calls = %d, want 1", profileCalls)
+		}
+	})
+
+	t.Run("upgrade from legacy usage cache fetches only profile", func(t *testing.T) {
+		a, r, usageCalls, _ := setup(t, cred(now.Add(time.Hour)))
+		saveUsageFile(a.Dir, usageFile{
+			Last:    snap(15, 25, now.Add(-time.Hour)),
+			TriedAt: now.Add(-time.Minute),
+			Error:   "usage request rate limited (HTTP 429)",
+		})
+		var profileCalls int32
+		profileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			atomic.AddInt32(&profileCalls, 1)
+			w.Write([]byte(`{"organization":{"organization_type":"claude_max","subscription_status":"past_due"}}`))
+		}))
+		t.Cleanup(profileSrv.Close)
+		r.ProfileURL = profileSrv.URL
+
+		s := r.Read([]profile.Account{a})[0]
+		if atomic.LoadInt32(usageCalls) != 0 || atomic.LoadInt32(&profileCalls) != 1 {
+			t.Errorf("calls: usage=%d profile=%d; want 0, 1", *usageCalls, profileCalls)
+		}
+		if !s.SubscriptionEnded() || s.SubscriptionStatus != "past_due" || !s.UsageFailed {
+			t.Errorf("upgraded status: %+v", s)
+		}
+	})
+}

@@ -165,6 +165,20 @@ Ties go to the account ccp started least recently (`.ccp-last-used`, touched by 
 weeks, the age of the read and the last use, plus the reason a logged-in account has no live
 read.
 
+**Subscription status check and stale-reset guard (2026-12-06).** An account whose subscription
+has ended (for example `past_due`) can still hold an unexpired `claudeAiOauth` token while
+`/api/oauth/usage` returns HTTP 429. `Reader` therefore also reads `GET
+https://api.anthropic.com/api/oauth/profile` in parallel (same `FreshFor` 5-minute cache and
+`.ccp-usage.json` file, tracked separately via `subscription_status`, `profile_fetched_at`,
+`profile_tried_at`, and `profile_error`) and excludes inactive statuses (`past_due`, `canceled`,
+`cancelled`, `unpaid`, `incomplete`, `incomplete_expired`, `paused`, `expired`, `inactive`,
+`ended`, `revoked`, `none`, `free`) in `Pick`, returning `ErrNoActiveSubscription` when no
+logged-in account is active. Errors, empty statuses, and unknown statuses fail open so
+enterprise/API/future plans are never locked out; `claude_free` without an active trial counts
+as `free`. In addition, when the latest usage read failed or the token is expired (`UsageFailed`),
+`Pick` ignores a stale saved snapshot whose `resets_at` has already passed (`HasReset`) instead
+of promoting it to Tier 0 at 0%.
+
 **Pools across profiles (2026-11-23).** An account may name one pool;
 `--account auto:<pool>` picks among the pool's accounts whatever profile they are linked to, and
 `ccp run` relinks a free Claude account to the requested profile (never one a Claude Code process

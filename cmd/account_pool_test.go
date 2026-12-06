@@ -598,3 +598,66 @@ func TestRunPool_RelinkOneShotWarning(t *testing.T) {
 		t.Errorf("removed-link warning printed %d times:\n%s", n, stderr)
 	}
 }
+
+func TestRunPool_SkipsEndedSubscriptionAndFallsBackWithMessage(t *testing.T) {
+	paths, out := poolEnv(t)
+	orig := readAccountUsage
+	t.Cleanup(func() { readAccountUsage = orig })
+
+	// c1 has ended subscription with stale 0% reset window; c2 is active at 50%.
+	readAccountUsage = func(accts []profile.Account) ([]accountusage.Status, error) {
+		out := make([]accountusage.Status, len(accts))
+		for i, a := range accts {
+			s := accountusage.Status{Name: a.Name, Profile: a.Profile, Harness: a.Harness, Dir: a.Dir, Pool: a.Pool, LoggedIn: true}
+			if a.Name == "c1" {
+				s.SubscriptionStatus = "past_due"
+				s.UsageFailed = true
+				s.Usage = &accountusage.Snapshot{
+					FetchedAt: time.Now().Add(-48 * time.Hour),
+					SevenDay:  &accountusage.Window{Utilization: 60, ResetsAt: time.Now().Add(-time.Hour)},
+				}
+			} else {
+				s.SubscriptionStatus = "active"
+				s.Live = true
+				s.Usage = &accountusage.Snapshot{FetchedAt: time.Now(), FiveHour: &accountusage.Window{Utilization: 50}}
+			}
+			out[i] = s
+		}
+		return out, nil
+	}
+
+	dir, stderr, err := runPooled(t, out, "a", "--account", "auto:p")
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, stderr)
+	}
+	if dir != paths.AccountDir("c2") {
+		t.Errorf("picked dir %s, want c2 (%s)", dir, paths.AccountDir("c2"))
+	}
+
+	// When every account in the profile is past_due, --or-profile falls back with a billing note.
+	readAccountUsage = func(accts []profile.Account) ([]accountusage.Status, error) {
+		out := make([]accountusage.Status, len(accts))
+		for i, a := range accts {
+			out[i] = accountusage.Status{
+				Name:               a.Name,
+				Profile:            a.Profile,
+				Harness:            a.Harness,
+				Dir:                a.Dir,
+				Pool:               a.Pool,
+				LoggedIn:           true,
+				SubscriptionStatus: "past_due",
+			}
+		}
+		return out, nil
+	}
+	dir, stderr, err = runPooled(t, out, "a", "--account", "auto", "--or-profile")
+	if err != nil {
+		t.Fatalf("or-profile fallback: %v\n%s", err, stderr)
+	}
+	if dir != paths.ProfileDir("a") {
+		t.Errorf("fallback dir %s, want profile a (%s)", dir, paths.ProfileDir("a"))
+	}
+	if !strings.Contains(stderr, "has an active subscription") {
+		t.Errorf("stderr = %q, want subscription fallback message", stderr)
+	}
+}

@@ -143,8 +143,9 @@ type accountStatusJSON struct {
 	Profile  string   `json:"profile"`
 	Pool     string   `json:"pool,omitempty"`
 	Email    string   `json:"email,omitempty"`
-	LoggedIn bool     `json:"logged_in"`
-	FiveHour *float64 `json:"five_hour_percent,omitempty"`
+	LoggedIn     bool     `json:"logged_in"`
+	Subscription string   `json:"subscription,omitempty"`
+	FiveHour     *float64 `json:"five_hour_percent,omitempty"`
 	SevenDay *float64 `json:"seven_day_percent,omitempty"`
 	AsOf     string   `json:"usage_as_of,omitempty"`
 	LastUsed string   `json:"last_used,omitempty"`
@@ -167,7 +168,7 @@ func accountJSON(statuses []accountusage.Status) []accountStatusJSON {
 	out := make([]accountStatusJSON, len(statuses))
 	for i, s := range statuses {
 		harness := profile.DefaultHarness(s.Harness)
-		j := accountStatusJSON{Name: s.Name, Harness: harness, Profile: s.Profile, Pool: s.Pool, Email: s.Email, LoggedIn: s.LoggedIn, Note: s.Note}
+		j := accountStatusJSON{Name: s.Name, Harness: harness, Profile: s.Profile, Pool: s.Pool, Email: s.Email, LoggedIn: s.LoggedIn, Subscription: s.SubscriptionStatus, Note: s.Note}
 		if s.Usage != nil {
 			if v, ok := s.Usage.FiveHour.At(now); ok {
 				j.FiveHour = &v

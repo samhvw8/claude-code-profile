@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/samhvw8/claude-code-profile/internal/accountusage"
 	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
@@ -258,9 +259,14 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 			fmt.Fprintf(os.Stderr, "ccp: account rule %s of profile %s: %v; running without an account\n", ra.account, profileName, err)
 			return plainCmd(ra.command), release, nil
 		}
-		if pool != "" {
+		switch {
+		case errors.Is(err, accountusage.ErrNoActiveSubscription) && pool != "":
+			fmt.Fprintf(os.Stderr, "ccp: no account of pool %s has an active subscription; running on profile %s\n", pool, profileName)
+		case errors.Is(err, accountusage.ErrNoActiveSubscription):
+			fmt.Fprintf(os.Stderr, "ccp: no account of profile %s has an active subscription; running on the profile\n", profileName)
+		case pool != "":
 			fmt.Fprintf(os.Stderr, "ccp: no account of pool %s is free and logged in; running on profile %s\n", pool, profileName)
-		} else {
+		default:
 			fmt.Fprintf(os.Stderr, "ccp: no account of profile %s is logged in; running on the profile\n", profileName)
 		}
 		cmdArgs = withProfileMCP(paths, profileName, cmdArgs)

@@ -360,3 +360,23 @@ func TestAccountList_OtherLoginsFooterHintsByKind(t *testing.T) {
 		}
 	})
 }
+
+func TestAccountJSON_SubscriptionField(t *testing.T) {
+	paths := accountCmdEnv(t, "work")
+	got := accountJSON([]accountusage.Status{
+		{Name: "gt2", Profile: "work", Dir: paths.AccountDir("gt2"), LoggedIn: true, SubscriptionStatus: "active"},
+		{Name: "gt3", Profile: "work", Dir: paths.AccountDir("gt3"), LoggedIn: true, SubscriptionStatus: "past_due"},
+		{Name: "gt1", Profile: "work", Dir: paths.AccountDir("gt1"), LoggedIn: false},
+	})
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	if !strings.Contains(s, `"subscription":"active"`) || !strings.Contains(s, `"subscription":"past_due"`) {
+		t.Errorf("json missing subscription fields: %s", s)
+	}
+	if strings.Contains(s, `"subscription":""`) {
+		t.Errorf("empty subscription should be omitted: %s", s)
+	}
+}

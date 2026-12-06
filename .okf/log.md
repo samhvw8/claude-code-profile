@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-06
+* 22:07 **Fix**: Exclude accounts with ended subscriptions via /api/oauth/profile and guard stale reset windows after failed usage reads in accountusage.Pick
+
 ## 2026-12-04
 * 22:02 **Release**: v0.65.0 — [release history](/product/release-history.md).
 * 21:53 **Fix**: Fix 10 pi/harness review findings + link->copy dedupe: isolate pi links from omp opt-in, clean harness copies on ccp reset, preserve copies on source read error/broken symlink, reject manifest path collisions, add ccp pi remove, harden symlinked ~/.ccp and PI_CODING_AGENT_DIR handling, deduplicate --harness follow, fix doctor/harness list/check

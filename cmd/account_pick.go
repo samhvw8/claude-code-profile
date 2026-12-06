@@ -144,16 +144,23 @@ func pickAccountFrom(paths *config.Paths, profileName, account string, relink bo
 		if pool != "" {
 			where = fmt.Sprintf("pool %q", pool)
 		}
-		if harness == profile.HarnessAgy {
-			return "", fmt.Errorf("%w: %w (%s); sign in once with 'ccp run --account <name>'", errNoUsableAccount, err, where)
-		}
-		return "", fmt.Errorf("%w: %w (%s); log in with 'ccp run --account <name>' and /login", errNoUsableAccount, err, where)
+		return "", pickFailedError(where, harness, err)
 	}
 	if pool != "" {
 		reason = "pool " + pool + ", " + reason
 	}
 	fmt.Fprintf(os.Stderr, "ccp: account %s (%s)\n", picked.Name, reason)
 	return picked.Name, nil
+}
+
+func pickFailedError(where, harness string, err error) error {
+	if errors.Is(err, accountusage.ErrNoActiveSubscription) {
+		return fmt.Errorf("%w: %w (%s); renew billing or add another account", errNoUsableAccount, err, where)
+	}
+	if harness == profile.HarnessAgy {
+		return fmt.Errorf("%w: %w (%s); sign in once with 'ccp run --account <name>'", errNoUsableAccount, err, where)
+	}
+	return fmt.Errorf("%w: %w (%s); log in with 'ccp run --account <name>' and /login", errNoUsableAccount, err, where)
 }
 
 // autoCandidates returns the readable accounts --account auto (pool "") or

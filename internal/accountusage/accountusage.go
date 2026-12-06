@@ -34,6 +34,8 @@ const (
 	LastUsedFile = ".ccp-last-used"
 	// DefaultURL is the usage endpoint of Claude subscription logins.
 	DefaultURL = "https://api.anthropic.com/api/oauth/usage"
+	// DefaultProfileURL is the OAuth profile endpoint of Claude logins.
+	DefaultProfileURL = "https://api.anthropic.com/api/oauth/profile"
 	// FreshFor is how long a saved read is used without asking again.
 	FreshFor = 5 * time.Minute
 
@@ -43,10 +45,18 @@ const (
 	maxBody      = 256 << 10
 )
 
+// ErrNoActiveSubscription is returned by Pick when logged-in accounts exist
+// but every one of them has an ended or inactive subscription.
+var ErrNoActiveSubscription = errors.New("no account has an active subscription")
+
 // Window is one usage limit: the percent used and when it resets.
 type Window struct {
 	Utilization float64   `json:"utilization"`
 	ResetsAt    time.Time `json:"resets_at,omitzero"`
+}
+
+func (w *Window) hasReset(now time.Time) bool {
+	return w != nil && !w.ResetsAt.IsZero() && !now.Before(w.ResetsAt)
 }
 
 // At returns the percent used at now: 0 once the window has reset.
@@ -54,7 +64,7 @@ func (w *Window) At(now time.Time) (float64, bool) {
 	if w == nil {
 		return 0, false
 	}
-	if !w.ResetsAt.IsZero() && !now.Before(w.ResetsAt) {
+	if w.hasReset(now) {
 		return 0, true
 	}
 	return w.Utilization, true
@@ -71,6 +81,11 @@ type Snapshot struct {
 	Scoped []Scoped `json:"scoped,omitempty"`
 }
 
+// HasReset reports whether either tracked window in s has passed its reset time.
+func (s *Snapshot) HasReset(now time.Time) bool {
+	return s != nil && (s.FiveHour.hasReset(now) || s.SevenDay.hasReset(now))
+}
+
 // Scoped is a weekly limit of one model.
 type Scoped struct {
 	Name string `json:"name"`
@@ -83,10 +98,40 @@ type Status struct {
 	Pool                        string // "" when none
 	Email                       string
 	LoggedIn                    bool
+	SubscriptionStatus          string    // e.g. "active", "past_due", "free", "" when unknown
 	Usage                       *Snapshot // nil: never read
 	Live                        bool      // Usage was read just now
-	Note                        string    // why Usage is not live
+	UsageFailed                 bool      // Latest usage read failed or token was expired
+	Note                        string    // why Usage is not live or account is skipped
 	LastUsed                    time.Time // zero: never started by ccp
+}
+
+// SubscriptionInactive reports whether a subscription status means the plan
+// has ended or cannot run included inference. Unknown and empty statuses fail
+// open (return false).
+func SubscriptionInactive(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "past_due", "canceled", "cancelled", "unpaid",
+		"incomplete", "incomplete_expired", "paused",
+		"expired", "inactive", "ended", "revoked",
+		"none", "free":
+		return true
+	default:
+		return false
+	}
+}
+
+// SubscriptionEnded reports whether this account's subscription is inactive.
+func (s Status) SubscriptionEnded() bool {
+	return SubscriptionInactive(s.SubscriptionStatus)
+}
+
+func subscriptionNote(status string) string {
+	st := strings.ToLower(strings.TrimSpace(status))
+	if st == "free" {
+		return "no active subscription (free); skipped by auto"
+	}
+	return fmt.Sprintf("subscription %s; skipped by auto", st)
 }
 
 // Other login kinds shown read-only in `ccp account`.
@@ -103,26 +148,28 @@ const NoAgyUsage = "no usage read for agy; picked by least recent use"
 // OtherLogin is an unmanaged Claude Code login outside ~/.ccp/accounts.
 // It is shown read-only in `ccp account` and is never picked by --account auto.
 type OtherLogin struct {
-	Kind     string
-	Where    string
-	CacheKey string
-	Harness  string
-	Profile  string
-	Email    string
-	Usage    *Snapshot
-	Live     bool
-	Note     string
+	Kind               string
+	Where              string
+	CacheKey           string
+	Harness            string
+	Profile            string
+	Email              string
+	SubscriptionStatus string
+	Usage              *Snapshot
+	Live               bool
+	Note               string
 }
 
 // Reader reads account logins and their usage.
 type Reader struct {
-	Store     migration.CredentialStore
-	GOOS      string
-	URL       string
-	HTTP      *http.Client
-	UserAgent string
-	Now       func() time.Time
-	FreshFor  time.Duration
+	Store      migration.CredentialStore
+	GOOS       string
+	URL        string
+	ProfileURL string
+	HTTP       *http.Client
+	UserAgent  string
+	Now        func() time.Time
+	FreshFor   time.Duration
 	// HomeDir locates agy account tokens (the sign-in check); "" means the
 	// user's home.
 	HomeDir string
@@ -136,9 +183,10 @@ func NewReader(version string) (*Reader, error) {
 	}
 	home, _ := os.UserHomeDir()
 	return &Reader{
-		Store:    store,
-		GOOS:     runtime.GOOS,
-		URL:      DefaultURL,
+		Store:      store,
+		GOOS:       runtime.GOOS,
+		URL:        DefaultURL,
+		ProfileURL: DefaultProfileURL,
 		HTTP: &http.Client{
 			Timeout: 5 * time.Second,
 			// The token must never follow a redirect to another host.
@@ -169,16 +217,24 @@ func (r *Reader) Read(accounts []profile.Account) []Status {
 }
 
 type usageTarget struct {
-	usage **Snapshot
-	live  *bool
-	note  *string
+	usage       **Snapshot
+	live        *bool
+	note        *string
+	sub         *string
+	usageFailed *bool
 }
 
 func (r *Reader) readOne(s *Status) {
 	if info, err := os.Stat(filepath.Join(s.Dir, LastUsedFile)); err == nil {
 		s.LastUsed = info.ModTime()
 	}
-	t := usageTarget{usage: &s.Usage, live: &s.Live, note: &s.Note}
+	t := usageTarget{
+		usage:       &s.Usage,
+		live:        &s.Live,
+		note:        &s.Note,
+		sub:         &s.SubscriptionStatus,
+		usageFailed: &s.UsageFailed,
+	}
 	cachePath := filepath.Join(s.Dir, UsageFile)
 	if profile.DefaultHarness(s.Harness) == profile.HarnessAgy {
 		// No usage: an old .ccp-usage.json is ignored, never shown as live.
@@ -193,6 +249,9 @@ func (r *Reader) readOne(s *Status) {
 func (r *Reader) readClaudeLogin(credKey, stateDir, cachePath string, t usageTarget) (email string, loggedIn bool, err error) {
 	saved := loadUsageFileAt(cachePath)
 	*t.usage = saved.Last
+	if t.sub != nil {
+		*t.sub = saved.SubscriptionStatus
+	}
 	email = accountEmail(stateDir)
 	secret, _, found, err := r.Store.Get(credKey)
 	if err != nil {
@@ -205,45 +264,100 @@ func (r *Reader) readClaudeLogin(credKey, stateDir, cachePath string, t usageTar
 		return email, false, nil
 	}
 	now := r.Now()
-	if r.cachedUsageValid(t, saved, now) {
+	usageCached := *t.usage != nil && now.Sub((*t.usage).FetchedAt) < r.FreshFor
+	usageErrCached := saved.Error != "" && now.Sub(saved.TriedAt) < r.FreshFor
+	usageFresh := usageCached || usageErrCached
+	if !usageCached && usageErrCached {
+		if t.usageFailed != nil {
+			*t.usageFailed = true
+		}
+		*t.note = fmt.Sprintf("%s (%s)", saved.Error, Ago(now, saved.TriedAt))
+	}
+	profileFresh := r.ProfileURL == "" ||
+		(!saved.ProfileFetchedAt.IsZero() && now.Sub(saved.ProfileFetchedAt) < r.FreshFor) ||
+		(saved.ProfileError != "" && now.Sub(saved.ProfileTriedAt) < r.FreshFor)
+	if usageFresh && profileFresh {
+		if t.sub != nil && SubscriptionInactive(*t.sub) {
+			*t.note = subscriptionNote(*t.sub)
+		}
 		return email, true, nil
 	}
 	if login.AccessToken == "" || login.ExpiresAt > 0 && now.UnixMilli() >= login.ExpiresAt {
+		if t.usageFailed != nil {
+			*t.usageFailed = true
+		}
 		*t.note = "token expired; Claude Code renews it when it starts"
+		if t.sub != nil && SubscriptionInactive(*t.sub) {
+			*t.note = subscriptionNote(*t.sub)
+		}
 		return email, true, nil
 	}
-	snap, fetchErr := r.fetch(login.AccessToken)
-	r.saveUsageResultAt(cachePath, t, saved, now, snap, fetchErr)
-	return email, true, nil
-}
 
-func (r *Reader) cachedUsageValid(t usageTarget, saved usageFile, now time.Time) bool {
-	if *t.usage != nil && now.Sub((*t.usage).FetchedAt) < r.FreshFor {
-		return true
+	var (
+		snap       *Snapshot
+		usageErr   error
+		subStatus  string
+		profileErr error
+	)
+	switch {
+	case !usageFresh && !profileFresh:
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			snap, usageErr = r.fetch(login.AccessToken)
+		}()
+		go func() {
+			defer wg.Done()
+			subStatus, profileErr = r.fetchProfile(login.AccessToken, now)
+		}()
+		wg.Wait()
+	case !usageFresh:
+		snap, usageErr = r.fetch(login.AccessToken)
+	default:
+		subStatus, profileErr = r.fetchProfile(login.AccessToken, now)
 	}
-	// A failed read is not retried within FreshFor either: the endpoint
-	// answers 429 to a burst, and to a token it does not accept.
-	if saved.Error != "" && now.Sub(saved.TriedAt) < r.FreshFor {
-		*t.note = fmt.Sprintf("%s (%s)", saved.Error, Ago(now, saved.TriedAt))
-		return true
-	}
-	return false
-}
 
-func (r *Reader) saveUsageResultAt(cachePath string, t usageTarget, saved usageFile, now time.Time, snap *Snapshot, err error) {
-	if err != nil {
-		*t.note = err.Error()
-		saved.TriedAt, saved.Error = now, err.Error()
-		if saveErr := saveUsageFileAt(cachePath, saved); saveErr != nil {
-			*t.note += fmt.Sprintf("; not saved: %v", saveErr)
+	if !usageFresh {
+		if usageErr != nil {
+			*t.note = usageErr.Error()
+			saved.TriedAt, saved.Error = now, usageErr.Error()
+			if t.usageFailed != nil {
+				*t.usageFailed = true
+			}
+		} else {
+			snap.FetchedAt = now
+			saved.Last, saved.TriedAt, saved.Error = snap, now, ""
+			*t.usage, *t.live = snap, true
+			if t.usageFailed != nil {
+				*t.usageFailed = false
+			}
 		}
-		return
 	}
-	snap.FetchedAt = now
-	*t.usage, *t.live = snap, true
-	if saveErr := saveUsageFileAt(cachePath, usageFile{Last: snap, TriedAt: now}); saveErr != nil {
-		*t.note = fmt.Sprintf("usage not saved: %v", saveErr)
+	if !profileFresh {
+		if profileErr != nil {
+			saved.ProfileTriedAt, saved.ProfileError = now, profileErr.Error()
+		} else {
+			saved.SubscriptionStatus = subStatus
+			saved.ProfileFetchedAt = now
+			saved.ProfileTriedAt = now
+			saved.ProfileError = ""
+			if t.sub != nil {
+				*t.sub = subStatus
+			}
+		}
 	}
+	if saveErr := saveUsageFileAt(cachePath, saved); saveErr != nil {
+		if *t.note != "" {
+			*t.note += fmt.Sprintf("; not saved: %v", saveErr)
+		} else {
+			*t.note = fmt.Sprintf("usage not saved: %v", saveErr)
+		}
+	}
+	if t.sub != nil && SubscriptionInactive(*t.sub) {
+		*t.note = subscriptionNote(*t.sub)
+	}
+	return email, true, nil
 }
 
 func (r *Reader) homeDir() (string, error) {
@@ -298,7 +412,7 @@ func (r *Reader) ReadOtherLogins(paths *config.Paths) []OtherLogin {
 			CacheKey: "claude-global",
 			Harness:  profile.HarnessClaude,
 		}
-		t := usageTarget{usage: &out.Usage, live: &out.Live, note: &out.Note}
+		t := usageTarget{usage: &out.Usage, live: &out.Live, note: &out.Note, sub: &out.SubscriptionStatus}
 		email, loggedIn, err := r.readClaudeLogin(globalCredKey, globalStateDir, filepath.Join(cacheDir, out.CacheKey+".json"), t)
 		if err != nil || !loggedIn {
 			return nil
@@ -334,7 +448,7 @@ func (r *Reader) ReadOtherLogins(paths *config.Paths) []OtherLogin {
 					Harness:  profile.HarnessClaude,
 					Profile:  name,
 				}
-				t := usageTarget{usage: &out.Usage, live: &out.Live, note: &out.Note}
+				t := usageTarget{usage: &out.Usage, live: &out.Live, note: &out.Note, sub: &out.SubscriptionStatus}
 				email, loggedIn, err := r.readClaudeLogin(credKey, absDir, filepath.Join(cacheDir, out.CacheKey+".json"), t)
 				if err != nil || !loggedIn {
 					return nil
@@ -386,10 +500,10 @@ type apiWindow struct {
 	ResetsAt    *time.Time `json:"resets_at"`
 }
 
-// fetch reads usage with an access token. Errors never quote the token or the
-// response body.
-func (r *Reader) fetch(token string) (*Snapshot, error) {
-	req, err := http.NewRequest(http.MethodGet, r.URL, nil)
+// fetchJSON performs an authenticated OAuth GET request without leaking the
+// token or response body in errors.
+func (r *Reader) fetchJSON(rawURL, token, kind string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -401,22 +515,64 @@ func (r *Reader) fetch(token string) (*Snapshot, error) {
 	if err != nil {
 		var uerr interface{ Timeout() bool }
 		if errors.As(err, &uerr) && uerr.Timeout() {
-			return nil, errors.New("usage request timed out")
+			return nil, fmt.Errorf("%s request timed out", kind)
 		}
-		return nil, errors.New("usage request failed (network)")
+		return nil, fmt.Errorf("%s request failed (network)", kind)
 	}
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusTooManyRequests:
-		return nil, errors.New("usage request rate limited (HTTP 429)")
+		return nil, fmt.Errorf("%s request rate limited (HTTP 429)", kind)
 	case resp.StatusCode == http.StatusUnauthorized:
-		return nil, errors.New("usage request refused the token (HTTP 401); Claude Code renews it when it starts")
+		return nil, fmt.Errorf("%s request refused the token (HTTP 401); Claude Code renews it when it starts", kind)
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("usage request failed (HTTP %d)", resp.StatusCode)
+		return nil, fmt.Errorf("%s request failed (HTTP %d)", kind, resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
-		return nil, errors.New("usage response could not be read")
+		return nil, fmt.Errorf("%s response could not be read", kind)
+	}
+	return body, nil
+}
+
+// fetchProfile reads subscription status from /api/oauth/profile. Errors never
+// quote the token or the response body.
+func (r *Reader) fetchProfile(token string, now time.Time) (string, error) {
+	body, err := r.fetchJSON(r.ProfileURL, token, "profile")
+	if err != nil {
+		return "", err
+	}
+	var api struct {
+		Organization *struct {
+			Type               string     `json:"organization_type"`
+			SubscriptionStatus string     `json:"subscription_status"`
+			TrialEndsAt        *time.Time `json:"claude_code_trial_ends_at"`
+		} `json:"organization"`
+	}
+	if err := json.Unmarshal(body, &api); err != nil {
+		return "", errors.New("profile response is not the expected JSON")
+	}
+	if api.Organization == nil {
+		return "", errors.New("profile response has no organization")
+	}
+	if st := strings.ToLower(strings.TrimSpace(api.Organization.SubscriptionStatus)); st != "" {
+		return st, nil
+	}
+	if strings.ToLower(strings.TrimSpace(api.Organization.Type)) == "claude_free" {
+		if api.Organization.TrialEndsAt != nil && now.Before(*api.Organization.TrialEndsAt) {
+			return "trialing", nil
+		}
+		return "free", nil
+	}
+	return "", nil
+}
+
+// fetch reads usage with an access token. Errors never quote the token or the
+// response body.
+func (r *Reader) fetch(token string) (*Snapshot, error) {
+	body, err := r.fetchJSON(r.URL, token, "usage")
+	if err != nil {
+		return nil, err
 	}
 	var api struct {
 		FiveHour *apiWindow `json:"five_hour"`
@@ -465,9 +621,13 @@ func (w *apiWindow) window() *Window {
 
 // usageFile is UsageFile: the last good read, and the last try when it failed.
 type usageFile struct {
-	Last    *Snapshot `json:"last,omitempty"`
-	TriedAt time.Time `json:"tried_at,omitzero"`
-	Error   string    `json:"error,omitempty"`
+	Last               *Snapshot `json:"last,omitempty"`
+	TriedAt            time.Time `json:"tried_at,omitzero"`
+	Error              string    `json:"error,omitempty"`
+	SubscriptionStatus string    `json:"subscription_status,omitempty"`
+	ProfileFetchedAt   time.Time `json:"profile_fetched_at,omitzero"`
+	ProfileTriedAt     time.Time `json:"profile_tried_at,omitzero"`
+	ProfileError       string    `json:"profile_error,omitempty"`
 }
 
 func loadUsageFile(dir string) usageFile {
@@ -556,12 +716,22 @@ func Touch(dir string, now time.Time) error {
 // all the pick rotates.
 func Pick(statuses []Status, now time.Time) (Status, string, error) {
 	var pool []Status
+	var ended []string
 	for _, s := range statuses {
-		if s.LoggedIn {
-			pool = append(pool, s)
+		if !s.LoggedIn {
+			continue
 		}
+		if s.SubscriptionEnded() {
+			st := strings.ToLower(strings.TrimSpace(s.SubscriptionStatus))
+			ended = append(ended, fmt.Sprintf("%s (%s)", s.Name, st))
+			continue
+		}
+		pool = append(pool, s)
 	}
 	if len(pool) == 0 {
+		if len(ended) > 0 {
+			return Status{}, "", fmt.Errorf("%w (%s)", ErrNoActiveSubscription, strings.Join(ended, ", "))
+		}
 		return Status{}, "", errors.New("none of these accounts is logged in")
 	}
 	type ranked struct {
@@ -572,7 +742,7 @@ func Pick(statuses []Status, now time.Time) (Status, string, error) {
 	rs := make([]ranked, len(pool))
 	for i, s := range pool {
 		r := ranked{s: s, tier: 1}
-		if s.Usage != nil {
+		if s.Usage != nil && !(s.UsageFailed && s.Usage.HasReset(now)) {
 			five, okF := s.Usage.FiveHour.At(now)
 			week, okW := s.Usage.SevenDay.At(now)
 			if okF || okW {

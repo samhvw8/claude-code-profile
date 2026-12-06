@@ -177,7 +177,7 @@ func choosePooledClaude(paths *config.Paths, profileName, pool string) (string, 
 	for len(statuses) > 0 {
 		picked, reason, err := accountusage.Pick(statuses, time.Now())
 		if err != nil {
-			return "", nil, noRelease, fmt.Errorf("%w: %w (pool %q); log in with 'ccp run --account <name>' and /login", errNoUsableAccount, err, pool)
+			return "", nil, noRelease, pickFailedError(fmt.Sprintf("pool %q", pool), profile.HarnessClaude, err)
 		}
 		drop := func(why string) {
 			lost = append(lost, picked.Name+": "+why)
