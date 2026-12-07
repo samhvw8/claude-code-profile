@@ -1,5 +1,10 @@
 # Update Log
 
+## 2026-12-07
+* 23:04 **Update**: Release v0.66.0: per-session harness isolation, output style switching, and doctor --probe
+* 22:40 **Update**: Council review round 1 and loopback fixes for multi-profile harness isolation and output style switching
+* 21:14 **Update**: Implemented per-session multi-profile rendering and launch isolation for agy, opencode, omp, and pi, plus output style switching (ccp profile style, ccp run --style, agy /output-style skill) and ccp doctor --probe
+
 ## 2026-12-06
 * 22:28 **Update**: Release v0.65.1
 * 22:07 **Fix**: Exclude accounts with ended subscriptions via /api/oauth/profile and guard stale reset windows after failed usage reads in accountusage.Pick
