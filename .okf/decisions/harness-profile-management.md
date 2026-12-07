@@ -1,11 +1,11 @@
 ---
 type: Decision
-title: "Harness profile management: per-session renders and a smaller command surface (draft)"
-description: "2026-11-28 draft, not decided: a verified per-session recipe for Claude Code, agy, opencode, omp and pi; ccp renders each harness's view of a profile into a folder it owns and points the harness at it per session; duplicates go, nouns stay, profile@harness+account only on run, why and ls; an agent contract for --json, exit codes and dry runs. Includes the live layering tests on agy, opencode, omp and pi."
-tags: [decision, harness, cli, ux, draft]
-status: draft
-decided: 2026-11-28
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T15:45:00Z }
+title: "Harness profile management: per-session renders, output style switching, and roadmap"
+description: "2026-12-07: Core Option A accepted and implemented — per-session render folders under ~/.ccp/state/render/<harness>/<key>/, isolated launch recipes via ccp run (agy, opencode, omp, pi), pi 1.8.0 --agent-dir isolation, output style switching (ccp profile style, ccp run --style, agy /output-style skill), ccp doctor --probe, strict TOS-safe zero-binary-modification boundary, and remaining roadmap phases."
+tags: [decision, harness, cli, ux]
+status: stable
+decided: 2026-12-07
+generated: { by: google-antigravity/gemini-4-neon, at: 2026-12-07T21:15:00Z }
 sources:
   - id: proposal
     resource: ~/.cache/agent-ops/261128-ccp-ux-redesign-proposal.md
@@ -26,9 +26,46 @@ sources:
 
 # Status
 
-**Draft for the user's review. Nothing here is built, and no settled decision changes until the user
-accepts it.** It would supersede parts of [command surface](/decisions/command-surface.md) and add
-Harness as a concept ([account concept](/decisions/account-concept.md) sets the budget).
+**Core per-session isolation and output style switching (Option A) are accepted and implemented as of 2026-12-07.**
+Command-surface cleanup, `ccp why`, `ccp ls`, global `--json` contract, and adding Harness as the 7th concept
+([account concept](/decisions/account-concept.md)) remain deferred on the roadmap below.
+
+## Implemented (2026-12-07)
+
+- **Per-session render folders** under `~/.ccp/state/render/<harness>/<key>/` (`<profile>` or
+  `<profile>--style-<slug>`), with render-local copy state (`.ccp-state.json`) so session renders never
+  mutate global harness opt-in state (`agy.json`, `opencode.json`, `harnesses/pi.json`, or `output-style-carriers.json`).
+  Cleaned automatically by `ccp reset`.
+- **`ccp run` launch isolation** for `agy`, `opencode`, `omp`, and `pi`: reuses the global harness config
+  when it already mirrors the target profile and no `--style` override is set; otherwise renders the
+  session folder with allowlisted user config symlinks and launches with each harness's isolation flags/env.
+- **`pi 1.8.0` `--agent-dir` finding:** Probing `pi 1.8.0` (`pi --agent-dir <R> --session-dir ~/.pi/agent/sessions --mode rpc --no-session`)
+  confirmed that `--agent-dir` and `--session-dir` (space-separated, as `pi 1.8.0` rejects `=` syntax;
+  subcommands like `list` use `PI_CODING_AGENT_DIR`) isolate `AGENTS.md`, `APPEND_SYSTEM.md`, `skills/`,
+  and `prompts/` with zero global leaks when auth/models/settings/extensions are symlinked by allowlist,
+  eliminating the `ccp-profile.ts` extension workaround from the 2026-11-28 draft.
+- **`omp 19.4.8` `APPEND_SYSTEM.md` finding:** `disabledProviders: [native]` in `overlay.yml` blocks
+  global `AGENTS.md`, `rules/`, `skills/`, and `agents/`, but `omp` still loads `~/.omp/agent/APPEND_SYSTEM.md`
+  unless `--append-system-prompt` overrides it. Isolated `omp` runs render `<render>/APPEND_SYSTEM.md`
+  (empty when no style) and pass `--append-system-prompt=<render>/APPEND_SYSTEM.md`, while unsetting
+  `CLAUDE_CONFIG_DIR`.
+- **Output style switching:** `ccp profile style [style|none] [--profile <p>]` updates `settings-fragment.json`,
+  applies `settings.json`, and syncs opted-in global harnesses; `ccp run --style <name|none>` overrides style
+  per session across `claude`, `agy`, `opencode`, `omp`, and `pi`; `agy` also receives `plugins/ccp/skills/output-style/SKILL.md`
+  (`/output-style`) when the profile links output styles.
+- **`ccp doctor --probe [harness]`:** Non-model check verifying required launch flags on `PATH` and temp-rendering the active profile.
+
+## TOS-safe boundary
+
+`ccp` **never modifies, patches, or tampers with any harness binary** (`agy`, `claude`, `opencode`, `omp`, `pi`).
+All multi-profile isolation and context parity use only public or documented CLI flags, environment variables,
+configuration files, and official plugin/extension formats.
+
+## Remaining roadmap
+
+1. **Read-only introspection & agent contract:** `ccp why <item> [--in <harness>]`, `ccp ls` matrix, `--json` schema, and `--dry-run`.
+2. **Command-surface cleanup:** Unify per-harness commands under `ccp harness <id> ...`, deprecate duplicate aliases, and revisit Harness as a 7th concept.
+3. **Deeper context parity (within native harness contracts):** Evaluate `opencode` TypeScript hook adapter / additional custom harness presets where harnesses expose official extension points.
 
 # Goal
 

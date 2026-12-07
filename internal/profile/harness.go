@@ -249,9 +249,20 @@ func (r HarnessResult) HasChanges() bool {
 // harnessState persists ccp's ownership ledger for one custom harness in
 // ~/.ccp/state/harnesses/<id>.json. Its existence is the opt-in marker.
 type harnessState struct {
-	Root  string            `json:"root,omitempty"`
-	Files map[string]string `json:"files,omitempty"`
-	Links []string          `json:"links,omitempty"`
+	Root    string            `json:"root,omitempty"`
+	Profile string            `json:"profile,omitempty"`
+	Files   map[string]string `json:"files,omitempty"`
+	Links   []string          `json:"links,omitempty"`
+}
+
+// HarnessSyncedProfile returns the profile name last synced into harness id,
+// or "" when never synced or predating the profile field.
+func HarnessSyncedProfile(paths *config.Paths, id string) string {
+	st, err := loadHarnessState(paths, harnessStatePath(paths, id))
+	if err != nil {
+		return ""
+	}
+	return st.Profile
 }
 
 func harnessStatePath(paths *config.Paths, id string) string {
@@ -1467,6 +1478,8 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 		}
 	}
 	st.Root = plan.Root
+	st.Profile = p.Name
+	dirty = true
 
 	// 1. Prune stale ccp-owned links FIRST (checking each stale link's own
 	// parent dirs) so switching from a directory link ("skills") to child paths

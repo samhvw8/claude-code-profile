@@ -186,6 +186,16 @@ func OpencodeOptedIn(paths *config.Paths) bool {
 	return err == nil
 }
 
+// OpencodeSyncedProfile returns the profile the last 'ccp opencode sync' (or follow)
+// mirrored into opencode's global config, or "" when unknown.
+func OpencodeSyncedProfile(paths *config.Paths) string {
+	state, err := loadCopyState(opencodeStatePath(paths))
+	if err != nil {
+		return ""
+	}
+	return state.Profile
+}
+
 // OpencodeResult reports what a sync did, as paths relative to opencode's
 // config directory.
 type OpencodeResult struct {
@@ -218,34 +228,7 @@ func OpencodeSync(paths *config.Paths, p *Profile) (OpencodeResult, error) {
 		return result, err
 	}
 
-	desired := map[string][]byte{}
-	for _, kind := range []struct {
-		itemType config.HubItemType
-		target   string
-		convert  func([]byte) ([]byte, error)
-	}{
-		{config.HubAgents, "agent", convertOpencodeAgent},
-		{config.HubCommands, "command", convertOpencodeCommand},
-	} {
-		entries, _ := os.ReadDir(filepath.Join(p.Path, string(kind.itemType)))
-		for _, e := range entries {
-			if !strings.HasSuffix(e.Name(), ".md") {
-				continue
-			}
-			ref := string(kind.itemType) + "/" + e.Name()
-			data, err := os.ReadFile(filepath.Join(p.Path, string(kind.itemType), e.Name()))
-			if err != nil {
-				result.Skipped = append(result.Skipped, ref+": "+err.Error())
-				continue
-			}
-			out, err := kind.convert(data)
-			if err != nil {
-				result.Skipped = append(result.Skipped, ref+": "+err.Error())
-				continue
-			}
-			desired[kind.target+"/"+e.Name()] = out
-		}
-	}
+	desired := opencodeDesiredCopies(p, &result)
 
 	copies, err := syncCopies(dir, state, desired, nil)
 	result.Written, result.Removed, result.Edited, result.Occupied = copies.Written, copies.Removed, copies.Edited, copies.Occupied
@@ -254,6 +237,7 @@ func OpencodeSync(paths *config.Paths, p *Profile) (OpencodeResult, error) {
 	}
 
 	result.Hooks = append(result.Hooks, p.Manifest.Hub.Hooks...)
+	state.Profile = p.Name
 	if err := saveCopyState(opencodeStatePath(paths), state); err != nil {
 		return result, err
 	}
@@ -292,6 +276,42 @@ func OpencodeFollowProfile(paths *config.Paths, p *Profile) (OpencodeResult, boo
 	}
 	result, err := OpencodeSync(paths, p)
 	return result, true, err
+}
+
+func opencodeDesiredCopies(p *Profile, result *OpencodeResult) map[string][]byte {
+	desired := map[string][]byte{}
+	for _, kind := range []struct {
+		itemType config.HubItemType
+		target   string
+		convert  func([]byte) ([]byte, error)
+	}{
+		{config.HubAgents, "agent", convertOpencodeAgent},
+		{config.HubCommands, "command", convertOpencodeCommand},
+	} {
+		entries, _ := os.ReadDir(filepath.Join(p.Path, string(kind.itemType)))
+		for _, e := range entries {
+			if !strings.HasSuffix(e.Name(), ".md") {
+				continue
+			}
+			ref := string(kind.itemType) + "/" + e.Name()
+			data, err := os.ReadFile(filepath.Join(p.Path, string(kind.itemType), e.Name()))
+			if err != nil {
+				if result != nil {
+					result.Skipped = append(result.Skipped, ref+": "+err.Error())
+				}
+				continue
+			}
+			out, err := kind.convert(data)
+			if err != nil {
+				if result != nil {
+					result.Skipped = append(result.Skipped, ref+": "+err.Error())
+				}
+				continue
+			}
+			desired[kind.target+"/"+e.Name()] = out
+		}
+	}
+	return desired
 }
 
 // claudeToOpencodeTools maps Claude Code tool names to opencode's.

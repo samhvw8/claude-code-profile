@@ -221,14 +221,17 @@ func TestRun_AgyAccountsAndAuto(t *testing.T) {
 
 	sessionSettings, _ := profile.AgySessionSettingsPath(paths, "agy1")
 	settingsArg := " --settings=" + sessionSettings
+	renderRoot := paths.RenderDir(profile.HarnessAgy, "work")
+	relAppData, _ := filepath.Rel(renderRoot, dataDir)
+	prefixArgs := "--gemini_dir=" + renderRoot + " --app_data_dir=" + relAppData
 
-	// 1. Named agy account with no '--' defaults to agy, inserts --app_data_dir and --settings, sets SSH_CLIENT, keeps CLAUDE_CONFIG_DIR on profile.
+	// 1. Named agy account with no '--' defaults to agy, isolates --gemini_dir when global agy is not synced to work, inserts relative --app_data_dir and --settings, sets SSH_CLIENT, keeps CLAUDE_CONFIG_DIR on profile.
 	if err := runCcp(t, "run", "--account", "agy1"); err != nil {
 		t.Fatalf("run --account agy1: %v", err)
 	}
 	got, _ := os.ReadFile(record)
 	for _, want := range []string{
-		"ARGV=--app_data_dir=antigravity-cli-ccp-agy1" + settingsArg + "\n",
+		"ARGV=" + prefixArgs + settingsArg + "\n",
 		"SSH=ccp 0 0\n",
 		"FORCE=1\n",
 		"CCD=" + paths.ProfileDir("work") + "\n",
@@ -250,7 +253,7 @@ func TestRun_AgyAccountsAndAuto(t *testing.T) {
 		t.Fatalf("run --account agy1 -- agy -p hi: %v", err)
 	}
 	got, _ = os.ReadFile(record)
-	if !strings.Contains(string(got), "ARGV=--app_data_dir=antigravity-cli-ccp-agy1"+settingsArg+" -p hi\n") {
+	if !strings.Contains(string(got), "ARGV="+prefixArgs+settingsArg+" -p hi\n") {
 		t.Errorf("flag insertion order wrong:\n%s", got)
 	}
 	merged, _ := os.ReadFile(sessionSettings)
@@ -267,7 +270,7 @@ func TestRun_AgyAccountsAndAuto(t *testing.T) {
 		t.Fatalf("auto -- agy: %v", err)
 	}
 	got, _ = os.ReadFile(record)
-	if !strings.Contains(string(got), "ARGV=--app_data_dir=antigravity-cli-ccp-agy1"+settingsArg+" -c\n") {
+	if !strings.Contains(string(got), "ARGV="+prefixArgs+settingsArg+" -c\n") {
 		t.Errorf("auto -- agy did not launch agy1:\n%s", got)
 	}
 
@@ -403,7 +406,8 @@ func TestRun_AgyEdgeCases(t *testing.T) {
 		t.Fatalf("auto --or-profile -- agy: %v", err)
 	}
 	got, _ = os.ReadFile(record)
-	if !strings.Contains(string(got), "ARGV=--app_data_dir=antigravity-cli-ccp-agy1\n") {
+	renderRoot := paths.RenderDir(profile.HarnessAgy, "work")
+	if !strings.Contains(string(got), "--gemini_dir="+renderRoot) || !strings.Contains(string(got), "/antigravity-cli-ccp-agy1\n") {
 		t.Errorf("expected agy1 launch, got:\n%s", got)
 	}
 }
@@ -457,8 +461,9 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		if filepath.Base(cmd.Path) != profile.HarnessAgy {
 			t.Errorf("cmd.Path = %q, want agy", cmd.Path)
 		}
-		if !slices.Contains(cmd.Args[1:], "--app_data_dir=antigravity-cli-ccp-agy2") {
-			t.Errorf("cmd.Args = %v, want --app_data_dir=antigravity-cli-ccp-agy2", cmd.Args)
+		if !slices.Contains(cmd.Args[1:], "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "work")) ||
+			!strings.Contains(strings.Join(cmd.Args[1:], " "), "/antigravity-cli-ccp-agy2") {
+			t.Errorf("cmd.Args = %v, want --gemini_dir and .../antigravity-cli-ccp-agy2", cmd.Args)
 		}
 		if got := envVal(cmd.Env, "SSH_CLIENT"); got != "ccp 0 0" {
 			t.Errorf("SSH_CLIENT = %q, want %q", got, "ccp 0 0")
@@ -504,8 +509,9 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		if filepath.Base(cmd.Path) != profile.HarnessAgy {
 			t.Errorf("cmd.Path = %q, want agy", cmd.Path)
 		}
-		if !slices.Contains(cmd.Args[1:], "--app_data_dir=antigravity-cli-ccp-agy1") {
-			t.Errorf("cmd.Args = %v, want --app_data_dir=antigravity-cli-ccp-agy1", cmd.Args)
+		if !slices.Contains(cmd.Args[1:], "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "other")) ||
+			!strings.Contains(strings.Join(cmd.Args[1:], " "), "/antigravity-cli-ccp-agy1") {
+			t.Errorf("cmd.Args = %v, want --gemini_dir and .../antigravity-cli-ccp-agy1", cmd.Args)
 		}
 		if got := envVal(cmd.Env, "CLAUDE_CONFIG_DIR"); got != paths.ProfileDir("other") {
 			t.Errorf("CLAUDE_CONFIG_DIR = %q, want %q", got, paths.ProfileDir("other"))

@@ -89,9 +89,12 @@ func TestPrepareRunCmd_FlagsOnly(t *testing.T) {
 		if filepath.Base(path) != profile.HarnessAgy {
 			t.Errorf("path = %q, want agy", path)
 		}
-		want := []string{"--app_data_dir=antigravity-cli-ccp-agy1", "--model", "gemini-4-neon-medium"}
-		if !slices.Equal(argv[1:], want) {
-			t.Errorf("args = %v, want %v", argv[1:], want)
+		paths := must(config.ResolvePaths())
+		wantRender := paths.RenderDir(profile.HarnessAgy, "work")
+		if len(argv) < 5 || argv[1] != "--gemini_dir="+wantRender ||
+			!strings.HasPrefix(argv[2], "--app_data_dir=") || !strings.HasSuffix(argv[2], "/antigravity-cli-ccp-agy1") ||
+			argv[3] != "--model" || argv[4] != "gemini-4-neon-medium" {
+			t.Errorf("args = %v, want [--gemini_dir=%s --app_data_dir=.../antigravity-cli-ccp-agy1 --model gemini-4-neon-medium]", argv[1:], wantRender)
 		}
 	}
 

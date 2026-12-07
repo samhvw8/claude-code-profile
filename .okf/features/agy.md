@@ -25,6 +25,7 @@ agy reads none of `~/.claude`, so `ccp agy sync` sets everything up in `~/.gemin
 | Skills | `skills/<name>` | Link to the hub item behind the profile's skill (bundle members resolve inside their bundle, as for omp) |
 | Hooks | `plugins/ccp/claude-hooks.json`, `plugins/ccp/hooks.json` | The hooks unchanged, in Claude Code's format; agy's `hooks.json` starts `ccp hook-adapt`, which translates payload and answer (below) |
 | Commands | `plugins/ccp/skills/<name>/SKILL.md` | Converted copy: a skill agy runs on `/<name>` |
+| Style switcher | `plugins/ccp/skills/output-style/SKILL.md` | Generated skill when the profile links output styles (unless a skill or command named `output-style` already exists); runs `ccp profile style` |
 | `mcp.json` | `plugins/ccp/mcp_config.json` | Converted copy, mode 0600: only the servers agy does not already have; agy names them `ccp_<server>` |
 
 `AGENTS.md` follows omp's rules: only a link resolving into `~/.ccp` is replaced; a real file or a
@@ -100,6 +101,14 @@ alongside opencode and pi on `ccp use -g`, link/unlink, `profile edit`/`profile 
 profile, hub-changing commands, and `ccp bootstrap`. `ccp agy` is hidden
 ([command surface](/decisions/command-surface.md)).
 
+For per-session multi-profile runs, `ccp run [<profile>] [--style <name|none>] [--account <name>] -- agy`
+reuses `~/.gemini/config` when it already mirrors the target profile (with an up-to-date
+`GEMINI.md` and no `--style` override), and otherwise renders an isolated folder under
+`~/.ccp/state/render/agy/<key>/` (with allowlisted symlinks to user `mcp_config.json`, `hooks.json`,
+`hooks/`, and non-`ccp` plugins) and passes `--gemini_dir=<render>` plus a relative `--app_data_dir`
+back to the main or account data directory
+([harness profile management](/decisions/harness-profile-management.md)).
+
 # Multi-account support (`--harness agy`)
 
 `ccp account add <name> [<profile>] --harness agy` creates an account bound to a profile with
@@ -109,9 +118,12 @@ agy data folder `~/.gemini/antigravity-cli-ccp-<name>/`. `ccp run --account <nam
 and `SSH_CLIENT="ccp 0 0"` plus `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (on any profile; the bound one is only the default, `--relink` changes it) so `agy` uses file-based token storage instead of the shared Keychain,
 passes `--settings=~/.ccp/state/agy-settings/<name>.json` (main settings plus the account's extra list
 items in `permissions.{allow,deny,ask}` and `trustedWorkspaces`; ccp never writes agy's own
-`settings.json`), and leaves `CLAUDE_CONFIG_DIR` on the profile folder. agy still loads skills,
-rules and agents from the shared `~/.gemini/config`: when it holds another profile, `ccp run` warns
-and names `ccp agy sync <profile>`. ccp reads no agy quota (since 2026-11-28); `--account auto` picks agy accounts by least recent use. Rationale and limits:
+`settings.json`), and leaves `CLAUDE_CONFIG_DIR` on the profile folder. When `~/.gemini/config`
+already holds the requested profile and its `GEMINI.md` matches (and no `--style` override is
+given), `ccp run` launches against `~/.gemini/config` directly; otherwise it renders an isolated
+`--gemini_dir` under `~/.ccp/state/render/agy/<key>/` and passes a relative `--app_data_dir` so
+the account's login and history stay in `~/.gemini/antigravity-cli-ccp-<name>/`. ccp reads no agy
+quota (since 2026-11-28); `--account auto` picks agy accounts by least recent use. Rationale and limits:
 [agy accounts decision](/decisions/agy-accounts-file-token-mode.md).
 
 [^agy-loader-tests]: agy v1.5.6 loads `AGENTS.md`/`GEMINI.md` always-on without frontmatter, `rules/*.md` only with `trigger` frontmatter, `skills/<name>/SKILL.md` with a non-empty description, and `agents/<name>.md` with `name`, `description`, `tools`, `subagent`, `mainAgent`, `model`.

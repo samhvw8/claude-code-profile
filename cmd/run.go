@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -17,19 +18,28 @@ import (
 )
 
 var runCmd = &cobra.Command{
-	Use:    "run [<profile>] [--account <name>|auto|auto:<pool> [--relink|--or-profile]] [-- [<command>] [args...]]",
+	Use:    "run [<profile>] [--style <name|none>] [--account <name>|auto|auto:<pool> [--relink|--or-profile]] [-- [<command>] [args...]]",
 	Hidden: true,
 	Short:  "Run a command with a specific profile active",
-	Long: `Execute a command with CLAUDE_CONFIG_DIR set to the specified profile.
+	Long: `Execute a command with a specific ccp profile active.
+
+For Claude Code, ccp sets CLAUDE_CONFIG_DIR to the profile or account folder.
+For agy, opencode, omp and pi, ccp reuses the global harness config when it
+already mirrors the target profile (and no --style override is set), and
+otherwise renders an isolated per-session folder under ~/.ccp/state/render/
+and launches the harness with its isolation flags/env vars so concurrent
+sessions on different profiles never collide or leak global settings.
+
+--style <name|none> overrides the profile's active output style for this
+session only (pass "none" or "default" to disable output style for the run).
 
 With --account, a Claude account uses ~/.ccp/accounts/<name> as CLAUDE_CONFIG_DIR
 and links everything else to the profile. An agy account (--harness agy) runs
-agy with --app_data_dir=antigravity-cli-ccp-<name>, SSH_CLIENT and
-AGY_CLI_FORCE_FILE_TOKEN_STORAGE set (the account's own login file) while
-keeping CLAUDE_CONFIG_DIR set to the profile folder; it runs on any profile,
-and its binding only names the profile used when none is given.
-The profile may be left out: a named account runs its own profile, and its
-default command is claude (or agy for agy accounts).
+agy with --app_data_dir, SSH_CLIENT and AGY_CLI_FORCE_FILE_TOKEN_STORAGE set
+(the account's own login file) while keeping CLAUDE_CONFIG_DIR set to the
+profile folder; it runs on any profile, and its binding only names the profile
+used when none is given. The profile may be left out: a named account runs its
+own profile, and its default command is claude (or agy for agy accounts).
 --relink moves an account that is linked to another profile (for agy, it
 changes the default profile).
 
@@ -58,6 +68,10 @@ runs on the profile itself. The shim from 'ccp use --accounts' passes it.
 Examples:
   ccp run --account work1                  # claude, account work1's profile
   ccp run --account agy1                   # agy, account agy1's profile
+  ccp run dev --style concise -- agy       # agy isolated on dev with style Concise
+  ccp run dev -- opencode                  # opencode isolated on dev (--standalone)
+  ccp run dev -- omp                       # omp isolated on dev via overlay.yml
+  ccp run dev -- pi                        # pi isolated on dev via --agent-dir
   ccp run --account agy1 -- --model x      # agy --model x (flags only: default command)
   ccp run --account auto -- claude -c      # continue on the freest Claude account
   ccp run --account auto -- agy            # start on the freest agy account
@@ -114,11 +128,26 @@ func runRunCmd(cmd *cobra.Command, args []string) error {
 	return execCmd.Wait()
 }
 
-func commandHarness(cmd0 string) string {
-	if filepath.Base(cmd0) == profile.HarnessAgy {
+func detectRunHarness(cmd0 string) string {
+	switch filepath.Base(cmd0) {
+	case profile.HarnessClaude:
+		return profile.HarnessClaude
+	case profile.HarnessAgy:
 		return profile.HarnessAgy
+	case "opencode", "omp", "pi":
+		return filepath.Base(cmd0)
+	default:
+		return ""
 	}
-	return profile.HarnessClaude
+}
+
+func commandHarness(cmd0 string) string {
+	switch h := detectRunHarness(cmd0); h {
+	case profile.HarnessAgy, "opencode", "omp", "pi":
+		return h
+	default:
+		return profile.HarnessClaude
+	}
 }
 
 func hasAppDataDirFlag(args []string) bool {
@@ -208,11 +237,21 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		harness = commandHarness(cmdArgs[0])
 	}
 
+	if ra.style != "" && detectRunHarness(cmdArgs[0]) == "" {
+		return nil, release, fmt.Errorf("--style requires a harness command (claude, agy, opencode, omp, pi)")
+	}
+
 	if ra.orProfile {
 		if dir := currentAccountDir(paths); dir != "" {
-			if h, err := profile.AccountHarness(dir); err == nil && h == harness && h == profile.HarnessClaude {
+			if h, err := profile.AccountHarness(dir); err == nil && h == harness && h == profile.HarnessClaude && commandHarness(cmdArgs[0]) == profile.HarnessClaude {
 				if bound, err := profile.AccountProfile(dir); err == nil {
 					cmdArgs = withProfileMCP(paths, bound, cmdArgs)
+					if ra.style != "" {
+						cmdArgs, err = applyClaudeStyleFlag(paths, bound, ra.style, cmdArgs)
+						if err != nil {
+							return nil, release, err
+						}
+					}
 				}
 				execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
 				execCmd.Env = profile.WithEnv(withoutEnv(os.Environ(), oauthTokenEnv), "CLAUDE_CONFIG_DIR="+dir)
@@ -221,9 +260,15 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		}
 		// A session started as a token run keeps it: its token-run folder
 		// and the token it already has in its environment.
-		if harness == profile.HarnessClaude {
+		if harness == profile.HarnessClaude && commandHarness(cmdArgs[0]) == profile.HarnessClaude {
 			if _, prof, ok := currentTokenRunDir(paths); ok {
 				cmdArgs = withProfileMCP(paths, prof, cmdArgs)
+				if ra.style != "" {
+					cmdArgs, err = applyClaudeStyleFlag(paths, prof, ra.style, cmdArgs)
+					if err != nil {
+						return nil, release, err
+					}
+				}
 				execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
 				execCmd.Env = os.Environ()
 				return execCmd, release, nil
@@ -254,77 +299,141 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 	}
 	account, pooledToken, release, err := chooseRunAccount(paths, profileName, ra.account, ra.relink, harness)
 	pooledLock := pool != "" && harness == profile.HarnessClaude && err == nil
+	runH := detectRunHarness(cmdArgs[0])
 	if ra.orProfile && errors.Is(err, errNoUsableAccount) {
-		if ra.plainFallback {
-			fmt.Fprintf(os.Stderr, "ccp: account rule %s of profile %s: %v; running without an account\n", ra.account, profileName, err)
-			return plainCmd(ra.command), release, nil
-		}
-		switch {
-		case errors.Is(err, accountusage.ErrNoActiveSubscription) && pool != "":
-			fmt.Fprintf(os.Stderr, "ccp: no account of pool %s has an active subscription; running on profile %s\n", pool, profileName)
-		case errors.Is(err, accountusage.ErrNoActiveSubscription):
-			fmt.Fprintf(os.Stderr, "ccp: no account of profile %s has an active subscription; running on the profile\n", profileName)
-		case pool != "":
-			fmt.Fprintf(os.Stderr, "ccp: no account of pool %s is free and logged in; running on profile %s\n", pool, profileName)
-		default:
+		if runH == profile.HarnessAgy || runH == "opencode" || runH == "omp" || runH == "pi" {
+			// Non-Claude harnesses isolate per session even when no account is usable.
 			fmt.Fprintf(os.Stderr, "ccp: no account of profile %s is logged in; running on the profile\n", profileName)
+			account = ""
+			err = nil
+		} else {
+			if ra.plainFallback {
+				fmt.Fprintf(os.Stderr, "ccp: account rule %s of profile %s: %v; running without an account\n", ra.account, profileName, err)
+				return plainCmd(ra.command), release, nil
+			}
+			switch {
+			case errors.Is(err, accountusage.ErrNoActiveSubscription) && pool != "":
+				fmt.Fprintf(os.Stderr, "ccp: no account of pool %s has an active subscription; running on profile %s\n", pool, profileName)
+			case errors.Is(err, accountusage.ErrNoActiveSubscription):
+				fmt.Fprintf(os.Stderr, "ccp: no account of profile %s has an active subscription; running on the profile\n", profileName)
+			case pool != "":
+				fmt.Fprintf(os.Stderr, "ccp: no account of pool %s is free and logged in; running on profile %s\n", pool, profileName)
+			default:
+				fmt.Fprintf(os.Stderr, "ccp: no account of profile %s is logged in; running on the profile\n", profileName)
+			}
+			cmdArgs = withProfileMCP(paths, profileName, cmdArgs)
+			if ra.style != "" && runH == profile.HarnessClaude {
+				cmdArgs, err = applyClaudeStyleFlag(paths, profileName, ra.style, cmdArgs)
+				if err != nil {
+					return nil, release, err
+				}
+			}
+			execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
+			execCmd.Env = profile.WithEnv(os.Environ(), "CLAUDE_CONFIG_DIR="+paths.ProfileDir(profileName))
+			return execCmd, release, nil
 		}
-		cmdArgs = withProfileMCP(paths, profileName, cmdArgs)
-		execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
-		execCmd.Env = profile.WithEnv(os.Environ(), "CLAUDE_CONFIG_DIR="+paths.ProfileDir(profileName))
-		return execCmd, release, nil
 	}
 	if err != nil {
 		return nil, release, err
 	}
 
-	if account != "" && harness == profile.HarnessAgy {
-		if hasAppDataDirFlag(cmdArgs[1:]) {
-			return nil, release, fmt.Errorf("do not pass --app_data_dir with --account; ccp sets it for account %q", account)
-		}
-		if hasAgyFlag(cmdArgs[1:], "settings") {
-			return nil, release, fmt.Errorf("do not pass --settings with --account; ccp passes the main agy settings for account %q (put the keys in ~/.gemini/antigravity-cli/settings.json)", account)
-		}
+	if ra.style != "" && runH == "" {
+		return nil, release, fmt.Errorf("--style requires a harness command (claude, agy, opencode, omp, pi)")
+	}
+
+	if runH == profile.HarnessAgy {
 		exe, err := exec.LookPath(cmdArgs[0])
 		if err != nil {
 			return nil, release, fmt.Errorf("agy not found on PATH; install Antigravity CLI (agy) first: %w", err)
 		}
-		// Held until the process has started, so 'ccp account remove' never
-		// deletes the account between this check and the start.
-		release, err = lockForLink(paths.AccountDir(account))
-		if err != nil {
-			return nil, release, err
-		}
-		// An agy account runs on any profile; its binding only names the
-		// default one, and only --relink rewrites it.
-		if ra.relink {
-			if _, err := profile.RelinkAgyAccount(paths, account, profileName, true); err != nil {
+		mgr := profile.NewManager(paths)
+		var settingsPath string
+		if account != "" {
+			// Held until the process has started, so 'ccp account remove' never
+			// deletes the account between this check and the start.
+			release, err = lockForLink(paths.AccountDir(account))
+			if err != nil {
 				return nil, release, err
 			}
-		} else if _, _, err := profile.AccountInfo(paths.AccountDir(account)); err != nil {
-			return nil, release, fmt.Errorf("%w; fix the file or rerun with --relink", err)
-		} else if !profile.NewManager(paths).Exists(profileName) {
-			return nil, release, fmt.Errorf("profile not found: %s", profileName)
+			// An agy account runs on any profile; its binding only names the
+			// default one, and only --relink rewrites it.
+			if ra.relink {
+				if _, err := profile.RelinkAgyAccount(paths, account, profileName, true); err != nil {
+					return nil, release, err
+				}
+			} else if _, _, err := profile.AccountInfo(paths.AccountDir(account)); err != nil {
+				return nil, release, fmt.Errorf("%w; fix the file or rerun with --relink", err)
+			} else if !mgr.Exists(profileName) {
+				return nil, release, fmt.Errorf("profile not found: %s", profileName)
+			}
+			settingsPath, err = profile.WriteAgySessionSettings(paths, account)
+			if err != nil {
+				return nil, release, err
+			}
+			markAccountUsed(paths.AccountDir(account))
 		}
-		settingsPath, err := profile.WriteAgySessionSettings(paths, account)
+		p, err := mgr.Get(profileName)
 		if err != nil {
 			return nil, release, err
 		}
-		warnAgyProfileMismatch(paths, profileName)
-		markAccountUsed(paths.AccountDir(account))
+		flags, launchEnv, usedRender, err := profile.AgySessionLaunch(paths, p, account, ra.style, settingsPath, cmdArgs[1:])
+		if err != nil {
+			return nil, release, err
+		}
+		if account != "" && usedRender == "" {
+			warnAgyProfileMismatch(paths, profileName)
+		}
 		profileDir := paths.ProfileDir(profileName)
 		if abs, err := filepath.Abs(profileDir); err == nil {
 			profileDir = abs
 		}
-		flagArg, launchEnv := profile.AgyLaunch(account)
-		launchArgs := []string{flagArg}
-		if settingsPath != "" {
-			launchArgs = append(launchArgs, "--settings="+settingsPath)
-		}
-		launchArgs = append(launchArgs, cmdArgs[1:]...)
+		launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
 		execCmd := exec.Command(exe, launchArgs...)
 		execCmd.Env = profile.WithEnv(os.Environ(), append(launchEnv, "CLAUDE_CONFIG_DIR="+profileDir)...)
 		return execCmd, release, nil
+	}
+
+	if runH == "opencode" || runH == "omp" || runH == "pi" {
+		if account != "" {
+			return nil, release, fmt.Errorf("--account is not supported for %s", runH)
+		}
+		p, err := profile.NewManager(paths).Get(profileName)
+		if err != nil {
+			return nil, release, err
+		}
+		switch runH {
+		case "opencode":
+			flags, launchEnv, _, err := profile.OpencodeSessionLaunch(paths, p, ra.style, cmdArgs[1:], os.Environ())
+			if err != nil {
+				return nil, release, err
+			}
+			launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
+			execCmd := exec.Command(cmdArgs[0], launchArgs...)
+			execCmd.Env = profile.WithEnv(os.Environ(), launchEnv...)
+			return execCmd, release, nil
+		case "omp":
+			flags, launchEnv, unsetEnv, _, err := profile.OmpSessionLaunch(paths, p, ra.style, cmdArgs[1:], os.Environ())
+			if err != nil {
+				return nil, release, err
+			}
+			env := os.Environ()
+			for _, k := range unsetEnv {
+				env = withoutEnv(env, k)
+			}
+			launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
+			execCmd := exec.Command(cmdArgs[0], launchArgs...)
+			execCmd.Env = profile.WithEnv(env, launchEnv...)
+			return execCmd, release, nil
+		case "pi":
+			flags, launchEnv, _, err := profile.PiSessionLaunch(paths, p, ra.style, cmdArgs[1:], os.Environ())
+			if err != nil {
+				return nil, release, err
+			}
+			launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
+			execCmd := exec.Command(cmdArgs[0], launchArgs...)
+			execCmd.Env = profile.WithEnv(os.Environ(), launchEnv...)
+			return execCmd, release, nil
+		}
 	}
 
 	var configDir string
@@ -358,13 +467,49 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		}
 	}
 	cmdArgs = withProfileMCP(paths, profileName, cmdArgs)
+	if ra.style != "" && runH == profile.HarnessClaude {
+		cmdArgs, err = applyClaudeStyleFlag(paths, profileName, ra.style, cmdArgs)
+		if err != nil {
+			return nil, release, err
+		}
+	}
 	execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
 	execCmd.Env = profile.WithEnv(env, "CLAUDE_CONFIG_DIR="+configDir)
 	return execCmd, release, nil
 }
 
+func applyClaudeStyleFlag(paths *config.Paths, profileName, styleOverride string, cmdArgs []string) ([]string, error) {
+	if hasAgyFlag(cmdArgs[1:], "settings") {
+		return nil, fmt.Errorf("do not pass --settings with --style; ccp sets --settings for the style override")
+	}
+	p, err := profile.NewManager(paths).Get(profileName)
+	if err != nil {
+		return nil, err
+	}
+	sel, err := profile.ResolveOutputStyle(p, styleOverride)
+	if err != nil {
+		return nil, err
+	}
+	styleVal := "default"
+	switch {
+	case sel.Style != nil:
+		styleVal = sel.Style.Name
+	case sel.Builtin != "":
+		styleVal = sel.Builtin
+	}
+	payload, err := json.Marshal(map[string]string{"outputStyle": styleVal})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(cmdArgs)+1)
+	out = append(out, cmdArgs[0], "--settings="+string(payload))
+	out = append(out, cmdArgs[1:]...)
+	return out, nil
+}
+
 type runArgs struct {
 	profile, account   string
+	style              string
 	accountSet, relink bool
 	orProfile          bool
 	// profileRule: the account comes from the loaded profile's rule
@@ -420,6 +565,20 @@ func parseRunArgs(args []string) (runArgs, error) {
 		case strings.HasPrefix(arg, "--account="):
 			ra.account = strings.TrimPrefix(arg, "--account=")
 			ra.accountSet = true
+		case arg == "--style":
+			if i+1 >= len(own) {
+				return ra, fmt.Errorf("--style needs a name")
+			}
+			i++
+			ra.style = own[i]
+			if strings.TrimSpace(ra.style) == "" {
+				return ra, fmt.Errorf("--style needs a name")
+			}
+		case strings.HasPrefix(arg, "--style="):
+			ra.style = strings.TrimPrefix(arg, "--style=")
+			if strings.TrimSpace(ra.style) == "" {
+				return ra, fmt.Errorf("--style needs a name")
+			}
 		case strings.HasPrefix(arg, "-"):
 			return ra, fmt.Errorf("unknown flag before --: %s", arg)
 		case ra.profile == "":
@@ -430,8 +589,8 @@ func parseRunArgs(args []string) (runArgs, error) {
 	}
 	ra.command = command
 	if ra.profileRule {
-		if ra.profile != "" || ra.accountSet || ra.relink || ra.orProfile {
-			return ra, fmt.Errorf("%s takes no profile, --account, --relink or --or-profile: the loaded profile's rule decides", profileRuleFlag)
+		if ra.profile != "" || ra.accountSet || ra.relink || ra.orProfile || ra.style != "" {
+			return ra, fmt.Errorf("%s takes no profile, --account, --style, --relink or --or-profile: the loaded profile's rule decides", profileRuleFlag)
 		}
 		if len(ra.command) == 0 {
 			return ra, fmt.Errorf("command required after --")

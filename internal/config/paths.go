@@ -174,6 +174,16 @@ func (p *Paths) HarnessStateDir() string {
 	return filepath.Join(p.CcpDir, "state", "harnesses")
 }
 
+// RenderRootDir returns the root directory holding per-session harness renders (~/.ccp/state/render).
+func (p *Paths) RenderRootDir() string {
+	return filepath.Join(p.CcpDir, "state", "render")
+}
+
+// RenderDir returns the per-session render directory for a harness and render key.
+func (p *Paths) RenderDir(harness, key string) string {
+	return filepath.Join(p.RenderRootDir(), harness, key)
+}
+
 // HubItemDir returns the directory for a specific hub item type
 func (p *Paths) HubItemDir(itemType HubItemType) string {
 	return filepath.Join(p.HubDir, string(itemType))

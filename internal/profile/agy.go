@@ -106,12 +106,16 @@ var claudeToAgyTools = map[string][]string{
 // AgySync mirrors the profile into agy: context files, rules, agents, skills
 // and the output style.
 func AgySync(paths *config.Paths, p *Profile) (AgyResult, error) {
-	var result AgyResult
 	dir := AgyConfigDir()
 	if dir == "" {
-		return result, fmt.Errorf("cannot locate agy's config directory")
+		return AgyResult{}, fmt.Errorf("cannot locate agy's config directory")
 	}
-	state, err := loadCopyState(agyStatePath(paths))
+	return agySyncTo(paths, p, dir, agyStatePath(paths), "", false)
+}
+
+func agySyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride string, renderMode bool) (AgyResult, error) {
+	var result AgyResult
+	state, err := loadCopyState(statePath)
 	if err != nil {
 		return result, err
 	}
@@ -195,7 +199,7 @@ func AgySync(paths *config.Paths, p *Profile) (AgyResult, error) {
 		return result, err
 	}
 	state.Profile = p.Name
-	if err := saveCopyState(agyStatePath(paths), state); err != nil {
+	if err := saveCopyState(statePath, state); err != nil {
 		return result, err
 	}
 
@@ -208,6 +212,10 @@ func AgySync(paths *config.Paths, p *Profile) (AgyResult, error) {
 		return result, err
 	}
 
+	if renderMode {
+		err = syncDirectStyleFile(filepath.Join(dir, "GEMINI.md"), p, styleOverride)
+		return result, err
+	}
 	lines, _, err := syncStyleCarriers(paths, p, carrierGroupAgy, filepath.Join(dir, "GEMINI.md"))
 	result.Style = lines
 	return result, err

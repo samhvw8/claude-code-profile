@@ -51,7 +51,9 @@ func TestRunPool_AgyPicksLeastRecentlyUsedWithoutRunningAgy(t *testing.T) {
 	if !strings.Contains(stderr, "ccp: account g2 (pool p,") {
 		t.Errorf("pick: %q", stderr)
 	}
-	if !strings.Contains(strings.Join(c.Args, " "), "--app_data_dir="+profile.AgyAppDataDirName("g2")) {
+	joined := strings.Join(c.Args, " ")
+	if !strings.Contains(joined, "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "a")) ||
+		!strings.Contains(joined, "/"+profile.AgyAppDataDirName("g2")) {
 		t.Errorf("args = %v", c.Args)
 	}
 	if _, err := os.Stat(marker); err == nil {

@@ -43,7 +43,7 @@ Hidden as of 2026-09-14:[^hidden-cmds] `auto`, `env`, `harness`, `hub outdated`,
 | `ccp account token <name> [--clear]` | Store a `claude setup-token` token for a Claude account (stdin, or a no-echo prompt; never an argument) so `ccp run <profile> --account <name>` runs it on profiles it is not linked to; `--clear` deletes it ([decision](/decisions/account-tokens.md)) | `pbpaste \| ccp account token ca1` |
 | `ccp account pool <name> <pool>\|--clear` | Put an account in a pool for `--account auto:<pool>`, or take it out (rewrites only the pool) | `ccp account pool ca1 company` |
 | `ccp status` | Status and health; with accounts, each one's harness, profile, pool (POOL column), email, 5-hour and 7-day use, last use and token state (TOKEN column) | `ccp status` |
-| `ccp doctor` | Diagnose (accounts with a missing profile or broken links; MCP servers only on one account; on macOS, warns on orphan Claude Keychain items), and with `--fix` repair (including hub copies of source items → shadows, and a missing profile `mcp.json` created from the profile's servers) | `ccp doctor --fix` |
+| `ccp doctor [--fix] [--probe [harness]]` | Diagnose (accounts with a missing profile or broken links; MCP servers only on one account; on macOS, warns on orphan Claude Keychain items), with `--fix` repair, and with `--probe [harness]` run non-model flag and temp-render checks for `agy`, `opencode`, `omp`, and `pi` | `ccp doctor --probe` |
 | `ccp usage` | Hub item usage across profiles (hidden) | `ccp usage` |
 | `ccp env [<profile>]` | Configure a project env for a profile, optionally under an account (`auto`: shell format only) (hidden) | `ccp env default --account work1 --format=mise` |
 | `ccp config init` | Write a default `ccp.toml` | `ccp config init` |
@@ -63,6 +63,7 @@ Hidden as of 2026-09-14:[^hidden-cmds] `auto`, `env`, `harness`, `hub outdated`,
 | `ccp profile clone <src> <new>` | Clone (hidden) | `ccp profile clone default dev` |
 | `ccp profile diff <a> [b]` | Compare two profiles (hidden) | `ccp profile diff dev prod` |
 | `ccp profile sync [name] [--harness h,...]` | Regenerate symlinks and settings.json; for the active profile, also a full sync of every opted-in harness (omp links included) | `ccp profile sync --harness agy,omp` |
+| `ccp profile style [style\|none] [--profile <p>]` | List linked output styles or switch the profile's `outputStyle` in `settings-fragment.json`, `settings.json`, and opted-in global harnesses | `ccp profile style concise` |
 | `ccp profile edit [name]` | Add/remove hub items | `ccp profile edit -i` |
 | `ccp profile capture [name]` | Save manual settings edits as a fragment ([details](/reference/settings-templates.md)) | `ccp profile capture --dry-run` |
 
@@ -117,7 +118,7 @@ Workflow and discovery layouts: [source system](/features/source-system.md).
 | `ccp unlink <profile> <path>` | Unlink a hub item | `ccp unlink quickfix skills/vue-dev` |
 | `ccp auto [--path]` | Profile from `.ccp.yaml` (hidden) | `ccp auto --path` |
 | `ccp session [<profile>]` | Shell with the profile active, optionally under an account (`auto` picks among the profile's accounts; `auto:<pool>` among pool members already linked to the profile, never a relink) (hidden) | `ccp session --account work2` |
-| `ccp run [<profile>] [--account <name>\|auto\|auto:<pool>] [-- [<cmd>] [args...]]` | Run a command (default `claude`) with the profile, optionally under an account; a named account brings its own profile, `auto` picks the freest, `auto:<pool>` the pool's freest from any profile; with `auto` and no command, `agy` starts when every candidate account is agy; words after `--` that start with `-` are arguments for the default command (`ccp run --account agy1 -- --model x` runs `agy --model x`); Claude gets `--mcp-config=<profile>/mcp.json` when that file exists (hidden) | `ccp run companyA --account auto:company` |
+| `ccp run [<profile>] [--style <name\|none>] [--account <name>\|auto\|auto:<pool>] [-- [<cmd>] [args...]]` | Run `claude`, `agy`, `opencode`, `omp`, `pi`, or any command with a profile active (isolating `agy`, `opencode`, `omp`, `pi` via per-session renders when needed; `--style` overrides output style for the session; hidden) | `ccp run dev --style concise -- agy` |
 
 # omp (hidden)
 

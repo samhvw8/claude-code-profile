@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -21,6 +22,7 @@ import (
 var (
 	doctorFix                  bool
 	doctorVerifyOmp            bool
+	doctorProbe                string
 	newDoctorKeychainInspector = func() migration.KeychainInspector { return migration.NewKeychainStore() }
 )
 
@@ -42,13 +44,19 @@ Use --fix to automatically repair issues that can be fixed.
 carries, which is the only ground truth about what omp loads: ccp's own checks
 predict omp's loader, and a wrong prediction makes an item silently absent. The
 probe starts omp in RPC mode, so it needs a configured model, touches omp's own
-state, and spends no model tokens.`,
+state, and spends no model tokens.
+
+--probe [harness] runs a non-model isolation check for agy, opencode, omp, and
+pi (or one named harness): it checks binary flags on PATH and renders the
+active profile into a temporary render directory.`,
 	RunE: runDoctor,
 }
 
 func init() {
 	doctorCmd.Flags().BoolVar(&doctorFix, "fix", false, "Automatically fix issues where possible")
 	doctorCmd.Flags().BoolVar(&doctorVerifyOmp, "verify-omp", false, "Ask a live omp what its system prompt carries (starts omp in RPC mode)")
+	doctorCmd.Flags().StringVar(&doctorProbe, "probe", "", "Check harness isolation flags and temp rendering (agy, opencode, omp, pi, or all)")
+	doctorCmd.Flags().Lookup("probe").NoOptDefVal = "all"
 	rootCmd.AddCommand(doctorCmd)
 }
 
@@ -317,6 +325,19 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	probeTarget := doctorProbe
+	switch {
+	case probeTarget == "" && len(args) > 0:
+		return fmt.Errorf("unexpected argument(s): %s", strings.Join(args, " "))
+	case probeTarget == "all" && len(args) == 1:
+		probeTarget = args[0]
+	case probeTarget != "" && len(args) > 0:
+		return fmt.Errorf("unexpected argument(s): %s", strings.Join(args, " "))
+	}
+	if probeTarget != "" {
+		runDoctorProbe(paths, probeTarget, &issues)
+	}
+
 	// Summary
 	fmt.Println()
 	if issues == 0 && fixed == 0 {
@@ -333,6 +354,167 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	return nil
+}
+
+func runDoctorProbe(paths *config.Paths, target string, issues *int) {
+	all := []string{profile.HarnessAgy, "opencode", "omp", "pi"}
+	var targets []string
+	if target == "all" {
+		targets = all
+	} else {
+		switch target {
+		case profile.HarnessAgy, "opencode", "omp", "pi":
+			targets = []string{target}
+		default:
+			fmt.Printf("Probing %s... FAIL (unknown harness; use agy, opencode, omp, pi, or all)\n", target)
+			*issues++
+			return
+		}
+	}
+
+	mgr := profile.NewManager(paths)
+	p, _ := mgr.GetActive()
+	if p == nil {
+		if profiles, err := mgr.List(); err == nil && len(profiles) > 0 {
+			p = profiles[0]
+		}
+	}
+
+	probeRoot, err := os.MkdirTemp("", "ccp-doctor-probe-*")
+	if err != nil {
+		fmt.Printf("Probing harnesses... FAIL (%v)\n", err)
+		*issues++
+		return
+	}
+	defer os.RemoveAll(probeRoot)
+
+	for _, h := range targets {
+		fmt.Printf("Probing %s... ", h)
+		exe, err := exec.LookPath(h)
+		if err != nil {
+			if target == "all" {
+				fmt.Println("SKIP (not installed)")
+			} else {
+				fmt.Println("FAIL (not found on PATH)")
+				*issues++
+			}
+			continue
+		}
+		if err := probeHarnessBinary(h, exe, probeRoot); err != nil {
+			fmt.Printf("FAIL (%v)\n", err)
+			*issues++
+			continue
+		}
+		if p != nil {
+			if err := probeHarnessRender(paths, probeRoot, h, p); err != nil {
+				fmt.Printf("FAIL (render %s: %v)\n", p.Name, err)
+				*issues++
+				continue
+			}
+			fmt.Printf("OK (flags + temp render of '%s')\n", p.Name)
+		} else {
+			fmt.Println("OK (flags verified; no profile to render)")
+		}
+	}
+}
+
+func probeHarnessBinary(h, exe, scratch string) error {
+	runHelp := func(extraEnv []string, args ...string) (string, error) {
+		cmd := exec.Command(exe, args...)
+		if len(extraEnv) > 0 {
+			cmd.Env = profile.WithEnv(os.Environ(), extraEnv...)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return string(out), fmt.Errorf("%s %s failed: %w", h, strings.Join(args, " "), err)
+		}
+		return string(out), nil
+	}
+	switch h {
+	case profile.HarnessAgy:
+		acpOut, err := runHelp(nil, "acp", "--help")
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(acpOut, "--gemini_dir") || !strings.Contains(acpOut, "--app_data_dir") {
+			return fmt.Errorf("agy acp --help missing --gemini_dir/--app_data_dir")
+		}
+		mainOut, err := runHelp(nil, "--help")
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(mainOut, "--settings") {
+			return fmt.Errorf("agy --help missing --settings")
+		}
+	case "opencode":
+		xdg := filepath.Join(scratch, "xdg-config")
+		_ = os.MkdirAll(xdg, 0755)
+		out, err := runHelp([]string{"XDG_CONFIG_HOME=" + xdg}, "--help")
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(out, "--standalone") {
+			return fmt.Errorf("opencode --help missing --standalone")
+		}
+	case "omp":
+		out, err := runHelp(nil, "--help")
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(out, "--config") {
+			return fmt.Errorf("omp --help missing --config")
+		}
+	case "pi":
+		piTmp := filepath.Join(scratch, "pi-bin-probe")
+		_ = os.MkdirAll(piTmp, 0755)
+		out, err := runHelp(nil, "--agent-dir", piTmp, "--session-dir", piTmp, "--help")
+		if err != nil {
+			return err
+		}
+		if !strings.Contains(out, "--agent-dir") || !strings.Contains(out, "--session-dir") {
+			return fmt.Errorf("pi --help missing --agent-dir/--session-dir")
+		}
+	}
+	return nil
+}
+
+func probeHarnessRender(paths *config.Paths, probeRoot, h string, p *profile.Profile) error {
+	targetRoot := filepath.Join(probeRoot, h)
+	switch h {
+	case profile.HarnessAgy:
+		root, err := profile.RenderAgySessionAt(paths, p, "", targetRoot)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(root, "config")); err != nil {
+			return err
+		}
+	case "opencode":
+		root, err := profile.RenderOpencodeSessionAt(paths, p, "", targetRoot)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(root, "opencode.json")); err != nil {
+			return err
+		}
+	case "omp":
+		root, err := profile.RenderOmpSessionAt(paths, p, "", targetRoot)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(root, "overlay.yml")); err != nil {
+			return err
+		}
+	case "pi":
+		root, err := profile.RenderPiSessionAt(paths, p, "", targetRoot)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(root); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

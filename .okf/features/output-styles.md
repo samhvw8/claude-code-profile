@@ -60,7 +60,14 @@ still read when other frontmatter lines break YAML.
 
 `/output-style` inside Claude Code saves the choice to that project's `.claude/settings.local.json`.
 ccp does not follow it: the choice is per project, while the other harnesses' carriers are global.
-Set the user-level default in the profile's settings template or `settings-fragment.json`.
+Set the user-level default in the profile's settings template or `settings-fragment.json`, or switch it
+with `ccp profile style [style|none] [--profile <p>]` (which updates `settings-fragment.json`, applies
+`settings.json`, and calls `followHarnesses` to update opted-in global harnesses when `<p>` is the
+active `~/.claude` profile; non-active profiles pick up the updated style on `ccp run` renders).
+For a single session without changing the profile default, use
+`ccp run [<profile>] --style <name|none> -- <harness>`.
+In `agy`, `plugins/ccp/skills/output-style/SKILL.md` exposes `/output-style` when the profile links at
+least one style so the user can list or switch styles inside an `agy` session via `ccp profile style`.
 
 `keep-coding-instructions` has no equivalent elsewhere: the other harnesses append the style to
 their own prompt, they never replace it.

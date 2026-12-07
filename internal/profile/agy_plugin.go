@@ -91,6 +91,17 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir string, result *AgyResu
 		put("mcp_config.json", map[string]any{"mcpServers": servers})
 	}
 
+	const styleSkillRel = agyPluginDir + "/skills/output-style/SKILL.md"
+	if _, hasSkill := files[styleSkillRel]; !hasSkill {
+		if _, err := os.Lstat(filepath.Join(p.Path, string(config.HubSkills), "output-style")); err != nil {
+			if styles, err := ListOutputStyles(p); err == nil && len(styles) > 0 {
+				if out, err := buildAgyOutputStyleSkill(p.Name, styles); err == nil {
+					files[styleSkillRel] = out
+				}
+			}
+		}
+	}
+
 	if len(files) > 0 {
 		put("plugin.json", map[string]string{
 			"name":        "ccp",
@@ -99,6 +110,31 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir string, result *AgyResu
 		})
 	}
 	return files
+}
+
+func buildAgyOutputStyleSkill(profileName string, styles []OutputStyle) ([]byte, error) {
+	names := make([]string, len(styles))
+	for i, s := range styles {
+		names[i] = s.Name
+	}
+	body := fmt.Sprintf(`
+List or switch the active output style for profile %q (linked styles: %s).
+
+`+"`$ARGUMENTS`"+` below is the text the user wrote after `+"/output-style"+`.
+
+1. If `+"`$ARGUMENTS`"+` is empty, run `+"`ccp profile style --profile %s`"+` and show the available styles and which one is active.
+2. Otherwise run `+"`ccp profile style --profile %s $ARGUMENTS`"+` to update the profile's default style across Claude Code, agy (`+"`GEMINI.md`"+`), omp, opencode and pi (applied on the next session).
+3. For a single-session override without changing the profile default, tell the user to run `+"`ccp run %s --style <name> -- agy`"+`.
+`, profileName, strings.Join(names, ", "), shellQuote(profileName), shellQuote(profileName), shellQuote(profileName))
+
+	meta := struct {
+		Name        string `yaml:"name"`
+		Description string `yaml:"description"`
+	}{
+		Name:        "output-style",
+		Description: "List or switch the active output style across Claude Code, agy (GEMINI.md), omp, opencode and pi",
+	}
+	return joinFrontmatter(meta, body)
 }
 
 // agyPortedMCP is the servers of the profile's mcp.json in agy's format, less
