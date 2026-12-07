@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/claude-code-profile/internal/hub"
 )
 
 // Output styles are Claude Code's way to change the system prompt: a linked
@@ -28,13 +31,19 @@ var claudeBuiltinOutputStyles = map[string]bool{"default": true, "explanatory": 
 
 // StyleSelection is what a profile's settings select, as far as ccp can tell.
 type StyleSelection struct {
-	Style *OutputStyle // nil: no linked style is selected
-	Note  string       // a gap or read problem worth reporting
+	Style   *OutputStyle // nil: no linked style is selected
+	Builtin string       // non-empty for Claude Code built-in styles ("Explanatory", "Learning")
+	Note    string       // a gap or read problem worth reporting
 	// Unknown means ccp could not tell what is selected — settings.json or a
 	// style file is unreadable, or a name could only be guessed. Carriers are
 	// then left exactly as they are: a read failure is not proof the style was
 	// deselected.
 	Unknown bool
+}
+
+var claudeBuiltinCanonical = map[string]string{
+	"explanatory": "Explanatory",
+	"learning":    "Learning",
 }
 
 // ActiveOutputStyle returns the linked output style that the profile's
@@ -52,38 +61,18 @@ func ActiveOutputStyle(p *Profile) StyleSelection {
 		return StyleSelection{}
 	}
 
-	dir := filepath.Join(p.Path, "output-styles")
-	entries, err := os.ReadDir(dir)
-	if err != nil && !os.IsNotExist(err) {
-		return StyleSelection{Note: fmt.Sprintf("output-styles/ is unreadable: %v", err), Unknown: true}
+	styles, unsure, err := readLinkedOutputStyles(p)
+	if err != nil {
+		return StyleSelection{Note: err.Error(), Unknown: true}
 	}
-	var files []string
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".md") && !strings.HasPrefix(entry.Name(), ".") {
-			files = append(files, entry.Name())
-		}
-	}
-	sort.Strings(files)
 
-	// An exact match wins over a case-insensitive one. An unreadable file is
-	// skipped, not fatal: one broken link must not hide the style that works.
+	// An exact match wins over a case-insensitive one.
 	var exact, folded []*OutputStyle
-	var unsure []string
-	for _, file := range files {
-		data, err := os.ReadFile(filepath.Join(dir, file))
-		if err != nil {
-			unsure = append(unsure, "output-styles/"+file+" is unreadable")
-			continue
-		}
-		name, certain := outputStyleName(file, data)
-		if !certain {
-			unsure = append(unsure, "output-styles/"+file+" has frontmatter that is not valid YAML")
-		}
-		style := &OutputStyle{Name: name, Ref: "output-styles/" + file, Body: stripFrontmatter(string(data))}
+	for _, style := range styles {
 		switch {
-		case name == selected:
+		case style.Name == selected:
 			exact = append(exact, style)
-		case strings.EqualFold(name, selected):
+		case strings.EqualFold(style.Name, selected):
 			folded = append(folded, style)
 		}
 	}
@@ -109,6 +98,200 @@ func ActiveOutputStyle(p *Profile) StyleSelection {
 		}
 	}
 	return StyleSelection{Note: fmt.Sprintf("outputStyle '%s' matches no linked output style — link it with 'ccp link %s output-styles/<file>'", selected, p.Name)}
+}
+
+// ListOutputStyles returns the linked output styles in profile p, sorted by file name.
+func ListOutputStyles(p *Profile) ([]OutputStyle, error) {
+	styles, _, err := readLinkedOutputStyles(p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]OutputStyle, len(styles))
+	for i, s := range styles {
+		out[i] = *s
+	}
+	return out, nil
+}
+
+// ResolveOutputStyle resolves either an explicit style override or (when empty)
+// the profile's active settings.json style. "none" and Claude Code built-ins
+// return Style: nil (with Builtin populated for Explanatory/Learning).
+func ResolveOutputStyle(p *Profile, override string) (StyleSelection, error) {
+	trimmed := strings.TrimSpace(override)
+	if trimmed == "" {
+		return ActiveOutputStyle(p), nil
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.EqualFold(trimmed, "none") || lower == "default" {
+		return StyleSelection{}, nil
+	}
+	if canon, ok := claudeBuiltinCanonical[lower]; ok {
+		return StyleSelection{Builtin: canon}, nil
+	}
+
+	styles, _, err := readLinkedOutputStyles(p)
+	if err != nil {
+		return StyleSelection{}, err
+	}
+
+	var exact, folded []*OutputStyle
+	for _, style := range styles {
+		stem := strings.TrimSuffix(filepath.Base(style.Ref), ".md")
+		switch {
+		case style.Name == trimmed || stem == trimmed:
+			exact = append(exact, style)
+		case strings.EqualFold(style.Name, trimmed) || strings.EqualFold(stem, trimmed):
+			folded = append(folded, style)
+		}
+	}
+	for _, matches := range [][]*OutputStyle{exact, folded} {
+		if len(matches) == 1 {
+			return StyleSelection{Style: matches[0]}, nil
+		}
+		if len(matches) > 1 {
+			refs := make([]string, len(matches))
+			for i, m := range matches {
+				refs[i] = m.Ref
+			}
+			return StyleSelection{}, fmt.Errorf("output style %q is ambiguous: matches %s", trimmed, strings.Join(refs, " and "))
+		}
+	}
+
+	if len(styles) == 0 {
+		return StyleSelection{}, fmt.Errorf("profile %q has no linked output styles — link one with 'ccp link %s output-styles/<file>'", p.Name, p.Name)
+	}
+	names := make([]string, len(styles))
+	for i, s := range styles {
+		names[i] = s.Name
+	}
+	return StyleSelection{}, fmt.Errorf("output style %q not found in profile %q (available: %s)", trimmed, p.Name, strings.Join(names, ", "))
+}
+
+// SetProfileOutputStyle updates the profile's outputStyle in settings-fragment.json
+// and applies it to settings.json, returning the canonical style name ("" when
+// cleared) and any uncaptured top-level keys that prevented full regeneration.
+func SetProfileOutputStyle(paths *config.Paths, p *Profile, style string) (canonical string, uncaptured []string, err error) {
+	trimmed := strings.TrimSpace(style)
+	if trimmed != "" && !strings.EqualFold(trimmed, "none") && !strings.EqualFold(trimmed, "default") {
+		sel, err := ResolveOutputStyle(p, trimmed)
+		if err != nil {
+			return "", nil, err
+		}
+		switch {
+		case sel.Style != nil:
+			canonical = sel.Style.Name
+		case sel.Builtin != "":
+			canonical = sel.Builtin
+		}
+	}
+
+	// Validate settings.json and template before mutating settings-fragment.json.
+	if _, err := UncapturedSettings(paths, p.Path, p.Manifest); err != nil {
+		return "", nil, err
+	}
+
+	fragment, err := loadFragment(p.Path)
+	if err != nil {
+		return "", nil, err
+	}
+	if fragment == nil {
+		fragment = make(map[string]any)
+	}
+
+	var baseStyle string
+	var hasBaseStyle bool
+	if p.Manifest.SettingsTemplate != "" {
+		tmpl, err := hub.NewTemplateManager(paths.HubDir).Load(p.Manifest.SettingsTemplate)
+		if err != nil {
+			return "", nil, fmt.Errorf("failed to load template %s: %w", p.Manifest.SettingsTemplate, err)
+		}
+		baseStyle, hasBaseStyle = tmpl.Settings["outputStyle"].(string)
+	}
+
+	if canonical == "" {
+		if hasBaseStyle && baseStyle != "" {
+			fragment["outputStyle"] = nil
+		} else {
+			delete(fragment, "outputStyle")
+		}
+	} else {
+		if hasBaseStyle && baseStyle == canonical {
+			delete(fragment, "outputStyle")
+		} else {
+			fragment["outputStyle"] = canonical
+		}
+	}
+
+	fragmentPath := filepath.Join(p.Path, SettingsFragmentFile)
+	if len(fragment) == 0 {
+		if err := os.Remove(fragmentPath); err != nil && !os.IsNotExist(err) {
+			return "", nil, fmt.Errorf("failed to remove empty settings fragment: %w", err)
+		}
+	} else {
+		if err := writeJSONFile(fragmentPath, fragment); err != nil {
+			return "", nil, fmt.Errorf("failed to write settings fragment: %w", err)
+		}
+	}
+
+	uncaptured, err = ApplySettings(paths, p.Path, p.Manifest, false)
+	if err != nil {
+		return "", nil, err
+	}
+	if len(uncaptured) > 0 {
+		// Preserve uncaptured edits in settings.json while updating outputStyle.
+		current, err := readSettingsMap(p.Path)
+		if err != nil {
+			return "", nil, err
+		}
+		if current == nil {
+			current = make(map[string]any)
+		}
+		if canonical == "" {
+			delete(current, "outputStyle")
+		} else {
+			current["outputStyle"] = canonical
+		}
+		if err := writeJSONFile(filepath.Join(p.Path, "settings.json"), current); err != nil {
+			return "", nil, fmt.Errorf("failed to update settings.json: %w", err)
+		}
+	}
+	return canonical, uncaptured, nil
+}
+
+func readLinkedOutputStyles(p *Profile) (styles []*OutputStyle, unsure []string, err error) {
+	dir := filepath.Join(p.Path, "output-styles")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil, nil
+		}
+		return nil, nil, fmt.Errorf("output-styles/ is unreadable: %w", err)
+	}
+	var files []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".md") && !strings.HasPrefix(entry.Name(), ".") {
+			files = append(files, entry.Name())
+		}
+	}
+	sort.Strings(files)
+
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		if err != nil {
+			unsure = append(unsure, "output-styles/"+file+" is unreadable")
+			continue
+		}
+		name, certain := outputStyleName(file, data)
+		if !certain {
+			unsure = append(unsure, "output-styles/"+file+" has frontmatter that is not valid YAML")
+		}
+		styles = append(styles, &OutputStyle{
+			Name: name,
+			Ref:  "output-styles/" + file,
+			Body: stripFrontmatter(string(data)),
+		})
+	}
+	return styles, unsure, nil
 }
 
 // outputStyleName returns the name a style answers to: frontmatter name, else

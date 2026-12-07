@@ -657,3 +657,132 @@ func TestStyleCarriers_ReportSize(t *testing.T) {
 		t.Errorf("sync line = %q, %v", lines, err)
 	}
 }
+
+func TestListAndResolveOutputStyles(t *testing.T) {
+	paths, mgr, p := outputStyleTestProfile(t, "STE Lite")
+	mustWrite(t, filepath.Join(paths.HubItemDir(config.HubOutputStyles), "concise.md"),
+		"---\nname: Concise\n---\n\nBe concise.\n")
+	if err := mgr.LinkHubItem("p", config.HubOutputStyles, "concise.md"); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = mgr.Get("p")
+
+	list, err := ListOutputStyles(p)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("ListOutputStyles = %+v, %v", list, err)
+	}
+
+	tests := []struct {
+		override    string
+		want        string
+		wantBuiltin string
+		wantErr     bool
+	}{
+		{"", "STE Lite", "", false},
+		{"Concise", "Concise", "", false},
+		{"concise", "Concise", "", false},
+		{"ste-lite", "STE Lite", "", false}, // filename stem match
+		{"ste lite", "STE Lite", "", false}, // case-insensitive name match
+		{"none", "", "", false},
+		{"default", "", "", false},
+		{"explanatory", "", "Explanatory", false},
+		{"learning", "", "Learning", false},
+		{"missing", "", "", true},
+	}
+	for _, tt := range tests {
+		sel, err := ResolveOutputStyle(p, tt.override)
+		if (err != nil) != tt.wantErr {
+			t.Errorf("ResolveOutputStyle(%q) err = %v, wantErr %v", tt.override, err, tt.wantErr)
+			continue
+		}
+		got := ""
+		if sel.Style != nil {
+			got = sel.Style.Name
+		}
+		if got != tt.want || sel.Builtin != tt.wantBuiltin {
+			t.Errorf("ResolveOutputStyle(%q) = (%q, %q), want (%q, %q)", tt.override, got, sel.Builtin, tt.want, tt.wantBuiltin)
+		}
+	}
+}
+
+func TestSetProfileOutputStyle(t *testing.T) {
+	paths, mgr, p := outputStyleTestProfile(t, "STE Lite")
+	mustWrite(t, filepath.Join(paths.HubItemDir(config.HubOutputStyles), "concise.md"),
+		"---\nname: Concise\n---\n\nBe concise.\n")
+	if err := mgr.LinkHubItem("p", config.HubOutputStyles, "concise.md"); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(paths.HubItemDir(config.HubSettingsTemplates), "base", "settings.json"),
+		`{"outputStyle": "STE Lite", "model": "sonnet"}`)
+	p, _ = mgr.Get("p")
+	p.Manifest.SettingsTemplate = "base"
+	if err := RegenerateSettings(paths, p.Path, p.Manifest); err != nil {
+		t.Fatal(err)
+	}
+
+	// Switch away from template default via stem -> sets canonical name in fragment & settings.json.
+	canonical, uncaptured, err := SetProfileOutputStyle(paths, p, "concise")
+	if err != nil || canonical != "Concise" || len(uncaptured) != 0 {
+		t.Fatalf("SetProfileOutputStyle(concise) = %q, %v, %v", canonical, uncaptured, err)
+	}
+	if sel := ActiveOutputStyle(p); sel.Style == nil || sel.Style.Name != "Concise" {
+		t.Fatalf("ActiveOutputStyle = %+v", sel)
+	}
+
+	// Clear style -> sets null in fragment so template's "STE Lite" is deleted.
+	canonical, uncaptured, err = SetProfileOutputStyle(paths, p, "none")
+	if err != nil || canonical != "" || len(uncaptured) != 0 {
+		t.Fatalf("SetProfileOutputStyle(none) = %q, %v, %v", canonical, uncaptured, err)
+	}
+	if sel := ActiveOutputStyle(p); sel.Style != nil {
+		t.Fatalf("expected no style after none, got %+v", sel.Style)
+	}
+	fragData, _ := os.ReadFile(filepath.Join(p.Path, SettingsFragmentFile))
+	if !strings.Contains(string(fragData), `"outputStyle": null`) {
+		t.Errorf("fragment = %s, want null outputStyle", fragData)
+	}
+
+	// Switch back to template default -> removes fragment when empty.
+	canonical, _, err = SetProfileOutputStyle(paths, p, "ste-lite")
+	if err != nil || canonical != "STE Lite" {
+		t.Fatalf("SetProfileOutputStyle(ste-lite) = %q, %v", canonical, err)
+	}
+	if _, err := os.Stat(filepath.Join(p.Path, SettingsFragmentFile)); !os.IsNotExist(err) {
+		t.Errorf("expected empty fragment removed")
+	}
+
+	// Preserves uncaptured settings.json edits while patching outputStyle.
+	mustWrite(t, filepath.Join(p.Path, "settings.json"), `{"outputStyle": "STE Lite", "model": "sonnet", "customKey": 42}`)
+	canonical, uncaptured, err = SetProfileOutputStyle(paths, p, "concise")
+	if err != nil || canonical != "Concise" || len(uncaptured) == 0 {
+		t.Fatalf("SetProfileOutputStyle with uncaptured = %q, %v, %v", canonical, uncaptured, err)
+	}
+	settingsData, _ := os.ReadFile(filepath.Join(p.Path, "settings.json"))
+	if !strings.Contains(string(settingsData), `"customKey": 42`) || !strings.Contains(string(settingsData), `"outputStyle": "Concise"`) {
+		t.Errorf("settings.json = %s", settingsData)
+	}
+
+	// Built-in style Explanatory is preserved in settings.json.
+	if err := RegenerateSettings(paths, p.Path, p.Manifest); err != nil {
+		t.Fatal(err)
+	}
+	canonical, uncaptured, err = SetProfileOutputStyle(paths, p, "explanatory")
+	if err != nil || canonical != "Explanatory" || len(uncaptured) != 0 {
+		t.Fatalf("SetProfileOutputStyle(explanatory) = %q, %v, %v", canonical, uncaptured, err)
+	}
+	settingsData, _ = os.ReadFile(filepath.Join(p.Path, "settings.json"))
+	if !strings.Contains(string(settingsData), `"outputStyle": "Explanatory"`) {
+		t.Errorf("settings.json = %s, want Explanatory", settingsData)
+	}
+
+	// Invalid settings.json must fail before mutating settings-fragment.json.
+	fragBefore, _ := os.ReadFile(filepath.Join(p.Path, SettingsFragmentFile))
+	mustWrite(t, filepath.Join(p.Path, "settings.json"), `{invalid`)
+	if _, _, err := SetProfileOutputStyle(paths, p, "ste-lite"); err == nil {
+		t.Fatal("expected error with invalid settings.json")
+	}
+	fragAfter, _ := os.ReadFile(filepath.Join(p.Path, SettingsFragmentFile))
+	if string(fragBefore) != string(fragAfter) {
+		t.Errorf("settings-fragment.json mutated on error: before=%q after=%q", fragBefore, fragAfter)
+	}
+}
