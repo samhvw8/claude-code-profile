@@ -41,11 +41,15 @@ type AgyResult struct {
 	Written, Linked, Removed, Edited, Occupied, Skipped, Notes, Style, Hooks, Commands, MCP []string
 }
 
-const agyRuleLimit = 24000
+const (
+	agyRuleLimit        = 24000
+	agyRulesTokenBudget = 20000
+)
 
 var (
 	agyBuiltinAgents = []string{"self", "browser", "research", "deepagent", "review-agent"}
 	agyTools         = []string{"read_file", "edit_file", "write_file", "run_command", "manage_task", "search_web"}
+	agyAllTools      = []string{"read_file", "edit_file", "write_file", "run_command", "manage_task", "search_web", "ask_question", "invoke_subagent"}
 	claudeToAgyTools = map[string][]string{
 		"Read": {"read_file"}, "Glob": {"read_file"}, "Grep": {"read_file"}, "LS": {"read_file"}, "NotebookRead": {"read_file"},
 		"Edit": {"edit_file"}, "MultiEdit": {"edit_file"}, "NotebookEdit": {"edit_file"},
@@ -54,6 +58,9 @@ var (
 		"BashOutput": {"run_command", "manage_task"},
 		"KillShell":  {"run_command", "manage_task"},
 		"WebSearch":  {"search_web"}, "WebFetch": {"search_web"},
+		"AskUserQuestion": {"ask_question"},
+		"Task":            {"invoke_subagent"},
+		"Agent":           {"invoke_subagent"},
 	}
 )
 
@@ -79,6 +86,10 @@ func agySyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride st
 		}
 	}
 	desired := map[string][]byte{}
+	alwaysOnBytes := 0
+	if claudeData, err := os.ReadFile(filepath.Join(p.Path, "CLAUDE.md")); err == nil {
+		alwaysOnBytes += len(claudeData)
+	}
 	if !refused[string(config.HubRules)] {
 		for _, rule := range profileRules(paths, p) {
 			ref := string(config.HubRules) + "/" + rule.Name
@@ -90,7 +101,7 @@ func agySyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride st
 			if !ruleMatchesHarness(data, "agy") {
 				continue
 			}
-			out, err := convertAgyRule(data)
+			out, trigger, err := convertAgyRuleWithTrigger(data)
 			if err != nil {
 				result.Skipped = append(result.Skipped, ref+": "+err.Error())
 				continue
@@ -102,8 +113,14 @@ func agySyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride st
 			if len(out) > agyRuleLimit {
 				result.Notes = append(result.Notes, fmt.Sprintf("%s: %s, over agy's %d-byte rule limit — agy truncates it", ref, ompHumanSize(len(out)), agyRuleLimit))
 			}
+			if trigger == "always_on" {
+				alwaysOnBytes += len(out)
+			}
 			desired[ref] = out
 		}
+	}
+	if tokens := alwaysOnBytes / 4; tokens > agyRulesTokenBudget {
+		result.Notes = append(result.Notes, fmt.Sprintf("always-on context + rules (~%d tokens) exceed agy's %d-token rules budget; agy demotes excess rules to path pointers", tokens, agyRulesTokenBudget))
 	}
 	if !refused[string(config.HubAgents)] {
 		for _, name := range agyProfileFiles(p, config.HubAgents) {
@@ -322,19 +339,38 @@ func AgyManagedLinks(paths *config.Paths) []string {
 }
 
 func convertAgyRule(data []byte) ([]byte, error) {
+	out, _, err := convertAgyRuleWithTrigger(data)
+	return out, err
+}
+
+func convertAgyRuleWithTrigger(data []byte) ([]byte, string, error) {
 	fm, body, err := splitFrontmatterLenient(data)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
+	desc := stringField(fm, "description")
 	out := struct {
 		Trigger     string `yaml:"trigger"`
 		Globs       string `yaml:"globs,omitempty"`
 		Description string `yaml:"description,omitempty"`
-	}{Trigger: "always_on", Description: stringField(fm, "description")}
+	}{Trigger: "always_on", Description: desc}
 	if globs := agyGlobs(fm["paths"]); len(globs) > 0 {
 		out.Trigger, out.Globs = "glob", strings.Join(globs, ", ")
+	} else if isExplicitFalse(fm["alwaysApply"]) && desc != "" {
+		out.Trigger = "model_decision"
 	}
-	return joinFrontmatter(out, body)
+	b, err := joinFrontmatter(out, body)
+	return b, out.Trigger, err
+}
+
+func isExplicitFalse(v any) bool {
+	switch t := v.(type) {
+	case bool:
+		return !t
+	case string:
+		return strings.EqualFold(strings.TrimSpace(t), "false")
+	}
+	return false
 }
 
 func agyGlobs(v any) []string {
@@ -475,7 +511,7 @@ func agyAgentTools(fm map[string]any) []string {
 		}
 	}
 	tools := []string{}
-	for _, t := range agyTools {
+	for _, t := range agyAllTools {
 		if grant[t] {
 			tools = append(tools, t)
 		}
@@ -521,6 +557,8 @@ func agyModel(model string) string {
 		return "flash"
 	case "opus":
 		return "pro"
+	case "flash", "flash_lite", "pro", "inherit":
+		return model
 	}
 	return ""
 }

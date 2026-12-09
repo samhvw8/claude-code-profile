@@ -280,6 +280,8 @@ func buildAgyOutputStyleSkill(profileName string, styles []OutputStyle) ([]byte,
 	}{"output-style", "List or switch the active output style across Claude Code, agy (GEMINI.md), omp, opencode and pi"}, body)
 }
 
+var agyMCPNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
 func agyPortedMCP(p *Profile, dir string, result *AgyResult) map[string]any {
 	servers := mcpServersOf(filepath.Join(p.Path, "mcp.json"))
 	if len(servers) == 0 {
@@ -307,6 +309,12 @@ func agyPortedMCP(p *Profile, dir string, result *AgyResult) map[string]any {
 		raw, _ := json.Marshal(server)
 		converted := map[string]any{}
 		switch {
+		case !agyMCPNameRe.MatchString(name):
+			result.MCP = append(result.MCP, name+": server name has characters agy plugins reject (use A-Z, a-z, 0-9, _ or -)")
+			continue
+		case len("mcp_ccp_"+name+"_") >= 64:
+			result.MCP = append(result.MCP, fmt.Sprintf("%s: mcp_ccp_%s_ prefix (%d chars) leaves no room in agy's 64-char tool-name limit", name, name, len("mcp_ccp_"+name+"_")))
+			continue
 		case taken[name] != "":
 			result.MCP = append(result.MCP, name+": "+taken[name])
 			continue
@@ -327,6 +335,9 @@ func agyPortedMCP(p *Profile, dir string, result *AgyResult) map[string]any {
 		default:
 			result.MCP = append(result.MCP, name+": it has no command and no url")
 			continue
+		}
+		if prefixLen := len("mcp_ccp_" + name + "_"); prefixLen >= 48 {
+			result.Notes = append(result.Notes, fmt.Sprintf("mcp/%s: prefix mcp_ccp_%s_ is %d chars; tool names over 64 chars total fail agy plugin validate", name, name, prefixLen))
 		}
 		out[name] = converted
 	}

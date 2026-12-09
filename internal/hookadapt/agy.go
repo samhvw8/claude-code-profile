@@ -20,9 +20,13 @@ var agyTools = map[string]struct {
 	args   map[string]string
 }{
 	"run_command":                {"Bash", map[string]string{"command": "CommandLine"}},
+	"manage_task":                {"Bash", nil},
 	"grep_search":                {"Grep", map[string]string{"pattern": "Query", "path": "SearchPath"}},
+	"read_file":                  {"Read", map[string]string{"file_path": "Path"}},
 	"view_file":                  {"Read", map[string]string{"file_path": "AbsolutePath"}},
+	"write_file":                 {"Write", map[string]string{"file_path": "Path", "content": "Content"}},
 	"write_to_file":              {"Write", map[string]string{"file_path": "TargetFile", "content": "CodeContent"}},
+	"edit_file":                  {"Edit", map[string]string{"file_path": "Path", "old_string": "Target", "new_string": "Replacement"}},
 	"replace_file_content":       {"Edit", map[string]string{"file_path": "TargetFile", "old_string": "TargetContent", "new_string": "ReplacementContent"}},
 	"multi_replace_file_content": {"MultiEdit", map[string]string{"file_path": "TargetFile"}},
 	"find_by_name":               {"Glob", map[string]string{"pattern": "Pattern", "path": "SearchDirectory"}},
@@ -84,7 +88,8 @@ func AgyInput(agyEvent string, payload map[string]any) (event config.HookType, i
 	case "Stop":
 		event = config.HookStop
 		n, _ := payload["executionNum"].(float64)
-		input["stop_hook_active"] = n > 0
+		cont, _ := payload["continuationActive"].(bool)
+		input["stop_hook_active"] = cont || n > 0
 	default:
 		return "", nil, ""
 	}
@@ -159,10 +164,11 @@ func AgyMatcher(matchers []string) string {
 }
 
 type answer struct {
-	context string
-	block   bool
-	reason  string
-	perm    string
+	context   string
+	block     bool
+	reason    string
+	perm      string
+	overwrite map[string]any
 }
 
 func parseResult(event config.HookType, r Result) answer {
@@ -202,6 +208,9 @@ func parseResult(event config.HookType, r Result) answer {
 			a.reason = r
 		}
 	}
+	if updated, ok := hso["updatedInput"].(map[string]any); ok && len(updated) > 0 {
+		a.overwrite = updated
+	}
 	if c, ok := out["continue"].(bool); ok && !c && event == config.HookUserPromptSubmit {
 		a.block = true
 		if r := str(out["stopReason"]); r != "" {
@@ -212,8 +221,13 @@ func parseResult(event config.HookType, r Result) answer {
 }
 
 func AgyOutput(agyEvent string, event config.HookType, results []Result, pending string) (out map[string]any, stash string) {
+	return AgyOutputForTool(agyEvent, event, results, pending, "")
+}
+
+func AgyOutputForTool(agyEvent string, event config.HookType, results []Result, pending, agyToolName string) (out map[string]any, stash string) {
 	var contexts, reasons []string
 	perm, blocked := "", false
+	overwrite := map[string]any{}
 	rank := map[string]int{"": 0, "allow": 1, "ask": 2, "deny": 3}
 	for _, r := range results {
 		a := parseResult(event, r)
@@ -226,6 +240,9 @@ func AgyOutput(agyEvent string, event config.HookType, results []Result, pending
 		blocked = blocked || a.block
 		if rank[a.perm] > rank[perm] {
 			perm = a.perm
+		}
+		for k, v := range a.overwrite {
+			overwrite[mapClaudeArgToAgy(agyToolName, k)] = v
 		}
 	}
 	reason, context := strings.Join(reasons, "\n"), strings.Join(contexts, "\n\n")
@@ -250,9 +267,12 @@ func AgyOutput(agyEvent string, event config.HookType, results []Result, pending
 			out["terminationBehavior"] = "terminate"
 		}
 	case "PreToolUse":
-		out["decision"] = map[string]string{"": "allow", "allow": "auto_approve", "ask": "ask", "deny": "deny"}[perm]
+		out["decision"] = map[string]string{"": "allow", "allow": "allow", "ask": "ask", "deny": "deny"}[perm]
 		if reason != "" {
 			out["reason"] = reason
+		}
+		if len(overwrite) > 0 && perm != "deny" {
+			out["overwrite"] = overwrite
 		}
 		stash = context
 	case "PostToolUse":
@@ -267,6 +287,15 @@ func AgyOutput(agyEvent string, event config.HookType, results []Result, pending
 		}
 	}
 	return out, stash
+}
+
+func mapClaudeArgToAgy(agyToolName, claudeKey string) string {
+	if t, ok := agyTools[agyToolName]; ok && len(t.args) > 0 {
+		if agyKey, mapped := t.args[claudeKey]; mapped {
+			return agyKey
+		}
+	}
+	return claudeKey
 }
 
 func str(v any) string { s, _ := v.(string); return s }

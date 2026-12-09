@@ -79,7 +79,7 @@ func TestAgySync_PortsHooksThroughThePlugin(t *testing.T) {
 		t.Errorf("events = %v, want PreInvocation and PreToolUse", def)
 	}
 	tool := def["PreToolUse"][0]
-	if tool["matcher"] != "grep_search|run_command" {
+	if tool["matcher"] != "grep_search|manage_task|run_command" {
 		t.Errorf("agy matcher = %v", tool["matcher"])
 	}
 	handler := tool["hooks"].([]any)[0].(map[string]any)
@@ -236,7 +236,10 @@ func TestAgySync_PortsMCPServersTheUserDoesNotHave(t *testing.T) {
 		"mine": {"command":"/bin/mine"},
 		"theirs": {"command":"/bin/theirs"},
 		"templated": {"command":"/bin/t","env":{"K":"${HOME}/x"}},
-		"empty": {"type":"http"}
+		"empty": {"type":"http"},
+		"bad.name": {"command":"/bin/bad"},
+		"server-name-that-is-way-too-long-for-antigravity-prefix-limit-64ch": {"command":"/bin/long"},
+		"forty_chars_server_name_warning_prefix_xyz": {"command":"/bin/warn"}
 	}}`)
 	mustWrite(t, filepath.Join(dir, "mcp_config.json"), `{"mcpServers":{"mine":{"command":"/bin/mine"}}}`)
 	mustWrite(t, filepath.Join(dir, "plugins", "local-secrets", "mcp_config.json"), `{"mcpServers":{"theirs":{"command":"/bin/theirs"}}}`)
@@ -256,8 +259,8 @@ func TestAgySync_PortsMCPServersTheUserDoesNotHave(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	if len(doc.Servers) != 2 {
-		t.Fatalf("servers = %v, want remote and local", doc.Servers)
+	if len(doc.Servers) != 3 {
+		t.Fatalf("servers = %v, want remote, local, and forty_chars_server_name_warning_prefix_xyz", doc.Servers)
 	}
 	remote := doc.Servers["remote"]
 	if remote["serverUrl"] != "https://x.example/mcp" || remote["headers"].(map[string]any)["Authorization"] != "Bearer T" || remote["url"] != nil || remote["type"] != nil {
@@ -270,10 +273,13 @@ func TestAgySync_PortsMCPServersTheUserDoesNotHave(t *testing.T) {
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v, want 0600: the file can hold tokens", info.Mode().Perm())
 	}
-	for _, want := range []string{"mine: your own mcp_config.json", "theirs: the local-secrets plugin", "templated:", "empty:"} {
+	for _, want := range []string{"mine: your own mcp_config.json", "theirs: the local-secrets plugin", "templated:", "empty:", "bad.name:", "server-name-that-is-way-too-long-for-antigravity-prefix-limit-64ch:"} {
 		if !slices.ContainsFunc(r.MCP, func(s string) bool { return strings.HasPrefix(s, want) }) {
 			t.Errorf("no note %q in %v", want, r.MCP)
 		}
+	}
+	if !slices.ContainsFunc(r.Notes, func(s string) bool { return strings.Contains(s, "forty_chars_server_name_warning_prefix_xyz") }) {
+		t.Errorf("expected prefix length warning in Notes, got %v", r.Notes)
 	}
 	if data, _ := os.ReadFile(filepath.Join(dir, "mcp_config.json")); !strings.Contains(string(data), "/bin/mine") {
 		t.Error("the user's own mcp_config.json was changed")

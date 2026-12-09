@@ -56,6 +56,20 @@ func TestAgyInput_GrepAndMCP(t *testing.T) {
 	if subject != "generate_image" {
 		t.Errorf("unknown tool keeps its name, got %q", subject)
 	}
+	for _, tc := range []struct {
+		raw, wantSubj, wantKey, wantVal string
+	}{
+		{`{"toolCall":{"name":"read_file","args":{"Path":"/a.go"}}}`, "Read", "file_path", "/a.go"},
+		{`{"toolCall":{"name":"write_file","args":{"Path":"/b.go","Content":"hi"}}}`, "Write", "content", "hi"},
+		{`{"toolCall":{"name":"edit_file","args":{"Path":"/c.go","Target":"old","Replacement":"new"}}}`, "Edit", "new_string", "new"},
+		{`{"toolCall":{"name":"manage_task","args":{"Action":"list"}}}`, "Bash", "Action", "list"},
+	} {
+		_, in, subj := AgyInput("PreToolUse", payload(t, tc.raw))
+		ti := in["tool_input"].(map[string]any)
+		if subj != tc.wantSubj || ti[tc.wantKey] != tc.wantVal {
+			t.Errorf("%s: got (%q, %v)", tc.raw, subj, ti)
+		}
+	}
 }
 
 func TestAgyInput_PromptOnlyOnFirstInvocationOfATurn(t *testing.T) {
@@ -80,6 +94,11 @@ func TestAgyInput_StopAndSessionStart(t *testing.T) {
 	_, in, _ = AgyInput("Stop", payload(t, `{"executionNum":1,"continuationActive":false}`))
 	if in["stop_hook_active"] != true {
 		t.Errorf("stop after a continue: %v", in)
+	}
+	// agy 1.5.27 sets continuationActive true when a hook continued.
+	_, in, _ = AgyInput("Stop", payload(t, `{"executionNum":0,"continuationActive":true}`))
+	if in["stop_hook_active"] != true {
+		t.Errorf("stop with continuationActive=true: %v", in)
 	}
 	event, in, subject := AgyInput("SessionStart", payload(t, `{}`))
 	if event != config.HookSessionStart || subject != "startup" || in["source"] != "startup" {
@@ -106,8 +125,9 @@ func TestAgyMatcher(t *testing.T) {
 		in   []string
 		want string
 	}{
-		{[]string{"Grep|Bash"}, "grep_search|run_command"},
-		{[]string{"Edit|Write", "Bash"}, "multi_replace_file_content|replace_file_content|run_command|write_to_file"},
+		{[]string{"Grep|Bash"}, "grep_search|manage_task|run_command"},
+		{[]string{"Edit|Write", "Bash"}, "edit_file|manage_task|multi_replace_file_content|replace_file_content|run_command|write_file|write_to_file"},
+		{[]string{"Read"}, "read_file|view_file"},
 		{[]string{"Bash", ""}, ""},
 		{[]string{"mcp__.*"}, ""},
 		{[]string{"Skill"}, ""},
@@ -173,8 +193,16 @@ func TestAgyOutput_PreToolUse(t *testing.T) {
 		t.Errorf("exit 2 denies: %v", out)
 	}
 	out, _ = AgyOutput("PreToolUse", config.HookPreToolUse, []Result{{Stdout: `{"hookSpecificOutput":{"permissionDecision":"allow"}}`}}, "")
-	if out["decision"] != "auto_approve" {
-		t.Errorf("Claude Code's allow skips the prompt: %v", out)
+	if out["decision"] != "allow" {
+		t.Errorf("Claude Code's allow maps to agy allow: %v", out)
+	}
+	out, _ = AgyOutputForTool("PreToolUse", config.HookPreToolUse, []Result{{Stdout: `{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"command":"ls -la"}}}`}}, "", "run_command")
+	if ov, _ := out["overwrite"].(map[string]any); out["decision"] != "allow" || ov["CommandLine"] != "ls -la" {
+		t.Errorf("updatedInput on run_command: %v", out)
+	}
+	out, _ = AgyOutputForTool("PreToolUse", config.HookPreToolUse, []Result{{Stdout: `{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"file_path":"/tmp/b","old_string":"x","new_string":"y"}}}`}}, "", "edit_file")
+	if ov, _ := out["overwrite"].(map[string]any); ov["Path"] != "/tmp/b" || ov["Target"] != "x" || ov["Replacement"] != "y" {
+		t.Errorf("updatedInput on edit_file: %v", out)
 	}
 	out, _ = AgyOutput("PreToolUse", config.HookPreToolUse, nil, "")
 	if out["decision"] != "allow" {

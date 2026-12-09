@@ -37,17 +37,20 @@ func toolList(fm map[string]any) []string {
 }
 
 func TestConvertAgyAgent_ToolsString(t *testing.T) {
-	name, fm, body := agyAgent(t, "---\nname: applier\ndescription: \"Applies edits: carefully\"\ntools: Read, Grep, Bash(git:*), Task, mcp__x__y, Write\nmodel: inherit\ncolor: purple\neffort: high\nmaxTurns: 4\n---\n\nYou apply edits.\n")
+	name, fm, body := agyAgent(t, "---\nname: applier\ndescription: \"Applies edits: carefully\"\ntools: Read, Grep, Bash(git:*), Task, AskUserQuestion, mcp__x__y, Write\nmodel: inherit\ncolor: purple\neffort: high\nmaxTurns: 4\n---\n\nYou apply edits.\n")
 	if name != "applier" || fm["name"] != "applier" || fm["description"] != "Applies edits: carefully" {
 		t.Errorf("name/description = %q %v", name, fm)
 	}
 	if fm["subagent"] != true || fm["mainAgent"] != false {
 		t.Errorf("modes = %v", fm)
 	}
-	if got, want := toolList(fm), []string{"read_file", "write_file", "run_command", "manage_task"}; !reflect.DeepEqual(got, want) {
+	if got, want := toolList(fm), []string{"read_file", "write_file", "run_command", "manage_task", "ask_question", "invoke_subagent"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("tools = %v, want %v", got, want)
 	}
-	for _, gone := range []string{"model", "color", "effort", "maxTurns"} {
+	if fm["model"] != "inherit" {
+		t.Errorf("native agy model inherit should be kept: %v", fm["model"])
+	}
+	for _, gone := range []string{"color", "effort", "maxTurns"} {
 		if _, ok := fm[gone]; ok {
 			t.Errorf("%s should not reach agy: %v", gone, fm)
 		}
@@ -81,7 +84,7 @@ func TestConvertAgyAgent_NoToolsGrantsAll(t *testing.T) {
 }
 
 func TestConvertAgyAgent_OnlyUnmappedToolsWritesEmptyList(t *testing.T) {
-	_, out, err := convertAgyAgent("x", []byte("---\ndescription: d\ntools: Task, TodoWrite\n---\nx\n"))
+	_, out, err := convertAgyAgent("x", []byte("---\ndescription: d\ntools: TodoWrite, Skill\n---\nx\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,10 +105,16 @@ func TestConvertAgyAgent_DisallowedTools(t *testing.T) {
 }
 
 func TestConvertAgyAgent_ModelsOtherThanAliasesDropped(t *testing.T) {
-	for _, model := range []string{"sonnet", "inherit", "claude-opus-4-5"} {
+	for _, model := range []string{"sonnet", "claude-opus-4-5"} {
 		_, fm, _ := agyAgent(t, "---\ndescription: d\nmodel: "+model+"\n---\nx\n")
 		if _, ok := fm["model"]; ok {
 			t.Errorf("model %s should be dropped: %v", model, fm["model"])
+		}
+	}
+	for _, model := range []string{"flash", "flash_lite", "pro", "inherit"} {
+		_, fm, _ := agyAgent(t, "---\ndescription: d\nmodel: "+model+"\n---\nx\n")
+		if fm["model"] != model {
+			t.Errorf("native agy model %s should be kept: %v", model, fm["model"])
 		}
 	}
 }
@@ -152,6 +161,15 @@ func TestConvertAgyRule(t *testing.T) {
 	}
 	if _, ok := fm["alwaysApply"]; ok {
 		t.Errorf("alwaysApply should be dropped: %v", fm)
+	}
+
+	fm, _ = agyRule(t, "---\ndescription: Optional guidance\nalwaysApply: false\n---\nbody\n")
+	if fm["trigger"] != "model_decision" || fm["description"] != "Optional guidance" {
+		t.Errorf("alwaysApply=false with description: %v", fm)
+	}
+	fm, _ = agyRule(t, "---\nalwaysApply: false\n---\nbody\n")
+	if fm["trigger"] != "always_on" {
+		t.Errorf("alwaysApply=false without description should fall back to always_on: %v", fm)
 	}
 
 	fm, _ = agyRule(t, "---\npaths: \"src/**/*.{ts,tsx}\"\n---\nbody\n")
@@ -344,7 +362,7 @@ func TestAgySync_RefusesSymlinkedDirectories(t *testing.T) {
 	}
 }
 
-func TestAgySync_ReportsOversizedRule(t *testing.T) {
+func TestAgySync_ReportsOversizedRuleAndBudget(t *testing.T) {
 	paths, mgr, dir := setupAgyTest(t)
 	mustWrite(t, paths.HubItemPath(config.HubRules, "big.md"), strings.Repeat("x", agyRuleLimit+1))
 	if err := mgr.LinkHubItem("p", config.HubRules, "big.md"); err != nil {
@@ -360,6 +378,21 @@ func TestAgySync_ReportsOversizedRule(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "rules", "big.md")); err != nil {
 		t.Error("oversized rule should still be written")
+	}
+
+	for _, name := range []string{"r1.md", "r2.md", "r3.md"} {
+		mustWrite(t, paths.HubItemPath(config.HubRules, name), strings.Repeat("a", 22000))
+		if err := mgr.LinkHubItem("p", config.HubRules, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, _ = mgr.Get("p")
+	r, err = AgySync(paths, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, "rules budget") }) {
+		t.Errorf("20k-token rules budget warning missing: %v", r.Notes)
 	}
 }
 

@@ -48,6 +48,30 @@ func absClean(p string) string {
 	return filepath.Clean(p)
 }
 
+func IsCcpShimDir(dir string) bool {
+	clean := filepath.Clean(dir)
+	sep := string(os.PathSeparator)
+	return strings.HasSuffix(clean, sep+".ccp"+sep+"bin") ||
+		strings.HasSuffix(clean, sep+".ccp"+sep+"bin"+sep+"harnesses")
+}
+
+// ResolveRealBinary finds name on pathEnv (or PATH), skipping ccp shim dirs.
+func ResolveRealBinary(name, pathEnv string) (string, error) {
+	if pathEnv == "" {
+		pathEnv = os.Getenv("PATH")
+	}
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir == "" || IsCcpShimDir(dir) {
+			continue
+		}
+		cand := filepath.Join(dir, name)
+		if info, err := os.Stat(cand); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return cand, nil
+		}
+	}
+	return "", fmt.Errorf("%s not found on PATH", name)
+}
+
 func resolveDeepestPath(p string) string {
 	cur := filepath.Clean(p)
 	var tail []string

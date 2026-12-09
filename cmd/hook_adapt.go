@@ -95,7 +95,11 @@ func adaptAgyHook(agyEvent, hooksFile, stateDir string, stdin io.Reader, stdout,
 			return err
 		}
 	}
-	out, stash := hookadapt.AgyOutput(agyEvent, event, results, pending)
+	agyToolName := ""
+	if call, ok := payload["toolCall"].(map[string]any); ok {
+		agyToolName, _ = call["name"].(string)
+	}
+	out, stash := hookadapt.AgyOutputForTool(agyEvent, event, results, pending, agyToolName)
 	if stash != "" {
 		if stashPath == "" {
 			fmt.Fprintf(stderr, "ccp: hook context dropped: agy gave no conversation id to hold it for\n")
