@@ -35,6 +35,9 @@ Register `codex` as a built-in harness (`profile.HarnessCodex`) alongside `claud
    - `ccp` copies native `hooks.json` (`0600`) and relies on Codex's native `/hooks` security review rather than passing `--dangerously-bypass-hook-trust`.
 5. **Account pools use least-recent-use (`LRU`).**
    - Codex CLI provides no non-interactive quota API. `internal/accountusage` stats `<account>/codex-home/auth.json` (non-empty) for login status, reports `NoCodexUsage`, and ranks `--account auto` / `auto:<pool>` by oldest `.ccp-last-used`.
+6. **Symlinked `SKILL.md` skills route through ccp-owned hop symlinks.**
+   - Live probe on `codex-cli 0.175.0` confirmed Codex follows directory symlinks (even two hops) but silently skips any skill whose `SKILL.md` entry is itself a symlink (for example, dotfile managers symlinking individual files into `~/.ccp/hub/skills/`).
+   - When `os.Lstat` sees a symlinked `SKILL.md` resolving to a real `SKILL.md`, `codexSyncSkills` creates a hop symlink (`~/.ccp/state/codex-skills/<name>` globally, `<render>/.ccp-skill-links/<name>` in renders) pointing to the resolved real directory (`filepath.Dir(resolved)`), links `skills/<name>` to the hop symlink so `SKILL.md` is seen as a regular file, prunes unused hops on sync, and cleans `codex-skills/` on `ccp codex remove`.
 
 # Rejected alternatives
 

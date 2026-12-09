@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-09
+* 16:10 **Update**: Fixed Codex skill sync for symlinked SKILL.md files via ccp-owned hop symlinks.
 * 15:37 **Update**: Released v0.68.0.
 * 14:47 **Update**: Added built-in codex harness and multi-account support; upgraded agy integration for agy 1.5.27 (hook-adapt, rule/agent/MCP checks, plugin validate probe, official agy usage --json, and ccp account use --harness).
 * 11:16 **Update**: Release v0.67.0: per-source agy command plugins, per-project harness shims, contract probes, and package consolidation

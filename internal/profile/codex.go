@@ -54,6 +54,10 @@ func codexStatePath(paths *config.Paths) string {
 	return filepath.Join(paths.CcpDir, "state", "codex.json")
 }
 
+func codexSkillHopDir(paths *config.Paths) string {
+	return filepath.Join(paths.CcpDir, "state", "codex-skills")
+}
+
 func CodexOptedIn(paths *config.Paths) bool {
 	_, err := os.Stat(codexStatePath(paths))
 	return err == nil
@@ -121,6 +125,9 @@ func CodexRemove(paths *config.Paths) (CodexResult, error) {
 		}
 	}
 	if err := removeCodexLinks(paths, dir, &result); err != nil {
+		return result, err
+	}
+	if err := os.RemoveAll(codexSkillHopDir(paths)); err != nil {
 		return result, err
 	}
 	if err := os.Remove(statePath); err != nil && !os.IsNotExist(err) {
@@ -254,7 +261,11 @@ func codexSyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride 
 	}
 
 	if !refused["skills"] {
-		if err := codexSyncSkills(paths, p, filepath.Join(dir, "skills"), &result); err != nil {
+		hopDir := codexSkillHopDir(paths)
+		if renderMode {
+			hopDir = filepath.Join(dir, ".ccp-skill-links")
+		}
+		if err := codexSyncSkills(paths, p, filepath.Join(dir, "skills"), hopDir, &result); err != nil {
 			return result, err
 		}
 	}
@@ -394,18 +405,75 @@ func buildCodexHooksJSON(paths *config.Paths, p *Profile) ([]byte, []string) {
 	return append(data, '\n'), notes
 }
 
-func codexSyncSkills(paths *config.Paths, p *Profile, skillsDir string, result *CodexResult) error {
+func codexSyncSkills(paths *config.Paths, p *Profile, skillsDir, hopDir string, result *CodexResult) error {
 	desiredSkills := ompDesiredLinks(paths, p.Manifest)[config.HubSkills]
 	want := make(map[string]string, len(desiredSkills))
+	usedHops := make(map[string]bool)
 	for _, name := range sortedKeys(desiredSkills) {
 		src := desiredSkills[name]
-		if _, err := os.Stat(filepath.Join(src, "SKILL.md")); err != nil {
+		skillMD := filepath.Join(src, "SKILL.md")
+		if _, err := os.Stat(skillMD); err != nil {
 			result.Skipped = append(result.Skipped, "skills/"+name+": cannot read SKILL.md")
 			continue
 		}
-		want[name] = src
+		target := src
+		if linfo, lerr := os.Lstat(skillMD); lerr == nil && linfo.Mode()&os.ModeSymlink != 0 {
+			if resolved, rerr := filepath.EvalSymlinks(skillMD); rerr == nil && filepath.Base(resolved) == "SKILL.md" {
+				hopPath := filepath.Join(hopDir, name)
+				if err := ensureCodexSkillHopLink(hopPath, filepath.Dir(resolved)); err != nil {
+					return fmt.Errorf("skill hop %s: %w", name, err)
+				}
+				target = hopPath
+				usedHops[name] = true
+			}
+		}
+		want[name] = target
+	}
+	if err := pruneCodexSkillHopDir(hopDir, usedHops); err != nil {
+		return err
 	}
 	return codexApplyDirLinks(paths, skillsDir, "skills", want, result)
+}
+
+func ensureCodexSkillHopLink(hopPath, realDir string) error {
+	if err := os.MkdirAll(filepath.Dir(hopPath), 0o755); err != nil {
+		return err
+	}
+	if info, err := os.Lstat(hopPath); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			if cur, rerr := os.Readlink(hopPath); rerr == nil && cur == realDir {
+				return nil
+			}
+		}
+		if err := os.RemoveAll(hopPath); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	return os.Symlink(realDir, hopPath)
+}
+
+func pruneCodexSkillHopDir(hopDir string, keep map[string]bool) error {
+	entries, err := os.ReadDir(hopDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	for _, e := range entries {
+		if keep[e.Name()] {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(hopDir, e.Name())); err != nil {
+			return err
+		}
+	}
+	if len(keep) == 0 {
+		_ = os.Remove(hopDir)
+	}
+	return nil
 }
 
 func codexSyncPrompts(paths *config.Paths, p *Profile, promptsDir string, result *CodexResult) error {

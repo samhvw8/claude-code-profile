@@ -441,6 +441,7 @@ func hashDirEntries(h hash.Hash, dir, subFile string) {
 		hashStatInfo(h, "el", ep, false)
 		if subFile != "" {
 			hashStatInfo(h, "es", filepath.Join(ep, subFile), true)
+			hashStatInfo(h, "esl", filepath.Join(ep, subFile), false)
 		} else if checkTarget {
 			hashStatInfo(h, "ef", ep, true)
 		}
@@ -548,6 +549,7 @@ func computeRenderFingerprint(harness string, paths *config.Paths, p *Profile, c
 			}
 		}
 	case harnessCodex:
+		fmt.Fprintln(h, "codex-skill-hop-v1")
 		if globalDir := CodexHomeDir(); globalDir != "" {
 			hashStatInfo(h, "cdxcfg", filepath.Join(globalDir, "config.toml"), true)
 			for _, name := range codexAllowlistEntries {

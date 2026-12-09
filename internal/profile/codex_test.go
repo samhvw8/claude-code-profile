@@ -153,3 +153,129 @@ func TestCodexSync_FollowAndRemove(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexSync_SymlinkedSkillMDUsesHopLink(t *testing.T) {
+	paths, mgr, dir := setupCodexTest(t)
+
+	extDir := filepath.Join(t.TempDir(), "dotfiles", "hub", "skills", "dot-skill")
+	mustWrite(t, filepath.Join(extDir, "SKILL.md"), "---\ndescription: symlinked skill\n---\nBody\n")
+	mustWrite(t, filepath.Join(extDir, "scripts", "helper.sh"), "#!/bin/sh\necho ok\n")
+
+	hubDotDir := paths.HubItemPath(config.HubSkills, "dot-skill")
+	if err := os.MkdirAll(hubDotDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(extDir, "SKILL.md"), filepath.Join(hubDotDir, "SKILL.md")); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(paths.HubItemPath(config.HubSkills, "plain-skill"), "SKILL.md"), "---\ndescription: plain skill\n---\nPlain\n")
+
+	for _, name := range []string{"dot-skill", "plain-skill"} {
+		if err := mgr.LinkHubItem("p", config.HubSkills, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := mgr.Get("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := CodexSync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+
+	hopPath := filepath.Join(codexSkillHopDir(paths), "dot-skill")
+	hopTarget, err := os.Readlink(hopPath)
+	if err != nil {
+		t.Fatalf("expected hop symlink at %s: %v", hopPath, err)
+	}
+	if ompRealPath(hopTarget) != ompRealPath(extDir) {
+		t.Errorf("hop target = %q, want %q", hopTarget, extDir)
+	}
+
+	codexDotSkill := filepath.Join(dir, "skills", "dot-skill")
+	dotMDInfo, err := os.Lstat(filepath.Join(codexDotSkill, "SKILL.md"))
+	if err != nil {
+		t.Fatalf("Lstat synced dot-skill SKILL.md: %v", err)
+	}
+	if dotMDInfo.Mode()&os.ModeSymlink != 0 || !dotMDInfo.Mode().IsRegular() {
+		t.Errorf("expected SKILL.md through hop link to be a regular file, got mode %v", dotMDInfo.Mode())
+	}
+	if _, err := os.Stat(filepath.Join(codexDotSkill, "scripts", "helper.sh")); err != nil {
+		t.Errorf("expected sibling script through hop link: %v", err)
+	}
+
+	plainTarget, err := os.Readlink(filepath.Join(dir, "skills", "plain-skill"))
+	if err != nil {
+		t.Fatalf("readlink plain-skill: %v", err)
+	}
+	if strings.Contains(plainTarget, "codex-skills") {
+		t.Errorf("plain-skill should link directly to hub, got %q", plainTarget)
+	}
+	if _, err := os.Lstat(filepath.Join(codexSkillHopDir(paths), "plain-skill")); !os.IsNotExist(err) {
+		t.Errorf("unexpected hop link for plain-skill (err=%v)", err)
+	}
+
+	managed := CodexManagedLinks(paths)
+	if !slices.Contains(managed, codexDotSkill) {
+		t.Errorf("CodexManagedLinks = %v, want %q included", managed, codexDotSkill)
+	}
+
+	res2, err := CodexSync(paths, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res2.Written)+len(res2.Linked)+len(res2.Removed) != 0 {
+		t.Errorf("second sync not idempotent: %+v", res2)
+	}
+
+	// Render isolation keeps its own .ccp-skill-links hop directory and regular SKILL.md.
+	renderRoot, err := RenderCodexSession(paths, p, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderHop := filepath.Join(renderRoot, ".ccp-skill-links", "dot-skill")
+	if _, err := os.Readlink(renderHop); err != nil {
+		t.Fatalf("expected render hop link at %s: %v", renderHop, err)
+	}
+	rMDInfo, err := os.Lstat(filepath.Join(renderRoot, "skills", "dot-skill", "SKILL.md"))
+	if err != nil || rMDInfo.Mode()&os.ModeSymlink != 0 || !rMDInfo.Mode().IsRegular() {
+		t.Errorf("render dot-skill SKILL.md mode=%v err=%v; want regular file", rMDInfo, err)
+	}
+
+	// Unlinking dot-skill prunes both the codex skill link and empty codex-skills dir.
+	if err := mgr.UnlinkHubItem("p", config.HubSkills, "dot-skill"); err != nil {
+		t.Fatal(err)
+	}
+	pUnlinked, err := mgr.Get("p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CodexSync(paths, pUnlinked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(codexDotSkill); !os.IsNotExist(err) {
+		t.Errorf("unlinked skill %s not removed (err=%v)", codexDotSkill, err)
+	}
+	if _, err := os.Lstat(hopPath); !os.IsNotExist(err) {
+		t.Errorf("hop symlink %s not pruned (err=%v)", hopPath, err)
+	}
+	if _, err := os.Stat(codexSkillHopDir(paths)); !os.IsNotExist(err) {
+		t.Errorf("empty codex-skills dir not removed (err=%v)", err)
+	}
+
+	// Re-link so a hop exists, then confirm CodexRemove cleans codex-skills too.
+	if err := mgr.LinkHubItem("p", config.HubSkills, "dot-skill"); err != nil {
+		t.Fatal(err)
+	}
+	pRelinked, _ := mgr.Get("p")
+	if _, err := CodexSync(paths, pRelinked); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CodexRemove(paths); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(codexSkillHopDir(paths)); !os.IsNotExist(err) {
+		t.Errorf("CodexRemove did not remove codex-skills dir (err=%v)", err)
+	}
+}

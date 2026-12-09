@@ -27,7 +27,7 @@ sources:
 |--------------|---------------------------|--------------------------------|---------------------------|
 | `CLAUDE.md` + `rules/` | `AGENTS.md` | Copied/merged (with active output style appended), owned by `~/.ccp/state/codex.json` | Copied/merged (with `--style` override applied) |
 | Output style | `AGENTS.md` (footer section) | Appended to `AGENTS.md`; tracked in carrier ledger (`harness: "codex"`) | Appended unless `--style none` |
-| Skills | `skills/<name>` | Symlinked to hub item directory (resolves bundles) | Symlinked from profile skills |
+| Skills | `skills/<name>` | Symlinked to hub item directory, or via `~/.ccp/state/codex-skills/<name>` hop symlink when `SKILL.md` is itself a symlink | Symlinked from profile skills, or via `<render>/.ccp-skill-links/<name>` when `SKILL.md` is a symlink |
 | Commands | `prompts/<name>.md` | Symlinked to hub command markdown (flat files) | Symlinked from profile commands |
 | Agents | `agents/<name>.toml` | Converted from Claude agent frontmatter/body via copy ledger | Converted into `<render>/agents/` |
 | Hooks | `hooks.json` | Copied (mode `0600`) in native Claude Code `hooks.json` schema (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `SubagentStart`, `SubagentStop`, `PreCompact`, `PostCompact`, `PermissionRequest`, `SessionEnd`) | Copied (mode `0600`) |
