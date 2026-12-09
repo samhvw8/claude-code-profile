@@ -382,17 +382,17 @@ const (
 	accountShimPlaceholder = "@RUN@"
 	accountShimTemplate    = `#!/bin/sh
 # Written by '@WRITER@'. Do not edit; run it again instead.
-# claude here runs through 'ccp run @RUN@': on the account the loaded
+# @HARNESS@ here runs through 'ccp run @RUN@': on the account the loaded
 # profile's rule picks ('ccp account' lists them). A session already on an
-# account keeps it; with no account usable, claude runs as it would without
+# account keeps it; with no account usable, @HARNESS@ runs as it would without
 # this shim.
 here=$(cd "$(dirname "$0")" && pwd)
-real=$(mise which claude 2>/dev/null)
+real=$(mise which @HARNESS@ 2>/dev/null)
 if [ -z "$real" ]; then
-	real=$(PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -v -x -F "$here" | grep -v '/mise/shims$' | grep -v '/\.ccp/bin$' | paste -s -d : -) command -v claude)
+	real=$(PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -v -x -F "$here" | grep -v '/mise/shims$' | grep -v '/\.ccp/bin$' | grep -v '/\.ccp/bin/harnesses$' | paste -s -d : -) command -v @HARNESS@)
 fi
 if [ -z "$real" ]; then
-	echo "claude: not found on PATH (ccp shim in $here)" >&2
+	echo "@HARNESS@: not found on PATH (ccp shim in $here)" >&2
 	exit 127
 fi
 exec ccp run @RUN@ -- "$real" "$@"
@@ -429,11 +429,15 @@ func accountShimScript(pool string) string {
 	if pool != "" {
 		value += ":" + pool
 	}
-	return strings.NewReplacer("@WRITER@", "ccp use <profile> --accounts", accountShimPlaceholder, "--account "+value+" --or-profile").Replace(accountShimTemplate)
+	return strings.NewReplacer("@HARNESS@", profile.HarnessClaude, "@WRITER@", "ccp use <profile> --accounts", accountShimPlaceholder, "--account "+value+" --or-profile").Replace(accountShimTemplate)
 }
 
 func globalShimScript() string {
-	return strings.NewReplacer("@WRITER@", "ccp account use", accountShimPlaceholder, profileRuleFlag).Replace(accountShimTemplate)
+	return globalShimScriptFor(profile.HarnessClaude)
+}
+
+func globalShimScriptFor(harness string) string {
+	return strings.NewReplacer("@HARNESS@", profile.DefaultHarness(harness), "@WRITER@", "ccp account use", accountShimPlaceholder, profileRuleFlag).Replace(accountShimTemplate)
 }
 
 func harnessShimScript(harness string) string {

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,6 +34,7 @@ var (
 
 	lockAccount      = lockAccountDir
 	newProcessLister = migration.NewProcessLister
+	checkCodexBusy   = defaultCheckCodexBusy
 	readAccountUsage = func(accounts []profile.Account) ([]accountusage.Status, error) {
 		reader, err := newAccountUsageReader()
 		if err != nil {
@@ -156,7 +158,7 @@ func activationProfile(paths *config.Paths, name, account string) (string, error
 	if err != nil {
 		return "", err
 	}
-	if harness == profile.HarnessAgy && !mgr.Exists(bound) {
+	if (harness == profile.HarnessAgy || harness == profile.HarnessCodex) && !mgr.Exists(bound) {
 		p, err := mgr.GetCurrent()
 		if err != nil || p == nil {
 			return "", fmt.Errorf("account %q defaults to profile %q, which no longer exists; name one: ccp run <profile> --account %s", account, bound, account)
@@ -198,10 +200,14 @@ func pickAccountFrom(paths *config.Paths, profileName, account string, relink bo
 		}
 		candidates = withHarness(bound, harness)
 		if len(candidates) == 0 {
-			if harness == profile.HarnessAgy {
+			switch harness {
+			case profile.HarnessAgy:
 				return "", fmt.Errorf("%w: no agy account is linked to profile %q; add one with 'ccp account add <name> %s --harness agy'", errNoUsableAccount, profileName, profileName)
+			case profile.HarnessCodex:
+				return "", fmt.Errorf("%w: no codex account is linked to profile %q; add one with 'ccp account add <name> %s --harness codex'", errNoUsableAccount, profileName, profileName)
+			default:
+				return "", fmt.Errorf("%w: no account is linked to profile %q; add one with 'ccp account add <name> %s' and /login in it", errNoUsableAccount, profileName, profileName)
 			}
-			return "", fmt.Errorf("%w: no account is linked to profile %q; add one with 'ccp account add <name> %s' and /login in it", errNoUsableAccount, profileName, profileName)
 		}
 	} else {
 		members, err := autoCandidates(paths, profileName, pool)
@@ -251,6 +257,9 @@ func pickFailedError(where, harness string, err error) error {
 	if harness == profile.HarnessAgy {
 		return fmt.Errorf("%w: %w (%s); sign in once with 'ccp run --account <name>'", errNoUsableAccount, err, where)
 	}
+	if harness == profile.HarnessCodex {
+		return fmt.Errorf("%w: %w (%s); sign in once with 'ccp run --account <name> -- codex login'", errNoUsableAccount, err, where)
+	}
 	return fmt.Errorf("%w: %w (%s); log in with 'ccp run --account <name>' and /login", errNoUsableAccount, err, where)
 }
 
@@ -277,6 +286,9 @@ func refuseAgyAccountForEnvOrSession(paths *config.Paths, account string) error 
 	}
 	if profile.IsAgyAccountDir(account, paths.AccountDir(account)) {
 		return fmt.Errorf("agy accounts need a command-line flag; start them with ccp run --account %s -- agy ...", account)
+	}
+	if profile.IsCodexAccountDir(paths.AccountDir(account)) {
+		return fmt.Errorf("codex accounts need CODEX_HOME isolation; start them with ccp run --account %s -- codex ...", account)
 	}
 	return nil
 }
@@ -322,7 +334,7 @@ func chooseRunAccount(paths *config.Paths, profileName, account string, relink b
 	if err != nil {
 		return "", nil, noRelease, err
 	}
-	if pool == "" || harness == profile.HarnessAgy {
+	if pool == "" || harness == profile.HarnessAgy || harness == profile.HarnessCodex {
 		name, err := pickAccount(paths, profileName, account, relink, harness, pool != "")
 		return name, nil, noRelease, err
 	}
@@ -505,6 +517,9 @@ func checkAccountNotBusy(harness, name, accountDir, agyDataDir string, pairDirs 
 		}
 		return nil
 	}
+	if harness == profile.HarnessCodex {
+		return checkCodexBusy(name, accountDir)
+	}
 	procs, scanErr := scanClaudeProcesses()
 	busy := accountBusy(procs, scanErr, accountDir)
 	for _, d := range pairDirs {
@@ -558,6 +573,24 @@ func agyAccountBusy(procs []migration.AgyProcess, scanErr error, appDataDirName,
 		}
 	}
 	return false
+}
+
+func defaultCheckCodexBusy(name, accountDir string) error {
+	out, err := exec.Command("ps", "-ax", "-o", "command=").Output()
+	if err != nil {
+		return nil
+	}
+	acctMarker := "--acct-" + name
+	codexHome := filepath.Join(accountDir, "codex-home")
+	for _, line := range strings.Split(string(out), "\n") {
+		if !strings.Contains(line, "codex") {
+			continue
+		}
+		if strings.Contains(line, acctMarker) || strings.Contains(line, codexHome) {
+			return fmt.Errorf("cannot remove account %q: a codex session is running on it (close it first)", name)
+		}
+	}
+	return nil
 }
 
 func tokenKey(goos, accountDir, name string) string {

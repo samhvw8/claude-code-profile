@@ -3,12 +3,15 @@
 package accountusage
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -28,13 +31,17 @@ const (
 	DefaultProfileURL = "https://api.anthropic.com/api/oauth/profile"
 	FreshFor          = 5 * time.Minute
 
+	defaultAgyTimeout = 30 * time.Second
+
 	busyFiveHour = 80
 	busySevenDay = 95
 	maxBody      = 256 << 10
 
 	OtherKindClaudeGlobal  = "claude global"
 	OtherKindClaudeProfile = "claude profile"
+	OtherKindAgyPlain      = "agy plain"
 	NoAgyUsage             = "no usage read for agy; picked by least recent use"
+	NoCodexUsage           = "no usage read for codex; picked by least recent use"
 )
 
 var ErrNoActiveSubscription = errors.New("no account has an active subscription")
@@ -112,8 +119,12 @@ type OtherLogin struct {
 	Live                                                                     bool
 }
 
+// AgyRunner runs `agy <args>` in dir with env and returns stdout.
+type AgyRunner func(ctx context.Context, dir string, args, env []string) ([]byte, error)
+
 type Reader struct {
 	Store      migration.CredentialStore
+	Keychain   migration.KeychainInspector
 	GOOS       string
 	URL        string
 	ProfileURL string
@@ -121,7 +132,10 @@ type Reader struct {
 	UserAgent  string
 	Now        func() time.Time
 	FreshFor   time.Duration
+	RunAgy     AgyRunner
 	HomeDir    string
+	AgyTimeout time.Duration
+	Env        []string
 }
 
 func NewReader(version string) (*Reader, error) {
@@ -129,9 +143,14 @@ func NewReader(version string) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
+	var kc migration.KeychainInspector
+	if inspector, ok := store.(migration.KeychainInspector); ok {
+		kc = inspector
+	}
 	home, _ := os.UserHomeDir()
 	return &Reader{
 		Store:      store,
+		Keychain:   kc,
 		GOOS:       runtime.GOOS,
 		URL:        DefaultURL,
 		ProfileURL: DefaultProfileURL,
@@ -139,10 +158,12 @@ func NewReader(version string) (*Reader, error) {
 			Timeout:       5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		UserAgent: "ccp/" + version,
-		Now:       time.Now,
-		FreshFor:  FreshFor,
-		HomeDir:   home,
+		UserAgent:  "ccp/" + version,
+		Now:        time.Now,
+		FreshFor:   FreshFor,
+		RunAgy:     defaultAgyRunner,
+		HomeDir:    home,
+		AgyTimeout: defaultAgyTimeout,
 	}, nil
 }
 
@@ -175,6 +196,10 @@ func (r *Reader) readOne(s *Status) {
 	}
 	if profile.DefaultHarness(s.Harness) == profile.HarnessAgy {
 		r.readAgy(s)
+		return
+	}
+	if profile.DefaultHarness(s.Harness) == profile.HarnessCodex {
+		r.readCodex(s)
 		return
 	}
 	t := usageTarget{usage: &s.Usage, live: &s.Live, note: &s.Note, sub: &s.SubscriptionStatus, usageFailed: &s.UsageFailed}
@@ -293,6 +318,66 @@ func (r *Reader) homeDir() (string, error) {
 	return os.UserHomeDir()
 }
 
+func (r *Reader) env() []string {
+	if r.Env != nil {
+		return r.Env
+	}
+	return os.Environ()
+}
+
+func (r *Reader) keychainInspector() migration.KeychainInspector {
+	if r.Keychain != nil {
+		return r.Keychain
+	}
+	if kc, ok := r.Store.(migration.KeychainInspector); ok {
+		return kc
+	}
+	return nil
+}
+
+func nonEmptyFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir() && info.Size() > 0
+}
+
+func (r *Reader) cachedUsageValid(t usageTarget, saved usageFile, now time.Time) bool {
+	if *t.usage != nil && now.Sub((*t.usage).FetchedAt) < r.FreshFor {
+		return true
+	}
+	if saved.Error != "" && now.Sub(saved.TriedAt) < r.FreshFor {
+		if t.usageFailed != nil {
+			*t.usageFailed = true
+		}
+		*t.note = fmt.Sprintf("%s (%s)", saved.Error, Ago(now, saved.TriedAt))
+		return true
+	}
+	return false
+}
+
+func (r *Reader) saveUsageResultAt(cachePath string, t usageTarget, saved usageFile, now time.Time, snap *Snapshot, err error) {
+	if err != nil {
+		*t.note = err.Error()
+		saved.TriedAt, saved.Error = now, err.Error()
+		if t.usageFailed != nil {
+			*t.usageFailed = true
+		}
+	} else {
+		snap.FetchedAt = now
+		saved.Last, saved.TriedAt, saved.Error = snap, now, ""
+		*t.usage, *t.live = snap, true
+		if t.usageFailed != nil {
+			*t.usageFailed = false
+		}
+	}
+	if saveErr := saveUsageFileAt(cachePath, saved); saveErr != nil {
+		if *t.note != "" {
+			*t.note += fmt.Sprintf("; not saved: %v", saveErr)
+		} else {
+			*t.note = fmt.Sprintf("usage not saved: %v", saveErr)
+		}
+	}
+}
+
 func (r *Reader) readAgy(s *Status) {
 	home, err := r.homeDir()
 	if err != nil {
@@ -308,7 +393,176 @@ func (r *Reader) readAgy(s *Status) {
 		s.Note = fmt.Sprintf("cannot check login: %v", err)
 		return
 	}
-	s.LoggedIn, s.Note = true, NoAgyUsage
+	s.LoggedIn = true
+
+	cachePath := filepath.Join(s.Dir, UsageFile)
+	saved := loadUsageFileAt(cachePath)
+	s.Usage = saved.Last
+	t := usageTarget{usage: &s.Usage, live: &s.Live, note: &s.Note, usageFailed: &s.UsageFailed}
+	now := r.Now()
+	if r.cachedUsageValid(t, saved, now) {
+		return
+	}
+	snap, fetchErr := r.fetchAgy(s.Name, home)
+	r.saveUsageResultAt(cachePath, t, saved, now, snap, fetchErr)
+}
+
+func (r *Reader) readCodex(s *Status) {
+	tokenPath := filepath.Join(s.Dir, "codex-home", "auth.json")
+	info, err := os.Stat(tokenPath)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && (info.IsDir() || info.Size() == 0)) {
+		s.Note = "not logged in"
+		return
+	}
+	if err != nil {
+		s.Note = fmt.Sprintf("cannot check login: %v", err)
+		return
+	}
+	s.LoggedIn, s.Note = true, NoCodexUsage
+}
+
+func (r *Reader) fetchAgy(account, home string) (*Snapshot, error) {
+	flagArg, envEntries := profile.AgyLaunch(account)
+	args := []string{flagArg, "usage", "--json"}
+	env := profile.WithEnv(r.env(), envEntries...)
+	if home != "" {
+		env = profile.WithEnv(env, "HOME="+home)
+	}
+	return r.runAgyUsage(home, args, env)
+}
+
+func (r *Reader) runAgyUsage(home string, args, env []string) (*Snapshot, error) {
+	runner := r.RunAgy
+	if runner == nil {
+		runner = defaultAgyRunner
+	}
+	timeout := r.AgyTimeout
+	if timeout <= 0 {
+		timeout = defaultAgyTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	out, err := runner(ctx, home, args, env)
+	if err != nil {
+		return nil, err
+	}
+	return parseAgyUsage(out)
+}
+
+func defaultAgyRunner(ctx context.Context, dir string, args, env []string) ([]byte, error) {
+	pathEnv := ""
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
+			pathEnv = v
+		}
+	}
+	exe, err := profile.ResolveRealBinary("agy", pathEnv)
+	if err != nil {
+		return nil, errors.New("agy not found on PATH; install Antigravity CLI (agy) first")
+	}
+	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Dir = dir
+	cmd.Env = profile.WithEnv(env, "CCP_BYPASS=1")
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return nil, errors.New("agy usage timed out")
+	}
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return nil, fmt.Errorf("agy usage failed (exit %d)", exitErr.ExitCode())
+		}
+		return nil, fmt.Errorf("agy usage failed: %w", err)
+	}
+	return out, nil
+}
+
+func parseAgyUsage(data []byte) (*Snapshot, error) {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.HasPrefix(trimmed, []byte("Error:")) {
+		return nil, errors.New(strings.TrimSpace(strings.TrimPrefix(string(trimmed), "Error:")))
+	}
+	var resp struct {
+		Status  string `json:"status"`
+		Command struct {
+			Data struct {
+				Groups []struct {
+					Name    string `json:"name"`
+					Buckets []struct {
+						Window            string     `json:"window"`
+						RemainingFraction *float64   `json:"remaining_fraction"`
+						ResetTime         *time.Time `json:"reset_time"`
+					} `json:"buckets"`
+				} `json:"groups"`
+			} `json:"data"`
+		} `json:"command"`
+	}
+	if err := json.Unmarshal(trimmed, &resp); err != nil {
+		return nil, errors.New("agy usage output is not the expected JSON")
+	}
+	if resp.Status != "" && resp.Status != "SUCCESS" {
+		return nil, fmt.Errorf("agy usage returned status %s", resp.Status)
+	}
+	snap := &Snapshot{}
+	for _, g := range resp.Command.Data.Groups {
+		for _, b := range g.Buckets {
+			if b.RemainingFraction == nil {
+				continue
+			}
+			used := (1 - *b.RemainingFraction) * 100
+			if used < 0 {
+				used = 0
+			} else if used > 100 {
+				used = 100
+			}
+			w := Window{Utilization: used}
+			if b.ResetTime != nil {
+				w.ResetsAt = *b.ResetTime
+			}
+			if g.Name == "Gemini Models" {
+				switch b.Window {
+				case "5h":
+					snap.FiveHour = &w
+				case "weekly":
+					snap.SevenDay = &w
+				}
+			} else if b.Window == "weekly" && g.Name != "" {
+				snap.Scoped = append(snap.Scoped, Scoped{Name: g.Name, Window: w})
+			}
+		}
+	}
+	if snap.FiveHour == nil && snap.SevenDay == nil {
+		return nil, errors.New("agy usage response has no Gemini Models 5h or weekly limit")
+	}
+	return snap, nil
+}
+
+func stripCCPSshClient(env []string) (cleaned []string, realSSH bool) {
+	cleaned = make([]string, 0, len(env))
+	for _, entry := range env {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok {
+			cleaned = append(cleaned, entry)
+			continue
+		}
+		switch k {
+		case "SSH_CLIENT":
+			if v == "ccp 0 0" {
+				continue
+			}
+			if v != "" {
+				realSSH = true
+			}
+		case "SSH_CONNECTION", "SSH_TTY":
+			if v != "" {
+				realSSH = true
+			}
+		}
+		cleaned = append(cleaned, entry)
+	}
+	return cleaned, realSSH
 }
 
 func (r *Reader) ReadOtherLogins(paths *config.Paths) []OtherLogin {
@@ -348,6 +602,52 @@ func (r *Reader) ReadOtherLogins(paths *config.Paths) []OtherLogin {
 				continue
 			}
 			probes = append(probes, newProbe(OtherKindClaudeProfile, "profile "+name, "claude-profile-"+name, name, migration.LoginKey(r.GOOS, absDir), absDir))
+		}
+	}
+
+	if r.GOOS == "darwin" {
+		if inspector := r.keychainInspector(); inspector != nil {
+			probes = append(probes, func() *OtherLogin {
+				found, err := inspector.Exists("gemini", "antigravity")
+				if err != nil || !found {
+					return nil
+				}
+				out := OtherLogin{
+					Kind:     OtherKindAgyPlain,
+					Where:    "~/.gemini/antigravity-cli",
+					CacheKey: "agy-global",
+					Harness:  profile.HarnessAgy,
+				}
+				cachePath := filepath.Join(cacheDir, out.CacheKey+".json")
+				saved := loadUsageFileAt(cachePath)
+				out.Usage = saved.Last
+				t := usageTarget{usage: &out.Usage, live: &out.Live, note: &out.Note}
+				now := r.Now()
+				if r.cachedUsageValid(t, saved, now) {
+					return &out
+				}
+				home, homeErr := r.homeDir()
+				if homeErr != nil {
+					out.Usage = nil
+					out.Note = fmt.Sprintf("cannot find home directory: %v", homeErr)
+					return &out
+				}
+				childEnv, realSSH := stripCCPSshClient(r.env())
+				if realSSH {
+					tokenPath := filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+					if !nonEmptyFile(tokenPath) {
+						out.Usage = nil
+						out.Note = "SSH session without file token (~/.gemini/antigravity-cli/antigravity-oauth-token)"
+						return &out
+					}
+				}
+				if home != "" {
+					childEnv = profile.WithEnv(childEnv, "HOME="+home)
+				}
+				snap, fetchErr := r.runAgyUsage(home, []string{"usage", "--json"}, childEnv)
+				r.saveUsageResultAt(cachePath, t, saved, now, snap, fetchErr)
+				return &out
+			})
 		}
 	}
 

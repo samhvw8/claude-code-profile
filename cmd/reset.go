@@ -77,10 +77,14 @@ func runReset(cmd *cobra.Command, args []string) error {
 	} else if len(ompManaged) > 0 {
 		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(ompManaged), profile.OmpAgentDir())
 	}
-	// agy's skill and AGENTS.md links point into ~/.ccp too.
+	// agy and codex links point into ~/.ccp too.
 	agyLinks := profile.AgyManagedLinks(paths)
 	if len(agyLinks) > 0 {
 		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(agyLinks), profile.AgyConfigDir())
+	}
+	codexLinks := profile.CodexManagedLinks(paths)
+	if len(codexLinks) > 0 {
+		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(codexLinks), profile.CodexHomeDir())
 	}
 	customHarnessLinks := profile.HarnessManagedLinks(paths)
 	for _, root := range sortedKeys(customHarnessLinks) {
@@ -145,6 +149,17 @@ func runReset(cmd *cobra.Command, args []string) error {
 	}
 	if agyRemoved > 0 {
 		fmt.Printf("Removed %d ccp link(s) from %s\n", agyRemoved, profile.AgyConfigDir())
+	}
+	codexRemoved := 0
+	for _, link := range codexLinks {
+		if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
+			fmt.Printf("Warning: could not remove %s: %v\n", link, err)
+			continue
+		}
+		codexRemoved++
+	}
+	if codexRemoved > 0 {
+		fmt.Printf("Removed %d ccp link(s) from %s\n", codexRemoved, profile.CodexHomeDir())
 	}
 
 	for _, root := range sortedKeys(customHarnessLinks) {
@@ -212,6 +227,10 @@ func accountResetLines(paths *config.Paths, goos string) []string {
 				tokenLoc = filepath.Join("~", ".gemini", profile.AgyAppDataDirName(a.Name), "antigravity-oauth-token")
 			}
 			lines = append(lines, fmt.Sprintf("    %s (%s, agy): login %s is kept outside ~/.ccp", a.Name, bound, tokenLoc))
+			continue
+		}
+		if a.Harness == profile.HarnessCodex || (a.Err != nil && profile.IsCodexAccountDir(a.Dir)) {
+			lines = append(lines, fmt.Sprintf("    %s (%s, codex): codex-home inside %s will be removed", a.Name, bound, a.Dir))
 			continue
 		}
 		fate := "is left orphaned"

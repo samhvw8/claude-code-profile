@@ -134,6 +134,8 @@ func detectRunHarness(cmd0 string) string {
 		return profile.HarnessClaude
 	case profile.HarnessAgy:
 		return profile.HarnessAgy
+	case profile.HarnessCodex:
+		return profile.HarnessCodex
 	case "opencode", "omp", "pi":
 		return filepath.Base(cmd0)
 	default:
@@ -143,7 +145,7 @@ func detectRunHarness(cmd0 string) string {
 
 func commandHarness(cmd0 string) string {
 	switch h := detectRunHarness(cmd0); h {
-	case profile.HarnessAgy, "opencode", "omp", "pi":
+	case profile.HarnessAgy, profile.HarnessCodex, "opencode", "omp", "pi":
 		return h
 	default:
 		return profile.HarnessClaude
@@ -202,27 +204,35 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		_, acctHarness, bindErr := profile.AccountInfo(paths.AccountDir(ra.account))
 		switch {
 		case bindErr == nil:
-			if !ra.commandExplicit && acctHarness == profile.HarnessAgy {
-				cmdArgs[0] = profile.HarnessAgy
+			if !ra.commandExplicit && (acctHarness == profile.HarnessAgy || acctHarness == profile.HarnessCodex) {
+				cmdArgs[0] = acctHarness
 			}
 			if cmdH := commandHarness(cmdArgs[0]); cmdH != acctHarness {
 				return nil, release, fmt.Errorf("account %q uses harness %s; cannot run %q", ra.account, acctHarness, filepath.Base(cmdArgs[0]))
 			}
 			harness = acctHarness
 		case errors.Is(bindErr, os.ErrNotExist):
-			if commandHarness(cmdArgs[0]) == profile.HarnessAgy {
+			switch commandHarness(cmdArgs[0]) {
+			case profile.HarnessAgy:
 				profHint := "<profile>"
 				if ra.profile != "" {
 					profHint = ra.profile
 				}
 				return nil, release, fmt.Errorf("agy account %q does not exist yet; create it with 'ccp account add %s %s --harness agy'", ra.account, ra.account, profHint)
+			case profile.HarnessCodex:
+				profHint := "<profile>"
+				if ra.profile != "" {
+					profHint = ra.profile
+				}
+				return nil, release, fmt.Errorf("codex account %q does not exist yet; create it with 'ccp account add %s %s --harness codex'", ra.account, ra.account, profHint)
 			}
 			harness = profile.HarnessClaude
 		default:
 			if !ra.relink {
 				return nil, release, fmt.Errorf("%w; fix the file or rerun with --relink", bindErr)
 			}
-			if profile.IsAgyAccountDir(ra.account, paths.AccountDir(ra.account)) || commandHarness(cmdArgs[0]) == profile.HarnessAgy {
+			switch {
+			case profile.IsAgyAccountDir(ra.account, paths.AccountDir(ra.account)) || commandHarness(cmdArgs[0]) == profile.HarnessAgy:
 				if !ra.commandExplicit {
 					cmdArgs[0] = profile.HarnessAgy
 				}
@@ -230,7 +240,15 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 					return nil, release, fmt.Errorf("account %q uses harness %s; cannot run %q", ra.account, profile.HarnessAgy, filepath.Base(cmdArgs[0]))
 				}
 				harness = profile.HarnessAgy
-			} else {
+			case profile.IsCodexAccountDir(paths.AccountDir(ra.account)) || commandHarness(cmdArgs[0]) == profile.HarnessCodex:
+				if !ra.commandExplicit {
+					cmdArgs[0] = profile.HarnessCodex
+				}
+				if commandHarness(cmdArgs[0]) != profile.HarnessCodex {
+					return nil, release, fmt.Errorf("account %q uses harness %s; cannot run %q", ra.account, profile.HarnessCodex, filepath.Base(cmdArgs[0]))
+				}
+				harness = profile.HarnessCodex
+			default:
 				harness = profile.HarnessClaude
 			}
 		}
@@ -239,7 +257,7 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 	}
 
 	if ra.style != "" && detectRunHarness(cmdArgs[0]) == "" {
-		return nil, release, fmt.Errorf("--style requires a harness command (claude, agy, opencode, omp, pi)")
+		return nil, release, fmt.Errorf("--style requires a harness command (claude, agy, codex, opencode, omp, pi)")
 	}
 
 	if ra.orProfile {
@@ -271,20 +289,40 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 	if err != nil {
 		return nil, release, err
 	}
+	// When running agy or codex with a profile (e.g. via project shim
+	// CCP_AGY_PROFILE) and no explicit --account, honor the profile's
+	// account_<harness> rule if set.
+	if !ra.accountSet && ra.account == "" {
+		if cmdH := detectRunHarness(cmdArgs[0]); cmdH == profile.HarnessAgy || cmdH == profile.HarnessCodex {
+			if p, pErr := profile.NewManager(paths).Get(profileName); pErr == nil && p != nil {
+				if rule := p.Manifest.AccountForHarness(cmdH); rule != "" {
+					if vErr := validateAccountRuleForHarness(paths, p.Name, rule, cmdH); vErr != nil {
+						fmt.Fprintf(os.Stderr, "ccp: account rule of profile %s: %v; running without an account\n", p.Name, vErr)
+					} else {
+						ra.account, ra.accountSet, harness = rule, true, cmdH
+						isAuto, pool, _ = profile.ParseAutoAccount(rule)
+						if isAuto {
+							ra.orProfile = true
+						}
+					}
+				}
+			}
+		}
+	}
 	// Not with --or-profile: its fallback runs the command on the profile
-	// itself, and a bare agy there would use the shared agy login.
+	// itself, and a bare agy/codex there would use the shared login.
 	if isAuto && !ra.commandExplicit && !ra.relink && !ra.orProfile {
-		isAgy, err := detectAutoAgy(paths, profileName, pool)
+		autoH, err := detectAutoHarness(paths, profileName, pool)
 		if err != nil {
 			return nil, release, err
 		}
-		if isAgy {
-			cmdArgs[0] = profile.HarnessAgy
-			harness = profile.HarnessAgy
+		if autoH != "" {
+			cmdArgs[0] = autoH
+			harness = autoH
 			if pool != "" {
-				fmt.Fprintf(os.Stderr, "ccp: every account of pool %s is agy; starting agy\n", pool)
+				fmt.Fprintf(os.Stderr, "ccp: every account of pool %s is %s; starting %s\n", pool, autoH, autoH)
 			} else {
-				fmt.Fprintf(os.Stderr, "ccp: every account of profile %s is agy; starting agy\n", profileName)
+				fmt.Fprintf(os.Stderr, "ccp: every account of profile %s is %s; starting %s\n", profileName, autoH, autoH)
 			}
 		}
 	}
@@ -292,7 +330,7 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 	pooledLock := pool != "" && harness == profile.HarnessClaude && err == nil
 	runH := detectRunHarness(cmdArgs[0])
 	if ra.orProfile && errors.Is(err, errNoUsableAccount) {
-		if runH == profile.HarnessAgy || runH == "opencode" || runH == "omp" || runH == "pi" {
+		if runH == profile.HarnessAgy || runH == profile.HarnessCodex || runH == "opencode" || runH == "omp" || runH == "pi" {
 			// Non-Claude harnesses isolate per session even when no account is usable.
 			fmt.Fprintf(os.Stderr, "ccp: no account of profile %s is logged in; running on the profile\n", profileName)
 			account = ""
@@ -325,7 +363,7 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 	}
 
 	if ra.style != "" && runH == "" {
-		return nil, release, fmt.Errorf("--style requires a harness command (claude, agy, opencode, omp, pi)")
+		return nil, release, fmt.Errorf("--style requires a harness command (claude, agy, codex, opencode, omp, pi)")
 	}
 
 	if runH == profile.HarnessAgy {
@@ -381,6 +419,46 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
 		execCmd := exec.Command(exe, launchArgs...)
 		execCmd.Env = profile.WithEnv(os.Environ(), append(launchEnv, "CLAUDE_CONFIG_DIR="+profileDir)...)
+		return execCmd, release, nil
+	}
+
+	if runH == profile.HarnessCodex {
+		realCodex := resolveOutsideHarnessShims(cmdArgs[0], paths.HarnessBinDir())
+		exe, err := exec.LookPath(realCodex)
+		if err != nil {
+			return nil, release, fmt.Errorf("codex not found on PATH; install Codex CLI (codex) first: %w", err)
+		}
+		if profile.SameDir(filepath.Dir(exe), paths.HarnessBinDir()) {
+			return nil, release, fmt.Errorf("codex not found outside %s", paths.HarnessBinDir())
+		}
+		mgr := profile.NewManager(paths)
+		if account != "" {
+			release, err = lockForLink(paths.AccountDir(account))
+			if err != nil {
+				return nil, release, err
+			}
+			if ra.relink {
+				if _, err := profile.RelinkCodexAccount(paths, account, profileName, true); err != nil {
+					return nil, release, err
+				}
+			} else if _, _, err := profile.AccountInfo(paths.AccountDir(account)); err != nil {
+				return nil, release, fmt.Errorf("%w; fix the file or rerun with --relink", err)
+			} else if !mgr.Exists(profileName) {
+				return nil, release, fmt.Errorf("profile not found: %s", profileName)
+			}
+			markAccountUsed(paths.AccountDir(account))
+		}
+		p, err := mgr.Get(profileName)
+		if err != nil {
+			return nil, release, err
+		}
+		flags, launchEnv, _, err := profile.CodexSessionLaunch(paths, p, account, ra.style, cmdArgs[1:], os.Environ())
+		if err != nil {
+			return nil, release, err
+		}
+		launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
+		execCmd := exec.Command(exe, launchArgs...)
+		execCmd.Env = profile.WithEnv(os.Environ(), launchEnv...)
 		return execCmd, release, nil
 	}
 
@@ -639,24 +717,33 @@ func activationDir(paths *config.Paths, profileName, account string, accountSet,
 	return dir, err
 }
 
-// detectAutoAgy reports whether every readable candidate account of pool (or
-// profileName when pool is empty) uses harness agy. At least one readable
-// candidate must exist.
-func detectAutoAgy(paths *config.Paths, profileName, pool string) (bool, error) {
+// detectAutoHarness returns "agy" or "codex" when every readable candidate
+// account of pool (or profileName when pool is empty) shares that harness.
+func detectAutoHarness(paths *config.Paths, profileName, pool string) (string, error) {
 	candidates, err := autoCandidates(paths, profileName, pool)
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	return allAgyAccounts(candidates), nil
+	if allAgyAccounts(candidates) {
+		return profile.HarnessAgy, nil
+	}
+	if allAccountsOfHarness(candidates, profile.HarnessCodex) {
+		return profile.HarnessCodex, nil
+	}
+	return "", nil
 }
 
 func allAgyAccounts(accounts []profile.Account) bool {
+	return allAccountsOfHarness(accounts, profile.HarnessAgy)
+}
+
+func allAccountsOfHarness(accounts []profile.Account, target string) bool {
 	seen := false
 	for _, a := range accounts {
 		if a.Err != nil {
 			continue
 		}
-		if profile.DefaultHarness(a.Harness) != profile.HarnessAgy {
+		if profile.DefaultHarness(a.Harness) != target {
 			return false
 		}
 		seen = true

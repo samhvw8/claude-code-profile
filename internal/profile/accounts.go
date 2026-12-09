@@ -21,6 +21,7 @@ const (
 
 	HarnessClaude = "claude"
 	HarnessAgy    = "agy"
+	HarnessCodex  = "codex"
 	AutoAccount   = "auto"
 )
 
@@ -37,8 +38,10 @@ func NormalizeHarness(h string) (string, error) {
 		return HarnessClaude, nil
 	case HarnessAgy:
 		return HarnessAgy, nil
+	case HarnessCodex:
+		return HarnessCodex, nil
 	default:
-		return "", fmt.Errorf("unknown harness %q (valid: %s, %s)", h, HarnessClaude, HarnessAgy)
+		return "", fmt.Errorf("unknown harness %q (valid: %s, %s, %s)", h, HarnessClaude, HarnessAgy, HarnessCodex)
 	}
 }
 

@@ -166,13 +166,55 @@ var piRemoveCmd = &cobra.Command{
 	RunE:  func(_ *cobra.Command, _ []string) error { return runPiRemove() },
 }
 
+var codexCmd = &cobra.Command{
+	Annotations: map[string]string{harnessAnnotation: "true"},
+	Use:         "codex",
+	Short:       "Mirror a profile into Codex CLI (AGENTS.md, skills, prompts, agents, hooks)",
+	Hidden:      true,
+	Long: `Mirror a ccp profile into Codex CLI (~/.codex, or CODEX_HOME).
+
+ccp writes into Codex's home directory without modifying ~/.codex/config.toml:
+  AGENTS.md   merged CLAUDE.md, harness-filtered rules, and active output style
+  skills/     links to the hub items behind the profile's skills
+  prompts/    links to top-level commands/*.md
+  agents/     converted standalone TOML agents (<name>.toml)
+  hooks.json  portable Claude Code command hooks (trust via /hooks in codex)
+
+mcp.json servers are injected into rendered config.toml during isolated
+'ccp run -- codex' sessions. After the first sync, ccp keeps codex current
+on 'ccp use -g', link/unlink, 'profile edit', 'profile sync', and 'ccp bootstrap'.`,
+}
+
+var codexSyncCmd = &cobra.Command{
+	Use:   "sync [profile]",
+	Short: "Mirror a profile into codex (default: active profile)",
+	Args:  cobra.MaximumNArgs(1),
+	RunE:  func(_ *cobra.Command, args []string) error { return runCodexSync(args) },
+}
+
+var codexStatusCmd = &cobra.Command{
+	Use:     "status",
+	Aliases: []string{"list"},
+	Short:   "Show codex opt-in state and synced profile",
+	Args:    cobra.NoArgs,
+	RunE:    func(_ *cobra.Command, _ []string) error { return runCodexStatus() },
+}
+
+var codexRemoveCmd = &cobra.Command{
+	Use:   "remove",
+	Short: "Opt out of codex and remove ccp-owned files in codex",
+	Args:  cobra.NoArgs,
+	RunE:  func(_ *cobra.Command, _ []string) error { return runCodexRemove() },
+}
+
 func init() {
 	harnessListCmd.Flags().BoolVarP(&harnessListJSON, "json", "j", false, "Output as JSON")
 	harnessCmd.AddCommand(harnessListCmd, harnessSyncCmd, harnessCheckCmd, harnessRemoveCmd)
 	agyCmd.AddCommand(agySyncCmd)
 	opencodeCmd.AddCommand(opencodeSyncCmd)
 	piCmd.AddCommand(piSyncCmd, piRemoveCmd)
-	rootCmd.AddCommand(harnessCmd, agyCmd, opencodeCmd, piCmd)
+	codexCmd.AddCommand(codexSyncCmd, codexStatusCmd, codexRemoveCmd)
+	rootCmd.AddCommand(harnessCmd, agyCmd, opencodeCmd, piCmd, codexCmd)
 }
 
 func runHarnessList(cmd *cobra.Command, _ []string) error {
@@ -416,6 +458,79 @@ func runPiRemove() error {
 	fmt.Println("Opted out of pi")
 	reportHarnessResult(result, false)
 	return nil
+}
+
+func runCodexSync(args []string) error {
+	paths, p, err := resolveOptionalProfile(args)
+	if err != nil {
+		return err
+	}
+	result, err := profile.CodexSync(paths, p)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Mirrored profile '%s' into %s\n", p.Name, profile.CodexHomeDir())
+	reportCodexResult(result, true)
+	return nil
+}
+
+func runCodexStatus() error {
+	paths, err := requireInitPaths()
+	if err != nil {
+		return err
+	}
+	dir := profile.CodexHomeDir()
+	if !profile.CodexOptedIn(paths) {
+		fmt.Printf("codex: not opted in (root: %s)\n", dir)
+		return nil
+	}
+	fmt.Printf("codex: opted in (profile: %s, root: %s)\n", profile.CodexSyncedProfile(paths), dir)
+	return nil
+}
+
+func runCodexRemove() error {
+	paths, err := requireInitPaths()
+	if err != nil {
+		return err
+	}
+	result, err := profile.CodexRemove(paths)
+	if err != nil {
+		return err
+	}
+	fmt.Println("Opted out of codex")
+	reportCodexResult(result, false)
+	return nil
+}
+
+func reportCodexResult(r profile.CodexResult, verbose bool) {
+	reportSyncBase(r.Written, r.Linked, r.Removed, r.Edited, r.Occupied, r.Skipped, r.Notes, "made")
+	if verbose {
+		if len(r.Written)+len(r.Linked)+len(r.Removed) == 0 {
+			fmt.Println("  already up to date")
+		}
+		reportLine("hooks not ported", r.Hooks)
+		reportLine("MCP notes", r.MCP)
+	}
+}
+
+func followCodex(paths *config.Paths, profileName string) {
+	if !profile.CodexOptedIn(paths) {
+		return
+	}
+	active := harnessProfile(paths, profileName)
+	if active == nil {
+		return
+	}
+	result, _, err := profile.CodexFollowProfile(paths, active)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not sync codex: %v\n", err)
+		return
+	}
+	if len(result.Written)+len(result.Linked)+len(result.Removed)+len(result.Edited)+len(result.Occupied)+
+		len(result.Skipped)+len(result.Notes) > 0 {
+		fmt.Println("codex:")
+		reportCodexResult(result, false)
+	}
 }
 
 func reportLine(label string, items []string) {

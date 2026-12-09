@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -44,7 +45,7 @@ Use --fix to automatically repair issues that can be fixed.
 func init() {
 	doctorCmd.Flags().BoolVar(&doctorFix, "fix", false, "Automatically fix issues where possible")
 	doctorCmd.Flags().BoolVar(&doctorVerifyOmp, "verify-omp", false, "Ask a live omp what its system prompt carries (starts omp in RPC mode)")
-	doctorCmd.Flags().StringVar(&doctorProbe, "probe", "", "Check harness isolation flags and temp rendering (agy, opencode, omp, pi, or all)")
+	doctorCmd.Flags().StringVar(&doctorProbe, "probe", "", "Check harness isolation flags and temp rendering (agy, codex, opencode, omp, pi, or all)")
 	doctorCmd.Flags().Lookup("probe").NoOptDefVal = "all"
 	rootCmd.AddCommand(doctorCmd)
 }
@@ -484,15 +485,15 @@ func checkCustomHarnessesWriter(w io.Writer, paths *config.Paths) int {
 }
 
 func runDoctorProbeCollect(paths *config.Paths, target string, activeProfile *profile.Profile) (string, int) {
-	all := []string{profile.HarnessAgy, "opencode", "omp", "pi"}
+	all := []string{profile.HarnessAgy, profile.HarnessCodex, "opencode", "omp", "pi"}
 	var targets []string
 	switch target {
 	case "all":
 		targets = all
-	case profile.HarnessAgy, "opencode", "omp", "pi":
+	case profile.HarnessAgy, profile.HarnessCodex, "opencode", "omp", "pi":
 		targets = []string{target}
 	default:
-		return fmt.Sprintf("Probing %s... FAIL (unknown harness; use agy, opencode, omp, pi, or all)\n", target), 1
+		return fmt.Sprintf("Probing %s... FAIL (unknown harness; use agy, codex, opencode, omp, pi, or all)\n", target), 1
 	}
 
 	p := activeProfile
@@ -557,6 +558,14 @@ func runDoctorProbeCollect(paths *config.Paths, target string, activeProfile *pr
 			} else if renderErr != nil {
 				results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... FAIL (render %s: %v)\n", harness, p.Name, renderErr), issues: 1}
 			} else if p != nil {
+				if harness == profile.HarnessAgy && strings.Contains(probeDetail, "contract") {
+					if valDetail, valErr := validateRenderedAgyPlugins(exe, filepath.Join(hRoot, "render")); valErr != nil {
+						results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... FAIL (%v)\n", harness, valErr), issues: 1}
+						return
+					} else if valDetail != "" {
+						probeDetail += " + " + valDetail
+					}
+				}
 				results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... OK (%s + temp render of '%s')\n", harness, probeDetail, p.Name)}
 			} else {
 				results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... OK (%s verified; no profile to render)\n", harness, probeDetail)}
@@ -645,6 +654,29 @@ func probeHarnessBinary(h, exe, scratch string) (string, error) {
 		if !strings.Contains(mainOut, "--settings") {
 			return "", fmt.Errorf("agy --help missing --settings")
 		}
+		if strings.Contains(mainOut, "Available subcommands:") {
+			if err := profile.VerifyAgyHelpContract(mainOut, acpOut); err != nil {
+				return "", err
+			}
+			return "flags + contract", nil
+		}
+	case profile.HarnessCodex:
+		out, err := runHelp(nil, "--help")
+		if err != nil {
+			return "", err
+		}
+		if !strings.Contains(out, "--config") {
+			return "", fmt.Errorf("codex --help missing --config")
+		}
+		if strings.Contains(out, "Commands:") && strings.Contains(out, "Options:") {
+			if err := profile.VerifyCodexHelpContract(out); err != nil {
+				return "", err
+			}
+			if err := profile.ProbeCodexNoLeak(exe, scratch); err != nil {
+				return "", err
+			}
+			return "flags + contract + render-load", nil
+		}
 	case "opencode":
 		xdgCfg, xdgData := filepath.Join(scratch, "xdg-config"), filepath.Join(scratch, "xdg-data")
 		_ = os.MkdirAll(xdgCfg, 0755)
@@ -717,6 +749,8 @@ func probeHarnessRenderAt(paths *config.Paths, targetRoot, h string, p *profile.
 	switch h {
 	case profile.HarnessAgy:
 		renderFn, checkFile = profile.RenderAgySessionAt, "config"
+	case profile.HarnessCodex:
+		renderFn, checkFile = profile.RenderCodexSessionAt, "config.toml"
 	case "opencode":
 		renderFn, checkFile = profile.RenderOpencodeSessionAt, "opencode.json"
 	case "omp":
@@ -736,6 +770,41 @@ func probeHarnessRenderAt(paths *config.Paths, targetRoot, h string, p *profile.
 	}
 	_, err = os.Stat(target)
 	return err
+}
+
+func validateRenderedAgyPlugins(exe, renderRoot string) (string, error) {
+	manifests, err := filepath.Glob(filepath.Join(renderRoot, "config", "plugins", "*", "plugin.json"))
+	if err != nil || len(manifests) == 0 {
+		return "", err
+	}
+	for _, m := range manifests {
+		pluginDir := filepath.Dir(m)
+		cmd := exec.Command(exe, "plugin", "validate", pluginDir, "--json")
+		cmd.Env = profile.WithEnv(os.Environ(), "CCP_BYPASS=1")
+		out, runErr := cmd.CombinedOutput()
+		var report struct {
+			Findings []struct {
+				Severity string `json:"severity"`
+				File     string `json:"file"`
+				Message  string `json:"message"`
+			} `json:"findings"`
+		}
+		var errs []string
+		if json.Unmarshal(out, &report) == nil {
+			for _, f := range report.Findings {
+				if f.Severity == "error" {
+					errs = append(errs, fmt.Sprintf("%s: %s", f.File, f.Message))
+				}
+			}
+		}
+		if len(errs) > 0 {
+			return "", fmt.Errorf("agy plugin validate %s: %s", filepath.Base(pluginDir), strings.Join(errs, "; "))
+		}
+		if runErr != nil {
+			return "", fmt.Errorf("agy plugin validate %s failed: %w (%s)", filepath.Base(pluginDir), runErr, strings.TrimSpace(string(out)))
+		}
+	}
+	return fmt.Sprintf("plugin-validate(%d)", len(manifests)), nil
 }
 
 func findBrokenSymlinks(paths *config.Paths) []string {
@@ -1005,8 +1074,8 @@ func accountNotesFrom(paths *config.Paths, accounts []profile.Account) []string 
 	mgr := profile.NewManager(paths)
 	var notes []string
 	for _, a := range accounts {
-		if a.Err == nil && a.Harness == profile.HarnessAgy && !mgr.Exists(a.Profile) {
-			notes = append(notes, fmt.Sprintf("agy account %s defaults to missing profile '%s'; it runs on the current profile (or the one named), and 'ccp run <profile> --account %s --relink' sets a new default", a.Name, a.Profile, a.Name))
+		if a.Err == nil && (a.Harness == profile.HarnessAgy || a.Harness == profile.HarnessCodex) && !mgr.Exists(a.Profile) {
+			notes = append(notes, fmt.Sprintf("%s account %s defaults to missing profile '%s'; it runs on the current profile (or the one named), and 'ccp run <profile> --account %s --relink' sets a new default", a.Harness, a.Name, a.Profile, a.Name))
 		}
 		if a.Harness == profile.HarnessAgy || profile.IsAgyAccountDir(a.Name, a.Dir) {
 			if note := agyStaleLoginNote(a); note != "" {
@@ -1102,15 +1171,17 @@ func checkAccountsFrom(paths *config.Paths, accounts []profile.Account, err erro
 				relinkCmd = fmt.Sprintf("ccp account pool %s --clear", a.Name)
 			} else if profile.IsAgyAccountDir(a.Name, a.Dir) {
 				relinkCmd = fmt.Sprintf("ccp run <profile> --account %s --relink -- agy", a.Name)
+			} else if profile.IsCodexAccountDir(a.Dir) {
+				relinkCmd = fmt.Sprintf("ccp run <profile> --account %s --relink -- codex", a.Name)
 			}
 			problems = append(problems, fmt.Sprintf("account %s: %v; run '%s'", a.Name, a.Err, relinkCmd))
 			continue
 		case !mgr.Exists(a.Profile):
-			if a.Harness != profile.HarnessAgy {
+			if a.Harness != profile.HarnessAgy && a.Harness != profile.HarnessCodex {
 				problems = append(problems, fmt.Sprintf("account %s is linked to missing profile '%s'; run 'ccp env <profile> --account %s --relink'", a.Name, a.Profile, a.Name))
 			}
 			continue
-		case a.Harness == profile.HarnessAgy:
+		case a.Harness == profile.HarnessAgy || a.Harness == profile.HarnessCodex:
 			continue
 		}
 		entries, err := os.ReadDir(a.Dir)

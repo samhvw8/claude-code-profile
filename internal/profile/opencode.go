@@ -214,7 +214,8 @@ func syncCopiesOpt(dir string, state *copyState, desired map[string][]byte, froz
 }
 
 func copyMode(rel string) os.FileMode {
-	if filepath.Base(rel) == "mcp_config.json" {
+	switch filepath.Base(rel) {
+	case "mcp_config.json", "hooks.json", "config.toml":
 		return 0o600
 	}
 	return 0o644

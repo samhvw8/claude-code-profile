@@ -39,7 +39,7 @@ const (
 
 var (
 	harnessIDRe        = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	reservedHarnessIDs = []string{"claude", "omp", "opencode", "pi", "agy"}
+	reservedHarnessIDs = []string{"claude", "omp", "opencode", "pi", "agy", "codex"}
 	envExprRe          = regexp.MustCompile(`\$\{env:([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}`)
 )
 

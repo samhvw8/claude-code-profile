@@ -17,7 +17,7 @@ import (
 
 var (
 	reDoubleSpace   = regexp.MustCompile(`\s{2,}`)
-	reFlagToken     = regexp.MustCompile(`--([A-Za-z0-9-]+)|-([A-Za-z0-9-]+)`)
+	reFlagToken     = regexp.MustCompile(`--([A-Za-z0-9_-]+)|-([A-Za-z0-9_-]+)`)
 	reAngleOrSquare = regexp.MustCompile(`<[^>]+>|\[[^\]]+\]`)
 	reOpencodeVal   = regexp.MustCompile(`(<[^>]+>|\bstring)$`)
 )
@@ -197,6 +197,130 @@ func VerifyPiHelpContract(helpText string) error {
 		return err
 	}
 	return checkSetMissing("pi subcommand", wantSubs, piSubcommands)
+}
+
+var (
+	agyRequiredFlags    = map[string]bool{"settings": true, "print": true, "model": true, "mode": true, "effort": true}
+	agyRequiredSubcmds  = map[string]bool{"acp": true, "plugin": true, "usage": true}
+	agyACPRequiredFlags = map[string]bool{"gemini_dir": true, "app_data_dir": true}
+)
+
+func ParseAgyHelp(helpText string) (flags, subcmds map[string]bool) {
+	flags, subcmds = map[string]bool{}, map[string]bool{}
+	walkHelpSections(helpText, []string{"Usage of agy:", "Available subcommands:", "Flags:"}, func(section, s string) {
+		switch {
+		case (section == "Usage of agy:" || section == "Flags:" || section == "") && strings.HasPrefix(s, "--"):
+			addFlagTokens(flags, splitDeclDesc(s))
+		case section == "Available subcommands:" && !strings.HasPrefix(s, "-"):
+			if parts := strings.Fields(splitDeclDesc(s)); len(parts) > 0 {
+				subcmds[parts[0]] = true
+			}
+		}
+	})
+	return flags, subcmds
+}
+
+func VerifyAgyHelpContract(mainHelp, acpHelp string) error {
+	mainFlags, mainSubs := ParseAgyHelp(mainHelp)
+	if len(mainFlags) == 0 && len(mainSubs) == 0 {
+		return nil
+	}
+	if err := checkSetMissing("agy flag", agyRequiredFlags, mainFlags); err != nil {
+		return err
+	}
+	if err := checkSetMissing("agy subcommand", agyRequiredSubcmds, mainSubs); err != nil {
+		return err
+	}
+	acpFlags, _ := ParseAgyHelp(acpHelp)
+	if len(acpFlags) > 0 {
+		if err := checkSetMissing("agy acp flag", agyACPRequiredFlags, acpFlags); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var (
+	codexRequiredFlags   = map[string]bool{"config": true, "profile": true, "model": true}
+	codexRequiredSubcmds = map[string]bool{"exec": true, "login": true, "mcp": true, "doctor": true, "debug": true}
+)
+
+func ParseCodexHelp(helpText string) (flags, subcmds map[string]bool) {
+	flags, subcmds = map[string]bool{}, map[string]bool{}
+	walkHelpSections(helpText, []string{"Usage:", "Commands:", "Arguments:", "Options:"}, func(section, s string) {
+		switch {
+		case section == "Commands:" && !strings.HasPrefix(s, "-"):
+			if parts := strings.Fields(splitDeclDesc(s)); len(parts) > 0 {
+				subcmds[parts[0]] = true
+			}
+		case section == "Options:" && strings.HasPrefix(s, "-"):
+			addFlagTokens(flags, splitDeclDesc(s))
+		}
+	})
+	return flags, subcmds
+}
+
+func VerifyCodexHelpContract(helpText string) error {
+	flags, subcmds := ParseCodexHelp(helpText)
+	if len(flags) == 0 && len(subcmds) == 0 {
+		return nil
+	}
+	if err := checkSetMissing("codex flag", codexRequiredFlags, flags); err != nil {
+		return err
+	}
+	return checkSetMissing("codex subcommand", codexRequiredSubcmds, subcmds)
+}
+
+func ProbeCodexNoLeak(exe, scratchDir string) error {
+	home := filepath.Join(scratchDir, "codex-probe-home")
+	for _, sub := range []string{"skills/probe-skill", "agents"} {
+		if err := os.MkdirAll(filepath.Join(home, sub), 0o700); err != nil {
+			return err
+		}
+	}
+	const ctxMarker = "CCP_PROBE_CODEX_CTX_OK"
+	files := map[string]string{
+		"AGENTS.md":                   ctxMarker + "\n",
+		"skills/probe-skill/SKILL.md": "---\nname: probe-skill\ndescription: probe skill\n---\nBody\n",
+		"agents/probe-agent.toml":     "name = \"probe-agent\"\ndescription = \"probe agent\"\ndeveloper_instructions = \"Be concise.\"\n",
+		"config.toml":                 "[mcp_servers.probe_srv]\ncommand = \"/bin/echo\"\nargs = [\"ok\"]\n",
+	}
+	for rel, body := range files {
+		if err := os.WriteFile(filepath.Join(home, rel), []byte(body), 0o600); err != nil {
+			return err
+		}
+	}
+	env := WithEnv(withoutEnvSlice(os.Environ(), "CODEX_HOME", "CCP_RENDER"),
+		"CODEX_HOME="+home, "CCP_BYPASS=1")
+	run := func(args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, exe, args...)
+		cmd.Env = env
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := cmd.Run(); err != nil {
+			return out.String(), fmt.Errorf("codex %s failed: %w (%s)", strings.Join(args, " "), err, strings.TrimSpace(out.String()))
+		}
+		return out.String(), nil
+	}
+	promptOut, err := run("debug", "prompt-input", "probe")
+	if err != nil {
+		return err
+	}
+	for _, want := range []string{ctxMarker, "probe-skill", "probe-agent"} {
+		if !strings.Contains(promptOut, want) {
+			return fmt.Errorf("codex debug prompt-input missing %s", want)
+		}
+	}
+	mcpOut, err := run("mcp", "list", "--json")
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(mcpOut, "probe_srv") {
+		return fmt.Errorf("codex mcp list --json missing probe_srv")
+	}
+	return nil
 }
 
 func ProbeOmpNoLeak(exe, scratchDir string) error {

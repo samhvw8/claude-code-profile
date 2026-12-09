@@ -23,7 +23,7 @@ var (
 	syncHarnesses []string
 )
 
-var builtinHarnesses = []string{"agy", "omp", "opencode", "pi"}
+var builtinHarnesses = []string{"agy", "codex", "omp", "opencode", "pi"}
 
 var profileCaptureCmd = &cobra.Command{
 	Use:   "capture [name]",
@@ -430,6 +430,12 @@ func syncNamedHarnesses(paths *config.Paths, p *profile.Profile, ids []string) e
 				return fmt.Errorf("agy: %w", err)
 			}
 			reportAgyResult(r, true)
+		case "codex":
+			r, err := profile.CodexSync(paths, p)
+			if err != nil {
+				return fmt.Errorf("codex: %w", err)
+			}
+			reportCodexResult(r, true)
 		case "opencode":
 			r, err := profile.OpencodeSync(paths, p)
 			if err != nil {

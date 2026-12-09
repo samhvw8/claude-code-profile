@@ -338,6 +338,7 @@ func TestDoctorProbe(t *testing.T) {
 		}
 	}
 	installStub("agy", `echo "--gemini_dir --app_data_dir --settings"`)
+	installStub("codex", `echo "--config --profile"`)
 	installStub("opencode", `echo "--standalone"`)
 	installStub("omp", `echo "--config"`)
 	installStub("pi", `echo "--agent-dir --session-dir"`)
@@ -350,6 +351,7 @@ func TestDoctorProbe(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Probing agy... OK",
+		"Probing codex... OK",
 		"Probing opencode... OK",
 		"Probing omp... OK",
 		"Probing pi... OK",

@@ -378,13 +378,14 @@ func profileActiveGlobalName(paths *config.Paths) string {
 
 var shimmedHarnessEnvVars = map[string]string{
 	HarnessAgy:      "CCP_AGY_PROFILE",
+	HarnessCodex:    "CCP_CODEX_PROFILE",
 	harnessOpencode: "CCP_OPENCODE_PROFILE",
 	harnessOmp:      "CCP_OMP_PROFILE",
 	harnessPi:       "CCP_PI_PROFILE",
 }
 
 // ShimmedHarnesses lists the non-Claude harnesses supported by shared PATH shims.
-var ShimmedHarnesses = []string{HarnessAgy, harnessOpencode, harnessOmp, harnessPi}
+var ShimmedHarnesses = []string{HarnessAgy, HarnessCodex, harnessOpencode, harnessOmp, harnessPi}
 
 func HarnessProfileEnvVar(harness string) string {
 	return shimmedHarnessEnvVars[strings.ToLower(strings.TrimSpace(harness))]
@@ -393,10 +394,10 @@ func HarnessProfileEnvVar(harness string) string {
 func NormalizeUseHarness(raw string) (string, error) {
 	h := strings.ToLower(strings.TrimSpace(raw))
 	switch h {
-	case HarnessClaude, HarnessAgy, harnessOpencode, harnessOmp, harnessPi:
+	case HarnessClaude, HarnessAgy, HarnessCodex, harnessOpencode, harnessOmp, harnessPi:
 		return h, nil
 	default:
-		return "", fmt.Errorf("unknown harness %q (valid: claude, agy, opencode, omp, pi)", raw)
+		return "", fmt.Errorf("unknown harness %q (valid: claude, agy, codex, opencode, omp, pi)", raw)
 	}
 }
 
@@ -488,7 +489,7 @@ func computeRenderFingerprint(harness string, paths *config.Paths, p *Profile, c
 	if harness == harnessPi {
 		hashDirEntries(h, filepath.Join(p.Path, string(config.HubCommands)), "")
 	}
-	if harness == HarnessAgy {
+	if harness == HarnessAgy || harness == harnessCodex {
 		hashHooksUnderDir(h, filepath.Join(p.Path, string(config.HubHooks)))
 		if p.Manifest != nil {
 			for _, name := range p.Manifest.GetHubItems(config.HubHooks) {
@@ -507,7 +508,7 @@ func computeRenderFingerprint(harness string, paths *config.Paths, p *Profile, c
 			for _, ht := range []config.HubItemType{config.HubAgents, config.HubCommands, config.HubRules} {
 				hashDirEntries(h, filepath.Join(bDir, string(ht)), "")
 			}
-			if harness == HarnessAgy {
+			if harness == HarnessAgy || harness == harnessCodex {
 				hashHooksUnderDir(h, filepath.Join(bDir, string(config.HubHooks)))
 			}
 		}
@@ -544,6 +545,13 @@ func computeRenderFingerprint(harness string, paths *config.Paths, p *Profile, c
 		if globalDir := PiAgentDir(); globalDir != "" {
 			for _, name := range piAllowlistEntries {
 				hashStatInfo(h, "pia", filepath.Join(globalDir, name), false)
+			}
+		}
+	case harnessCodex:
+		if globalDir := CodexHomeDir(); globalDir != "" {
+			hashStatInfo(h, "cdxcfg", filepath.Join(globalDir, "config.toml"), true)
+			for _, name := range codexAllowlistEntries {
+				hashStatInfo(h, "cdxa", filepath.Join(globalDir, name), false)
 			}
 		}
 	}

@@ -27,7 +27,7 @@ func TestDoctorHarnessShimsCheck(t *testing.T) {
 		checkHarnessShims(paths, &issues, &fixed)
 		return nil
 	})
-	if err != nil || issues != 0 || !strings.Contains(out, "Checking harness shims... OK (4)") {
+	if err != nil || issues != 0 || !strings.Contains(out, "Checking harness shims... OK (5)") {
 		t.Fatalf("healthy checkHarnessShims: issues=%d out=%q err=%v", issues, out, err)
 	}
 
@@ -106,7 +106,7 @@ func TestRunProfileStyleAndClaudeStyleFlag_MissingProfile(t *testing.T) {
 
 func TestCLIFlagContracts(t *testing.T) {
 	topExpected := []string{
-		"account", "agy", "bundle", "config", "doctor", "env", "find",
+		"account", "agy", "bundle", "codex", "config", "doctor", "env", "find",
 		"harness", "hub", "init", "install", "link", "migrate", "omp",
 		"opencode", "pi", "plugin", "profile", "project", "reset", "run",
 		"session", "source", "status", "template", "unlink", "usage",
@@ -144,4 +144,99 @@ func TestCLIFlagContracts(t *testing.T) {
 		t.Errorf("parseRunArgs --style contract failed: ra=%+v err=%v", ra, err)
 	}
 	_ = cobra.Command{}
+}
+
+func TestDoctorProbe_AgyContractAndPluginValidate(t *testing.T) {
+	_, _, binDir := setupStyleAndHarnessEnv(t)
+	t.Cleanup(func() { doctorProbe = "" })
+
+	agyStub := filepath.Join(binDir, "agy")
+	script := `#!/bin/sh
+if [ "$1" = "acp" ]; then
+  echo "Usage: agy acp [flags]"
+  echo "Flags:"
+  echo "  --gemini_dir  Gemini dir"
+  echo "  --app_data_dir  App data dir"
+  exit 0
+fi
+if [ "$1" = "plugin" ] && [ "$2" = "validate" ]; then
+  echo '{"findings":[{"severity":"note","file":"plugin.json","message":"ok"}]}'
+  exit 0
+fi
+cat <<'EOF'
+Usage of agy:
+  --effort  Effort
+  --mode  Mode
+  --model  Model
+  --print  Print
+  --settings  Settings
+Available subcommands:
+  acp  ACP
+  plugin  Plugin
+  usage  Usage
+EOF
+`
+	if err := os.WriteFile(agyStub, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := captureStdout(t, func() error {
+		return runCcp(t, "doctor", "--probe", "agy")
+	})
+	if err != nil || !strings.Contains(out, "flags + contract + plugin-validate(") {
+		t.Fatalf("expected agy plugin-validate probe pass, got err=%v out=%q", err, out)
+	}
+
+	// Failing plugin validate fails the probe.
+	badScript := strings.ReplaceAll(script, `{"findings":[{"severity":"note","file":"plugin.json","message":"ok"}]}`, `{"findings":[{"severity":"error","file":"mcp_config.json","message":"prefix too long"}]}`)
+	badScript = strings.ReplaceAll(badScript, "  exit 0\nfi\ncat", "  exit 1\nfi\ncat")
+	if err := os.WriteFile(agyStub, []byte(badScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+	outFail, errFail := captureStdout(t, func() error {
+		return runCcp(t, "doctor", "--probe", "agy")
+	})
+	if errFail != nil || !strings.Contains(outFail, "Probing agy... FAIL") || !strings.Contains(outFail, "prefix too long") || !strings.Contains(outFail, "Found 1 issue(s)") {
+		t.Errorf("expected plugin validate failure in doctor --probe, got err=%v out=%q", errFail, outFail)
+	}
+}
+
+func TestDoctorProbe_CodexContract(t *testing.T) {
+	_, _, binDir := setupStyleAndHarnessEnv(t)
+	t.Cleanup(func() { doctorProbe = "" })
+
+	codexStub := filepath.Join(binDir, "codex")
+	script := `#!/bin/sh
+case "$1" in
+  debug)
+    echo "CCP_PROBE_CODEX_CTX_OK probe-skill probe-agent"
+    exit 0
+    ;;
+  mcp)
+    echo '[{"name":"probe_srv"}]'
+    exit 0
+    ;;
+esac
+cat <<'EOF'
+Codex CLI
+Commands:
+  exec    Run
+  login   Login
+  mcp     MCP
+  doctor  Doctor
+  debug   Debug
+Options:
+  -c, --config <k=v>  Cfg
+  -m, --model <M>     Model
+  -p, --profile <P>   Profile
+EOF
+`
+	if err := os.WriteFile(codexStub, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := captureStdout(t, func() error {
+		return runCcp(t, "doctor", "--probe", "codex")
+	})
+	if err != nil || !strings.Contains(out, "Probing codex... OK (flags + contract + render-load + temp render") {
+		t.Fatalf("expected codex probe pass, got err=%v out=%q", err, out)
+	}
 }

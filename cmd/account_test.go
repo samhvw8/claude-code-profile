@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,8 +138,7 @@ func TestAccountAdd_AgyCreatesFoldersNoAgySettingsAndListsHarness(t *testing.T) 
 		t.Errorf("account list missing HARNESS/agy:\n%s", tableOut)
 	}
 
-	// Mark agy1 logged in (non-empty token) and leave a usage read saved by an
-	// older ccp: it is ignored, never shown as live usage.
+	// Mark agy1 logged in (non-empty token) and provide cached usage so status/list show "-" email without running agy.
 	os.WriteFile(filepath.Join(dataDir, "antigravity-oauth-token"), []byte("tok"), 0600)
 	os.WriteFile(filepath.Join(paths.AccountDir("agy1"), ".ccp-usage.json"), []byte(`{"last":{"fetched_at":"2099-01-01T00:00:00Z","five_hour":{"utilization":10},"seven_day":{"utilization":38.3},"scoped":[{"name":"Claude and GPT models","utilization":97}]}}`), 0644)
 	if _, _, err := profile.LinkAccount(paths, "ca1", "work", false); err != nil {
@@ -147,11 +148,8 @@ func TestAccountAdd_AgyCreatesFoldersNoAgySettingsAndListsHarness(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(tableOut, "38%") || strings.Contains(tableOut, "97%") || strings.Contains(tableOut, "0%") || !strings.Contains(tableOut, "agy1") {
-		t.Errorf("logged-in agy account list shows usage:\n%s", tableOut)
-	}
-	if strings.Count(tableOut, "no usage read for agy") != 1 {
-		t.Errorf("want one no-usage line:\n%s", tableOut)
+	if !strings.Contains(tableOut, "38%") || !strings.Contains(tableOut, "Claude and GPT models 97%") || !strings.Contains(tableOut, "agy1") || !strings.Contains(tableOut, " - ") {
+		t.Errorf("logged-in agy account list:\n%s", tableOut)
 	}
 
 	accountListJSON = true
@@ -164,7 +162,7 @@ func TestAccountAdd_AgyCreatesFoldersNoAgySettingsAndListsHarness(t *testing.T) 
 	if err := json.Unmarshal([]byte(jsonOut), &list); err != nil {
 		t.Fatalf("json: %v\n%s", err, jsonOut)
 	}
-	if len(list) != 2 || list[0].Harness != "agy" || list[0].Email != "" || !list[0].LoggedIn || list[0].FiveHour != nil || list[0].SevenDay != nil || list[1].Harness != "claude" {
+	if len(list) != 2 || list[0].Harness != "agy" || list[0].Email != "" || !list[0].LoggedIn || list[0].FiveHour == nil || list[0].SevenDay == nil || list[1].Harness != "claude" {
 		t.Errorf("list = %+v", list)
 	}
 
@@ -183,6 +181,42 @@ func TestAccountAdd_RejectsInvalidHarness(t *testing.T) {
 	_, err := captureStdout(t, func() error { return runCcp(t, "account", "add", "bad1", "dev", "--harness", "bogus") })
 	if err == nil || !strings.Contains(err.Error(), "unknown harness") {
 		t.Errorf("err = %v, want unknown harness", err)
+	}
+}
+
+func TestAccountAddAndRemove_Codex(t *testing.T) {
+	paths := accountCmdEnv(t, "work")
+	t.Cleanup(func() {
+		accountAddHarness = profile.HarnessClaude
+		accountRemoveForce = false
+		accountRemoveAll = false
+		accountListJSON = false
+	})
+	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "add", "cx1", "work", "--harness", "codex") }); err != nil {
+		t.Fatal(err)
+	}
+	bound, harness, err := profile.AccountInfo(paths.AccountDir("cx1"))
+	if err != nil || bound != "work" || harness != profile.HarnessCodex {
+		t.Fatalf("AccountInfo = %q, %q, %v", bound, harness, err)
+	}
+	tokPath := profile.CodexTokenPath(paths, "cx1")
+	if err := os.WriteFile(tokPath, []byte(`{"auth_mode":"apikey"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	accountRemoveForce = true
+	accountRemoveAll = false
+	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "cx1") }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tokPath); !os.IsNotExist(err) {
+		t.Errorf("auth.json not removed: %v", err)
+	}
+	accountRemoveAll = true
+	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "cx1") }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(paths.AccountDir("cx1")); !os.IsNotExist(err) {
+		t.Errorf("codex account dir still exists: %v", err)
 	}
 }
 
@@ -207,7 +241,7 @@ func (f *fakeAccountStore) Exists(service, acct string) (bool, error) {
 }
 func (f *fakeAccountStore) ListServices(string) ([]string, error) { return nil, nil }
 
-func installFakeAccountReader(t *testing.T, paths *config.Paths, store *fakeAccountStore) {
+func installFakeAccountReader(t *testing.T, paths *config.Paths, store *fakeAccountStore, agyCalls ...*int32) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte(`{"five_hour":{"utilization":12},"seven_day":{"utilization":34}}`))
@@ -217,14 +251,25 @@ func installFakeAccountReader(t *testing.T, paths *config.Paths, store *fakeAcco
 	orig := newAccountUsageReader
 	newAccountUsageReader = func() (*accountusage.Reader, error) {
 		return &accountusage.Reader{
-			Store:     store,
-			GOOS:      "darwin",
-			URL:       srv.URL,
-			HTTP:      srv.Client(),
-			UserAgent: "ccp/test",
-			Now:       time.Now,
-			FreshFor:  accountusage.FreshFor,
-			HomeDir:   home,
+			Store:      store,
+			Keychain:   store,
+			GOOS:       "darwin",
+			URL:        srv.URL,
+			HTTP:       srv.Client(),
+			UserAgent:  "ccp/test",
+			Now:        time.Now,
+			FreshFor:   accountusage.FreshFor,
+			HomeDir:    home,
+			AgyTimeout: time.Second,
+			Env:        []string{"PATH=/usr/bin"},
+			RunAgy: func(context.Context, string, []string, []string) ([]byte, error) {
+				for _, c := range agyCalls {
+					if c != nil {
+						atomic.AddInt32(c, 1)
+					}
+				}
+				return []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.8},{"window":"weekly","remaining_fraction":0.6}]}]}}}`), nil
+			},
 		}, nil
 	}
 	t.Cleanup(func() { newAccountUsageReader = orig })
@@ -256,7 +301,8 @@ func TestAccountList_OtherLoginsAndBoundaries(t *testing.T) {
 			{"gemini", "antigravity"}: true,
 		},
 	}
-	installFakeAccountReader(t, paths, store)
+	var agyCalls int32
+	installFakeAccountReader(t, paths, store, &agyCalls)
 
 	out, err := captureStdout(t, func() error { return runCcp(t, "account") })
 	if err != nil {
@@ -268,16 +314,14 @@ func TestAccountList_OtherLoginsAndBoundaries(t *testing.T) {
 		"KIND", "WHERE", "EMAIL", "5H", "7D", "AS OF",
 		"claude global", "~/.claude", "personal@example.invalid",
 		"claude profile", "profile default", "def@example.invalid",
-		"12%", "34%",
+		"agy plain", "~/.gemini/antigravity-cli",
+		"12%", "34%", "20%", "40%",
 		"ccp migrate --accounts --dry-run previews moving profile logins into accounts (it moves every profile, including the global login)",
+		"add more agy logins with: ccp account add <name> --harness agy",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ccp account missing %q:\n%s", want, out)
 		}
-	}
-	// The plain agy login is not read any more, even when the Keychain has it.
-	if strings.Contains(out, "agy plain") || strings.Contains(out, "--harness agy") {
-		t.Errorf("ccp account shows the plain agy login:\n%s", out)
 	}
 
 	// ccp account --json keeps managed-only []accountStatusJSON array.
@@ -296,13 +340,14 @@ func TestAccountList_OtherLoginsAndBoundaries(t *testing.T) {
 	}
 	accountListJSON = false
 
-	// ccp status never prints Other logins.
+	// ccp status never prints Other logins and never triggers agy plain probe.
+	callsBeforeStatus := atomic.LoadInt32(&agyCalls)
 	statusOut, err := captureStdout(t, func() error { return runCcp(t, "status") })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(statusOut, "Other logins") {
-		t.Errorf("ccp status leaked other logins:\n%s", statusOut)
+	if strings.Contains(statusOut, "Other logins") || atomic.LoadInt32(&agyCalls) != callsBeforeStatus {
+		t.Errorf("ccp status leaked other logins (agyCalls %d -> %d):\n%s", callsBeforeStatus, agyCalls, statusOut)
 	}
 
 	// --account auto pools never include unmanaged logins.
@@ -333,8 +378,8 @@ func TestAccountList_OtherLoginsFooterHintsByKind(t *testing.T) {
 		if strings.Contains(out, "ccp migrate --accounts") {
 			t.Errorf("unexpected migrate hint when no profile login exists:\n%s", out)
 		}
-		if strings.Contains(out, "--harness agy") {
-			t.Errorf("agy hint without an agy login:\n%s", out)
+		if !strings.Contains(out, "add more agy logins with: ccp account add <name> --harness agy") {
+			t.Errorf("missing agy hint:\n%s", out)
 		}
 	})
 

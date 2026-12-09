@@ -96,12 +96,12 @@ func TestExpandHarnessPath(t *testing.T) {
 }
 
 func TestValidateHarnessID(t *testing.T) {
-	for _, good := range []string{"codex", "cursor", "my-agent-2"} {
+	for _, good := range []string{"cursor", "my-agent-2"} {
 		if err := ValidateHarnessID(good); err != nil {
 			t.Errorf("ValidateHarnessID(%q) = %v", good, err)
 		}
 	}
-	for _, bad := range []string{"", "Codex", "1abc", "../evil", "agy", "omp", "opencode", "pi", "claude"} {
+	for _, bad := range []string{"", "Codex", "1abc", "../evil", "agy", "codex", "omp", "opencode", "pi", "claude"} {
 		if err := ValidateHarnessID(bad); err == nil {
 			t.Errorf("ValidateHarnessID(%q) succeeded, want error", bad)
 		}
@@ -110,16 +110,16 @@ func TestValidateHarnessID(t *testing.T) {
 
 func TestTOMLHarnessSync_CheckFollowAndRemove(t *testing.T) {
 	paths, p, home := setupHarnessTestEnv(t)
-	targetRoot := filepath.Join(home, ".codex")
-	t.Setenv("CODEX_HOME", targetRoot)
+	targetRoot := filepath.Join(home, ".cursor")
+	t.Setenv("CURSOR_HOME", targetRoot)
 
 	if err := os.MkdirAll(paths.HarnessesDir(), 0755); err != nil {
 		t.Fatal(err)
 	}
 	manifest := `
-id = "codex"
-name = "Codex"
-root = "${env:CODEX_HOME:-~/.codex}"
+id = "cursor"
+name = "Cursor"
+root = "${env:CURSOR_HOME:-~/.cursor}"
 
 [context]
 link = "AGENTS.md"
@@ -143,12 +143,12 @@ file = "RULES.md"
 [output_style]
 file = "STYLE.md"
 `
-	if err := os.WriteFile(filepath.Join(paths.HarnessesDir(), "codex.toml"), []byte(manifest), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(paths.HarnessesDir(), "cursor.toml"), []byte(manifest), 0644); err != nil {
 		t.Fatal(err)
 	}
 
 	// Dry-run check writes nothing.
-	plan, err := HarnessCheck(paths, "codex", p)
+	plan, err := HarnessCheck(paths, "cursor", p)
 	if err != nil {
 		t.Fatalf("HarnessCheck: %v", err)
 	}
@@ -160,15 +160,15 @@ file = "STYLE.md"
 	}
 
 	// Sync applies links, copies, merged rules, and style carrier.
-	res, err := HarnessSync(paths, "codex", p)
+	res, err := HarnessSync(paths, "cursor", p)
 	if err != nil {
 		t.Fatalf("HarnessSync: %v", err)
 	}
 	if len(res.Linked) != 2 || len(res.Written) != 3 || len(res.Style) == 0 {
 		t.Fatalf("unexpected sync result: %+v", res)
 	}
-	if !HarnessOptedIn(paths, "codex") {
-		t.Fatal("expected codex to be opted in after sync")
+	if !HarnessOptedIn(paths, "cursor") {
+		t.Fatal("expected cursor to be opted in after sync")
 	}
 
 	rulesData, err := os.ReadFile(filepath.Join(targetRoot, "RULES.md"))
@@ -200,12 +200,12 @@ file = "STYLE.md"
 	}
 
 	// Remove cleans unmodified copies, links, style carrier, and state, while keeping hand-edited file.
-	rmRes, err := HarnessRemove(paths, "codex")
+	rmRes, err := HarnessRemove(paths, "cursor")
 	if err != nil {
 		t.Fatalf("HarnessRemove: %v", err)
 	}
-	if HarnessOptedIn(paths, "codex") {
-		t.Fatal("expected codex opted out after remove")
+	if HarnessOptedIn(paths, "cursor") {
+		t.Fatal("expected cursor opted out after remove")
 	}
 	if !slices.Contains(rmRes.Edited, "agents/reviewer.md") {
 		t.Errorf("expected hand-edited agent reported in remove: %+v", rmRes)

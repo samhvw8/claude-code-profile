@@ -42,6 +42,9 @@ func followHarnessesExcept(paths *config.Paths, profileName string, skip []strin
 	if !slices.Contains(skip, "agy") {
 		followAgy(paths, profileName)
 	}
+	if !slices.Contains(skip, "codex") {
+		followCodex(paths, profileName)
+	}
 	followCustomHarnessesExcept(paths, profileName, skip)
 
 	active := harnessProfile(paths, profileName)

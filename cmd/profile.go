@@ -561,8 +561,11 @@ func runProfileRename(_ *cobra.Command, args []string) error {
 		for _, a := range all {
 			if a.Err != nil {
 				relinkCmd := fmt.Sprintf("ccp env %s --account %s --relink", newName, a.Name)
-				if profile.IsAgyAccountDir(a.Name, a.Dir) {
+				switch {
+				case profile.IsAgyAccountDir(a.Name, a.Dir):
 					relinkCmd = fmt.Sprintf("ccp run %s --account %s --relink -- agy", newName, a.Name)
+				case profile.IsCodexAccountDir(a.Dir):
+					relinkCmd = fmt.Sprintf("ccp run %s --account %s --relink -- codex", newName, a.Name)
 				}
 				fmt.Fprintf(os.Stderr, "Warning: account %s was not moved: %v; if it belongs to '%s', run '%s'\n", a.Name, a.Err, oldName, relinkCmd)
 			}
@@ -607,7 +610,7 @@ func runProfileDelete(_ *cobra.Command, args []string) error {
 			return fmt.Errorf("cannot delete active profile '%s'\n\nSwitch to another profile first: ccp use <other-profile>", profileName)
 		}
 	}
-	agyAccounts, err := refuseBoundAccounts(paths, profileName)
+	anyProfileAccounts, err := refuseBoundAccounts(paths, profileName)
 	if err != nil {
 		return err
 	}
@@ -633,13 +636,18 @@ func runProfileDelete(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to delete profile: %w", err)
 	}
 	fmt.Printf("Deleted profile: %s\n", profileName)
-	if len(agyAccounts) > 0 {
-		fmt.Printf("Note: agy account(s) %s defaulted to '%s'; they now run on the current profile (or the one named), and 'ccp run <profile> --account <name> --relink' sets a new default\n", strings.Join(agyAccounts, ", "), profileName)
+	for _, a := range anyProfileAccounts {
+		fmt.Printf("Note: %s account(s) %s defaulted to '%s'; they now run on the current profile (or the one named), and 'ccp run <profile> --account <name> --relink' sets a new default\n", a.harness, strings.Join(a.names, ", "), profileName)
 	}
 	return nil
 }
 
-func refuseBoundAccounts(paths *config.Paths, profileName string) ([]string, error) {
+type anyProfileAccountGroup struct {
+	harness string
+	names   []string
+}
+
+func refuseBoundAccounts(paths *config.Paths, profileName string) ([]anyProfileAccountGroup, error) {
 	all, err := profile.ListAccounts(paths)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list accounts: %w", err)
@@ -648,8 +656,11 @@ func refuseBoundAccounts(paths *config.Paths, profileName string) ([]string, err
 	for _, a := range all {
 		if a.Err != nil {
 			hint := fmt.Sprintf("ccp env <profile> --account %s --relink", a.Name)
-			if profile.IsAgyAccountDir(a.Name, a.Dir) {
+			switch {
+			case profile.IsAgyAccountDir(a.Name, a.Dir):
 				hint = fmt.Sprintf("ccp run <profile> --account %s --relink -- agy", a.Name)
+			case profile.IsCodexAccountDir(a.Dir):
+				hint = fmt.Sprintf("ccp run <profile> --account %s --relink -- codex", a.Name)
 			}
 			unreadable = append(unreadable, fmt.Sprintf("  %s: %v (%s)", a.Name, a.Err, hint))
 		}
@@ -662,17 +673,27 @@ func refuseBoundAccounts(paths *config.Paths, profileName string) ([]string, err
 	if err != nil {
 		return nil, fmt.Errorf("failed to list accounts: %w", err)
 	}
-	var agy []string
+	var agyNames, codexNames []string
 	var accounts []profile.Account
 	for _, a := range bound {
-		if a.Harness == profile.HarnessAgy {
-			agy = append(agy, a.Name)
-		} else {
+		switch a.Harness {
+		case profile.HarnessAgy:
+			agyNames = append(agyNames, a.Name)
+		case profile.HarnessCodex:
+			codexNames = append(codexNames, a.Name)
+		default:
 			accounts = append(accounts, a)
 		}
 	}
 	if len(accounts) == 0 {
-		return agy, nil
+		var groups []anyProfileAccountGroup
+		if len(agyNames) > 0 {
+			groups = append(groups, anyProfileAccountGroup{harness: profile.HarnessAgy, names: agyNames})
+		}
+		if len(codexNames) > 0 {
+			groups = append(groups, anyProfileAccountGroup{harness: profile.HarnessCodex, names: codexNames})
+		}
+		return groups, nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "cannot delete profile '%s': %d account(s) are linked to it\n\nRelink each one to another profile first (close its sessions):\n", profileName, len(accounts))

@@ -15,8 +15,8 @@ import (
 func accountUse(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	reset := func() {
-		accountUseProfile, accountUseClear = "", false
-		for _, f := range []string{"profile", "clear"} {
+		accountUseProfile, accountUseHarness, accountUseClear = "", profile.HarnessClaude, false
+		for _, f := range []string{"profile", "harness", "clear"} {
 			accountUseCmd.Flags().Lookup(f).Changed = false
 		}
 	}
@@ -222,5 +222,52 @@ func TestGlobalShim_Exec(t *testing.T) {
 	want := "ccp run --profile-rule -- " + filepath.Join(fakeBin, "claude") + " -c hi\n"
 	if string(got) != want {
 		t.Errorf("shim ran\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestAccountUse_AgyHarnessRuleAndShim(t *testing.T) {
+	paths := accountCmdEnv(t, "dev", "other")
+	if _, err := profile.CreateAgyAccount(paths, "g1", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accountUse(t, "g1", "--profile", "dev", "--harness", "agy"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := profile.LoadManifest(profile.ManifestPath(paths.ProfileDir("dev")))
+	if err != nil || m.AccountAgy != "g1" || m.Account != "" {
+		t.Fatalf("manifest = %+v (err=%v)", m, err)
+	}
+	shim := globalShimPathFor(paths, profile.HarnessAgy)
+	if got := readFile(t, shim); !strings.Contains(got, "command -v agy") || !strings.Contains(got, profileRuleFlag) {
+		t.Errorf("agy global shim:\n%s", got)
+	}
+
+	// Running 'ccp run dev -- agy' automatically picks g1 from account_agy.
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ra, err := parseRunArgs([]string{"dev", "--", "agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, release, err := prepareRunCmd(paths, ra)
+	if release != nil {
+		release()
+	}
+	if err != nil {
+		t.Fatalf("prepareRunCmd(dev -- agy): %v", err)
+	}
+	if !strings.Contains(strings.Join(cmd.Args, " "), "antigravity-cli-ccp-g1") {
+		t.Errorf("expected agy account g1 applied from account_agy, got args %v", cmd.Args)
+	}
+
+	if _, err := accountUse(t, "--clear", "--profile", "dev", "--harness", "agy"); err != nil {
+		t.Fatal(err)
+	}
+	m, _ = profile.LoadManifest(profile.ManifestPath(paths.ProfileDir("dev")))
+	if m.AccountAgy != "" {
+		t.Errorf("cleared account_agy = %q", m.AccountAgy)
 	}
 }

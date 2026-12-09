@@ -379,3 +379,30 @@ func TestHelpContract_AllowsOlderCLISubsetOfValueFlags(t *testing.T) {
 		t.Errorf("expected older pi help subset to pass, got %v", err)
 	}
 }
+
+func TestVerifyAgyHelpContract(t *testing.T) {
+	mainHelp := "Usage of agy:\n  --effort  Effort\n  --mode  Mode\n  --model  Model\n  --print  Print\n  --settings  Settings\n\nAvailable subcommands:\n  acp  ACP\n  plugin  Plugin\n  usage  Usage\n"
+	acpHelp := "Usage: agy acp [flags]\n\nFlags:\n  --app_data_dir  Data\n  --gemini_dir  Gemini\n"
+	if err := VerifyAgyHelpContract(mainHelp, acpHelp); err != nil {
+		t.Errorf("valid agy help failed: %v", err)
+	}
+	if err := VerifyAgyHelpContract(strings.ReplaceAll(mainHelp, "--settings", "--other"), acpHelp); err == nil {
+		t.Errorf("expected error when --settings missing")
+	}
+	if err := VerifyAgyHelpContract(mainHelp, strings.ReplaceAll(acpHelp, "--gemini_dir", "--other")); err == nil {
+		t.Errorf("expected error when --gemini_dir missing")
+	}
+}
+
+func TestVerifyCodexHelpContract(t *testing.T) {
+	codexHelp := "Codex CLI\n\nCommands:\n  exec  Run\n  login  Login\n  mcp  MCP\n  doctor  Doctor\n  debug  Debug\n\nOptions:\n  -c, --config <k=v>  Cfg\n  -m, --model <M>  Model\n  -p, --profile <P>  Profile\n"
+	if err := VerifyCodexHelpContract(codexHelp); err != nil {
+		t.Errorf("valid codex help failed: %v", err)
+	}
+	if err := VerifyCodexHelpContract(strings.ReplaceAll(codexHelp, "--profile", "--other")); err == nil {
+		t.Errorf("expected error when --profile missing")
+	}
+	if err := VerifyCodexHelpContract(strings.ReplaceAll(codexHelp, "  debug ", "  other ")); err == nil {
+		t.Errorf("expected error when debug subcmd missing")
+	}
+}

@@ -29,6 +29,8 @@ type Manifest struct {
 	Context          string              `toml:"context,omitempty" yaml:"context,omitempty"`
 	SettingsTemplate string              `toml:"settings-template,omitempty" yaml:"settings-template,omitempty"`
 	Account          string              `toml:"account,omitempty" yaml:"-"`
+	AccountAgy       string              `toml:"account_agy,omitempty" yaml:"-"`
+	AccountCodex     string              `toml:"account_codex,omitempty" yaml:"-"`
 	Created          time.Time           `toml:"created" yaml:"created"`
 	Hub              HubLinks            `toml:"hub" yaml:"hub"`
 	Hooks            []config.HookConfig `toml:"hooks,omitempty" yaml:"hooks,omitempty"`
@@ -43,6 +45,34 @@ type HubLinks struct {
 	Commands     []string `toml:"commands,omitempty" yaml:"commands,omitempty"`
 	OutputStyles []string `toml:"output-styles,omitempty" yaml:"output-styles,omitempty"`
 	Bundles      []string `toml:"bundles,omitempty" yaml:"bundles,omitempty"`
+}
+
+func (m *Manifest) AccountForHarness(harness string) string {
+	if m == nil {
+		return ""
+	}
+	switch DefaultHarness(harness) {
+	case HarnessAgy:
+		return m.AccountAgy
+	case HarnessCodex:
+		return m.AccountCodex
+	default:
+		return m.Account
+	}
+}
+
+func (m *Manifest) SetAccountForHarness(harness, rule string) {
+	if m == nil {
+		return
+	}
+	switch DefaultHarness(harness) {
+	case HarnessAgy:
+		m.AccountAgy = rule
+	case HarnessCodex:
+		m.AccountCodex = rule
+	default:
+		m.Account = rule
+	}
 }
 
 // NewManifest creates a new manifest with defaults.

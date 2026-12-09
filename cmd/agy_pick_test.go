@@ -11,13 +11,25 @@ import (
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
 
-// An agy pool is picked by least recent use, through the real usage reader,
-// and no usage read ever starts agy (the fake agy on PATH records any start).
-func TestRunPool_AgyPicksLeastRecentlyUsedWithoutRunningAgy(t *testing.T) {
+// An agy pool picks by live/cached 'agy usage --json' quota and falls back to
+// least recent use when usage is unavailable; a codex pool picks by LRU.
+func TestRunPool_AgyQuotaAndCodexLRU(t *testing.T) {
 	paths := accountCmdEnv(t, "a", "b")
 	bin := t.TempDir()
-	marker := filepath.Join(t.TempDir(), "agy-ran")
-	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\necho ran >> "+marker+"\n"), 0755); err != nil {
+	agyScript := `#!/bin/sh
+case "$*" in
+  *"antigravity-cli-ccp-g1 usage --json"*)
+    echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.10},{"window":"weekly","remaining_fraction":0.50}]}]}}}'
+    ;;
+  *"antigravity-cli-ccp-g2 usage --json"*)
+    echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.85},{"window":"weekly","remaining_fraction":0.90}]}]}}}'
+    ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(agyScript), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -25,22 +37,11 @@ func TestRunPool_AgyPicksLeastRecentlyUsedWithoutRunningAgy(t *testing.T) {
 	setupAgyAccount(t, paths, "g1", "a", "p", true)
 	setupAgyAccount(t, paths, "g2", "b", "p", true)
 	setupAgyAccount(t, paths, "g3", "b", "p", false)
-	now := time.Now()
-	if err := accountusage.Touch(paths.AccountDir("g1"), now.Add(-time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if err := accountusage.Touch(paths.AccountDir("g2"), now.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	// g2 has a usage read saved by an older ccp that would rank it last.
-	old := `{"last":{"fetched_at":"` + now.Format(time.RFC3339) + `","five_hour":{"utilization":99}}}`
-	if err := os.WriteFile(filepath.Join(paths.AccountDir("g2"), accountusage.UsageFile), []byte(old), 0600); err != nil {
-		t.Fatal(err)
-	}
+
 	home := filepath.Dir(paths.GlobalClaudeDir)
 	orig := newAccountUsageReader
 	newAccountUsageReader = func() (*accountusage.Reader, error) {
-		return &accountusage.Reader{Store: &fakeAccountStore{}, GOOS: "linux", Now: time.Now, FreshFor: accountusage.FreshFor, HomeDir: home}, nil
+		return &accountusage.Reader{Store: &fakeAccountStore{}, GOOS: "linux", Now: time.Now, FreshFor: accountusage.FreshFor, HomeDir: home, AgyTimeout: 2 * time.Second}, nil
 	}
 	t.Cleanup(func() { newAccountUsageReader = orig })
 
@@ -56,7 +57,43 @@ func TestRunPool_AgyPicksLeastRecentlyUsedWithoutRunningAgy(t *testing.T) {
 		!strings.Contains(joined, "/"+profile.AgyAppDataDirName("g2")) {
 		t.Errorf("args = %v", c.Args)
 	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("a usage read started agy")
+
+	// Codex pool picks by LRU and starts codex automatically.
+	for _, cx := range []struct {
+		name, prof string
+		used       time.Duration
+		loggedIn   bool
+	}{
+		{"cx1", "a", -time.Minute, true},
+		{"cx2", "b", -time.Hour, true},
+		{"cx3", "b", 0, false},
+	} {
+		dir, err := profile.CreateCodexAccount(paths, cx.name, cx.prof)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := profile.SetAccountPool(dir, "cpool"); err != nil {
+			t.Fatal(err)
+		}
+		if cx.loggedIn {
+			if err := os.WriteFile(profile.CodexTokenPath(paths, cx.name), []byte(`{"auth_mode":"apikey"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if cx.used != 0 {
+			if err := accountusage.Touch(dir, time.Now().Add(cx.used)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	c2, stderr2, err := prepRun(t, paths, "a", "--account", "auto:cpool")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr2, "every account of pool cpool is codex; starting codex") || !strings.Contains(stderr2, "ccp: account cx2 (pool cpool,") {
+		t.Errorf("codex pool pick stderr = %q", stderr2)
+	}
+	if filepath.Base(c2.Path) != "codex" {
+		t.Errorf("expected codex binary, got %v", c2.Path)
 	}
 }
