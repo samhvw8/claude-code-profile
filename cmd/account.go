@@ -1,99 +1,102 @@
 package cmd
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"text/tabwriter"
+	"time"
 
+	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
+	"github.com/samhvw8/claude-code-profile/internal/accountusage"
 	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/claude-code-profile/internal/migration"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
 
+const profileRuleFlag = "--profile-rule"
+
 var (
-	accountListJSON   bool
-	accountAddHarness string
-	accountAddPool    string
-	accountPoolClear  bool
+	accountListJSON    bool
+	accountAddHarness  string
+	accountAddPool     string
+	accountPoolClear   bool
+	accountRemoveForce bool
+	accountRemoveAll   bool
+	accountTokenClear  bool
+	accountUseProfile  string
+	accountUseClear    bool
+
+	newAccountUsageReader    = func() (*accountusage.Reader, error) { return accountusage.NewReader(Version) }
+	accountRemoveGOOS        = func() string { return runtime.GOOS }
+	newRemoveCredentialStore = migration.NewCredentialStore
+	newRemoveAgyStore        = func() migration.CredentialStore { return migration.FileStore{} }
+	stdinIsTerminal          = func() bool { return term.IsTerminal(os.Stdin.Fd()) }
 )
 
 var accountCmd = &cobra.Command{
 	Use:     "account",
 	Aliases: []string{"accounts", "acc"},
 	Short:   "Manage accounts (logins a profile runs under)",
-	Long: `An account is a folder, ~/.ccp/accounts/<name>/, that runs one profile under
-its own login. For Claude Code accounts, skills, settings and history link to
-the profile; only the login differs. For agy accounts (--harness agy), agy uses
-file-based token storage in ~/.gemini/antigravity-cli-ccp-<name>/.
-
-  ccp account                                    # list accounts with plan usage
-  ccp account add ca1 companyA                   # create a Claude account
-  ccp account add agy1 companyA --harness agy    # create an agy account
-  ccp run --account ca1                          # start Claude on it; type /login once
-  ccp run --account agy1                         # start agy on it; sign in once
-  ccp run companyA --account auto                # the account with the most limit left
-  ccp account pool ca1 company                   # put ca1 in pool "company"
-  ccp run --account auto:company                 # freest account of the pool, any profile
-  ccp account use auto --profile companyA        # plain claude on companyA: its freest account
-  eval "$(ccp env --account ca2)"                # this terminal only (Claude only)
-  ccp account remove ca1                         # log ca1 out (delete only its login)
-  ccp account remove ca1 --all                   # delete login, account folder and agy data
-
-With no subcommand, ccp account lists the accounts.`,
-	Args: cobra.NoArgs,
-	RunE: runAccountList,
+	Long:    `Manage per-account credential folders (~/.ccp/accounts/<name>/) for Claude and agy. With no subcommand, lists accounts.`,
+	Args:    cobra.NoArgs,
+	RunE:    runAccountList,
 }
 
 var accountListCmd = &cobra.Command{
 	Use:     "list",
 	Aliases: []string{"ls"},
 	Short:   "List accounts with their harness, profile, pool, login and plan usage",
-	Long: `List every account with its harness (claude/agy), profile, pool, email, 5-hour and
-weekly plan usage, model-scoped weeks, the age of the usage read and when ccp
-last started it. Usage is read at most every 5 minutes per account.`,
-	Args: cobra.NoArgs,
-	RunE: runAccountList,
+	Args:    cobra.NoArgs,
+	RunE:    runAccountList,
 }
 
 var accountAddCmd = &cobra.Command{
 	Use:   "add <name> [<profile>]",
 	Short: "Create an account for a profile (default: the current profile)",
-	Long: `Create the account folder ~/.ccp/accounts/<name>/ for a profile.
-
-With --harness claude (default), it links every profile entry except the Claude
-login, so it starts logged out: run 'ccp run --account <name>' and type /login
-in Claude Code once.
-
-With --harness agy, it creates ~/.gemini/antigravity-cli-ccp-<name>/ with merged
-settings and no symlinks: run 'ccp run --account <name>' to sign in once.
-
-The profile defaults to the current one (CLAUDE_CONFIG_DIR, else ~/.claude).
-An account that already exists is refused; move it to another profile with
---relink.
-
---pool puts the new account in a pool for 'ccp run --account auto:<pool>':
-  ccp account add ca3 companyA --pool company`,
-	Args: cobra.RangeArgs(1, 2),
-	RunE: runAccountAdd,
+	Long:  `Create ~/.ccp/accounts/<name>/ for a profile (--harness claude or agy, optional --pool).`,
+	Args:  cobra.RangeArgs(1, 2),
+	RunE:  runAccountAdd,
 }
 
 var accountPoolCmd = &cobra.Command{
 	Use:   "pool <name> (<pool>|--clear)",
 	Short: "Put an account in a pool, or take it out",
-	Long: `Set the pool of an existing account, or clear it with --clear. Only the pool
-in ~/.ccp/accounts/<name>/.ccp-account.toml changes.
+	Long:  `Set or clear the pool of an account for 'ccp run --account auto:<pool>'.`,
+	Args:  cobra.RangeArgs(1, 2),
+	RunE:  runAccountPool,
+}
 
-'ccp run --account auto:<pool>' picks the pool's account with the most plan
-limit left, whatever profile it is linked to. A Claude account linked to
-another profile is relinked to the requested one, but only while no Claude
-Code session runs on it. An account is in at most one pool.
+var accountRemoveCmd = &cobra.Command{
+	Use:     "remove <name>",
+	Aliases: []string{"rm"},
+	Short:   "Delete an account's login, or with --all the whole account",
+	Long:    `Delete an account's stored login, or with --all remove its folder and agy data directory too.`,
+	Args:    cobra.ExactArgs(1),
+	RunE:    runAccountRemove,
+}
 
-  ccp account pool ca1 company     # ca1 joins pool "company"
-  ccp account pool ca1 --clear     # ca1 leaves its pool`,
-	Args: cobra.RangeArgs(1, 2),
-	RunE: runAccountPool,
+var accountTokenCmd = &cobra.Command{
+	Use:   "token <name> [--clear]",
+	Short: "Store a 'claude setup-token' token to run a Claude account on other profiles",
+	Long:  `Store or clear a setup-token for running a Claude account on unlinked profiles (read via stdin/prompt).`,
+	Args:  cobra.ExactArgs(1),
+	RunE:  runAccountToken,
+}
+
+var accountUseCmd = &cobra.Command{
+	Use:   "use [<name>|auto|auto:<pool>]",
+	Short: "Set the account plain claude runs on wherever a profile loads",
+	Long:  `Bind an account rule (<name>, auto, auto:<pool>) to a profile in profile.toml and update ~/.ccp/bin/claude.`,
+	Args:  cobra.MaximumNArgs(1),
+	RunE:  runAccountUse,
 }
 
 func init() {
@@ -101,7 +104,12 @@ func init() {
 	accountAddCmd.Flags().StringVar(&accountAddHarness, "harness", profile.HarnessClaude, "Account harness: claude or agy")
 	accountAddCmd.Flags().StringVar(&accountAddPool, "pool", "", "Put the account in a pool (for --account auto:<pool>)")
 	accountPoolCmd.Flags().BoolVar(&accountPoolClear, "clear", false, "Take the account out of its pool")
-	accountCmd.AddCommand(accountListCmd, accountAddCmd, accountPoolCmd, accountRemoveCmd)
+	accountRemoveCmd.Flags().BoolVarP(&accountRemoveForce, "force", "f", false, "Skip confirmation prompt")
+	accountRemoveCmd.Flags().BoolVar(&accountRemoveAll, "all", false, "Also delete the account folder and, for agy, its data directory")
+	accountTokenCmd.Flags().BoolVar(&accountTokenClear, "clear", false, "Delete the account's token")
+	accountUseCmd.Flags().StringVar(&accountUseProfile, "profile", "", "Profile to bind (default: the current one)")
+	accountUseCmd.Flags().BoolVar(&accountUseClear, "clear", false, "Remove the profile's account rule")
+	accountCmd.AddCommand(accountListCmd, accountAddCmd, accountPoolCmd, accountRemoveCmd, accountTokenCmd, accountUseCmd)
 	rootCmd.AddCommand(accountCmd)
 }
 
@@ -128,15 +136,11 @@ func runAccountPool(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	paths, err := config.ResolvePaths()
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
 	}
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
-	}
-	dir := paths.AccountDir(name)
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(paths.AccountDir(name)); errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("account %q does not exist; add it with 'ccp account add %s'", name, name)
 	}
 	if err := setPoolLocked(paths, name, pool); err != nil {
@@ -150,14 +154,11 @@ func runAccountPool(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runAccountList(cmd *cobra.Command, args []string) error {
+func runAccountList(cmd *cobra.Command, _ []string) error {
 	cmd.SilenceUsage = true
-	paths, err := config.ResolvePaths()
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
-	}
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
 	}
 	accounts, err := profile.ListAccounts(paths)
 	if err != nil {
@@ -169,9 +170,7 @@ func runAccountList(cmd *cobra.Command, args []string) error {
 		if out == nil {
 			out = []accountStatusJSON{}
 		}
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(out)
+		return encodeJSONStdout(out)
 	}
 	otherLogins := readOtherLogins(paths)
 	if len(accounts) == 0 {
@@ -207,12 +206,9 @@ func runAccountAdd(cmd *cobra.Command, args []string) error {
 			return err
 		}
 	}
-	paths, err := config.ResolvePaths()
+	paths, mgr, err := requireProfileManager()
 	if err != nil {
 		return err
-	}
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
 	}
 	if _, err := os.Stat(paths.AccountDir(name)); err == nil {
 		bound, _ := profile.AccountProfile(paths.AccountDir(name))
@@ -221,16 +217,13 @@ func runAccountAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	mgr := profile.NewManager(paths)
-	profileName := ""
+	var profileName string
 	if len(args) == 2 {
 		profileName = args[1]
 		if !mgr.Exists(profileName) {
 			return fmt.Errorf("profile not found: %s", profileName)
 		}
 	} else {
-		// No ~/.claude and no CLAUDE_CONFIG_DIR is an error from GetCurrent;
-		// either way the fix is to name the profile.
 		p, err := mgr.GetCurrent()
 		if err != nil || p == nil {
 			return fmt.Errorf("no current profile; name one: ccp account add %s <profile>", name)
@@ -248,8 +241,7 @@ func runAccountAdd(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Printf("Account %s (agy) created for profile %s: %s\n", name, profileName, dir)
 		printNewAccountPool()
-		fmt.Println("Sign in once with:")
-		fmt.Printf("  ccp run --account %s\n", name)
+		fmt.Printf("Sign in once with:\n  ccp run --account %s\n", name)
 		return nil
 	}
 
@@ -265,13 +257,10 @@ func runAccountAdd(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Printf("Account %s created for profile %s: %s\n", name, profileName, dir)
 	printNewAccountPool()
-	fmt.Println("Log in once:")
-	fmt.Printf("  ccp run --account %s        # type /login in Claude Code\n", name)
+	fmt.Printf("Log in once:\n  ccp run --account %s        # type /login in Claude Code\n", name)
 	return nil
 }
 
-// setNewAccountPool records --pool on a just-created account (the name was
-// validated before the folder was created).
 func setNewAccountPool(dir string) error {
 	if accountAddPool == "" {
 		return nil
@@ -282,10 +271,667 @@ func setNewAccountPool(dir string) error {
 	return nil
 }
 
-// printNewAccountPool names the pool of a just-created account, after the
-// line that says it was created.
 func printNewAccountPool() {
 	if accountAddPool != "" {
 		fmt.Printf("In pool %s (ccp run --account auto:%s)\n", accountAddPool, accountAddPool)
 	}
+}
+
+type accountRemoveJSON struct {
+	Name    string   `json:"name"`
+	Harness string   `json:"harness"`
+	Mode    string   `json:"mode"`
+	Removed []string `json:"removed"`
+}
+
+func runAccountRemove(cmd *cobra.Command, args []string) error {
+	cmd.SilenceUsage = true
+	name := args[0]
+	if err := profile.ValidateAccountName(name); err != nil {
+		return err
+	}
+	if accountListJSON && !accountRemoveForce {
+		return fmt.Errorf("--json requires --force")
+	}
+	paths, err := requireInitPaths()
+	if err != nil {
+		return err
+	}
+	accountDir, err := filepath.Abs(paths.AccountDir(name))
+	if err != nil {
+		return err
+	}
+	info, err := os.Lstat(accountDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("account %q does not exist; list accounts with 'ccp account'", name)
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("account folder %s is a symlink; ccp does not remove through a link: delete the link and its target yourself", accountDir)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("account path %s is not a directory", accountDir)
+	}
+
+	harness := profile.HarnessClaude
+	if profile.IsAgyAccountDir(name, accountDir) || agyAccountWithoutBinding(name, accountDir) {
+		harness = profile.HarnessAgy
+	}
+	goos := accountRemoveGOOS()
+	var claudeLoginKey, agyDataDir, agyTokenPath, loginLabel, claudeCredFile string
+	var tokenKeyName, tokenLabel, pairRoot string
+	var tokenRecorded bool
+	var pairDirs []string
+
+	if harness == profile.HarnessAgy {
+		if agyDataDir, err = profile.AgyAccountDataDir(name); err != nil {
+			return err
+		}
+		if agyTokenPath, err = profile.AgyTokenPath(name); err != nil {
+			return err
+		}
+		loginLabel = agyTokenPath
+	} else {
+		claudeLoginKey = migration.LoginKey(goos, accountDir)
+		loginLabel = migration.LoginLocation(goos, accountDir)
+		if f := filepath.Join(accountDir, ".credentials.json"); f != claudeLoginKey {
+			if _, err := os.Lstat(f); err == nil {
+				claudeCredFile = f
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		tokenKeyName, tokenLabel = tokenKey(goos, accountDir, name), tokenLocation(goos, accountDir, name)
+		tokenRecorded = profile.AccountTokenCreated(accountDir) != ""
+		if pairDirs, err = profile.TokenRunDirs(paths, name); err != nil {
+			return err
+		}
+		pairRoot = filepath.Join(paths.TokenRunsDir(), name)
+	}
+
+	if !accountRemoveForce {
+		if err := checkAccountNotBusy(harness, name, accountDir, agyDataDir, pairDirs); err != nil {
+			return err
+		}
+		if !stdinIsTerminal() {
+			return fmt.Errorf("refusing to remove account %q without a terminal; pass --force to skip confirmation", name)
+		}
+		if !accountRemoveAll {
+			fmt.Printf("Will remove login for account %q (%s):\n  Login:    %s\n", name, harness, loginLabel)
+			if claudeCredFile != "" {
+				fmt.Printf("  Login:    %s\n", claudeCredFile)
+			}
+			if tokenRecorded {
+				fmt.Printf("  Token:    %s\n", tokenLabel)
+			}
+		} else {
+			fmt.Printf("Will remove account %q (%s):\n  Login:    %s\n", name, harness, loginLabel)
+			if harness == profile.HarnessAgy {
+				fmt.Printf("  Folder:   %s\n  Data dir: %s (agy conversations and settings)\n", accountDir, agyDataDir)
+			} else {
+				if tokenRecorded {
+					fmt.Printf("  Token:    %s\n", tokenLabel)
+				}
+				fmt.Printf("  Folder:   %s (with the state only this account has, such as MCP servers added on it)\n", accountDir)
+				if len(pairDirs) > 0 {
+					fmt.Printf("  Token-run folders: %s\n", pairRoot)
+				}
+			}
+		}
+		ok, err := confirmPrompt("Remove? [y/N]: ")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			fmt.Println("Cancelled")
+			return nil
+		}
+	}
+
+	release, err := lockForLink(accountDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if harness == profile.HarnessClaude {
+		if pairDirs, err = profile.TokenRunDirs(paths, name); err != nil {
+			return err
+		}
+	}
+	if err := checkAccountNotBusy(harness, name, accountDir, agyDataDir, pairDirs); err != nil {
+		return err
+	}
+
+	removed := []string{}
+	if harness == profile.HarnessAgy {
+		_, statErr := os.Lstat(agyTokenPath)
+		existed := statErr == nil
+		warn, delErr := newRemoveAgyStore().Delete(agyTokenPath, "")
+		if delErr != nil {
+			return fmt.Errorf("remove login %s: %w", agyTokenPath, delErr)
+		}
+		if warn != "" {
+			fmt.Fprintf(os.Stderr, "Warning: %s\n", warn)
+		}
+		if existed {
+			removed = append(removed, agyTokenPath)
+		}
+	} else {
+		store, storeErr := newRemoveCredentialStore(goos)
+		if storeErr != nil {
+			return storeErr
+		}
+		_, acct, found, getErr := store.Get(claudeLoginKey)
+		if getErr != nil {
+			return fmt.Errorf("read login %s: %w", loginLabel, getErr)
+		}
+		if found {
+			warn, delErr := store.Delete(claudeLoginKey, acct)
+			if delErr != nil {
+				return fmt.Errorf("remove login %s: %w", loginLabel, delErr)
+			}
+			if warn != "" {
+				fmt.Fprintf(os.Stderr, "Warning: %s\n", warn)
+			}
+			removed = append(removed, claudeLoginKey)
+		}
+		if claudeCredFile != "" {
+			if err := os.Remove(claudeCredFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("remove login %s: %w", claudeCredFile, err)
+			}
+			removed = append(removed, claudeCredFile)
+		}
+		tokenStore := newTokenStore(goos)
+		tokenExisted := false
+		if goos == "darwin" {
+			if inspector, ok := tokenStore.(interface {
+				Exists(service, acct string) (bool, error)
+			}); ok {
+				if tokenExisted, err = inspector.Exists(tokenKeyName, tokenKeychainAcct); err != nil {
+					return fmt.Errorf("check token %s: %w", tokenLabel, err)
+				}
+			} else {
+				tokenExisted = tokenRecorded
+			}
+		} else if _, statErr := os.Lstat(tokenKeyName); statErr == nil {
+			tokenExisted = true
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return fmt.Errorf("check token %s: %w", tokenLabel, statErr)
+		}
+		warn, delErr := tokenStore.Delete(tokenKeyName, tokenKeychainAcct)
+		if delErr != nil {
+			return fmt.Errorf("remove token %s: %w", tokenLabel, delErr)
+		}
+		if warn != "" {
+			fmt.Fprintf(os.Stderr, "Warning: %s\n", warn)
+		}
+		if tokenExisted {
+			removed = append(removed, tokenKeyName)
+		}
+		if tokenRecorded && !accountRemoveAll {
+			if err := profile.SetAccountTokenCreated(accountDir, ""); err != nil {
+				return fmt.Errorf("clear token_created of account %s: %w", name, err)
+			}
+		}
+	}
+
+	mode := "creds-only"
+	if accountRemoveAll {
+		mode = "all"
+		if harness == profile.HarnessAgy {
+			_, dStatErr := os.Stat(agyDataDir)
+			if err := os.RemoveAll(agyDataDir); err != nil {
+				return fmt.Errorf("remove agy data dir %s: %w (the account folder is kept; run the command again)", agyDataDir, err)
+			}
+			if dStatErr == nil {
+				removed = append(removed, agyDataDir)
+			}
+			if sp, err := profile.AgySessionSettingsPath(paths, name); err == nil {
+				if err := os.Remove(sp); err == nil {
+					removed = append(removed, sp)
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("remove %s: %w (the account folder is kept; run the command again)", sp, err)
+				}
+			}
+		} else if err := removeTokenRuns(goos, pairRoot, pairDirs, &removed); err != nil {
+			return err
+		}
+		if err := os.RemoveAll(accountDir); err != nil {
+			return fmt.Errorf("remove account folder %s: %w", accountDir, err)
+		}
+		removed = append(removed, accountDir)
+	} else if err := os.Remove(filepath.Join(accountDir, accountusage.UsageFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove saved usage of account %s: %w", name, err)
+	}
+
+	if accountListJSON {
+		return encodeJSONStdout(accountRemoveJSON{Name: name, Harness: harness, Mode: mode, Removed: removed})
+	}
+	if !accountRemoveAll {
+		if len(removed) == 0 {
+			fmt.Printf("No login found for account %s (%s); nothing removed\n", name, harness)
+		} else {
+			fmt.Printf("Removed login for account %s (%s)\n", name, harness)
+		}
+		return nil
+	}
+	fmt.Printf("Removed account %s (%s)\n", name, harness)
+	return nil
+}
+
+func runAccountToken(cmd *cobra.Command, args []string) error {
+	cmd.SilenceUsage = true
+	name := args[0]
+	if err := profile.ValidateAccountName(name); err != nil {
+		return err
+	}
+	paths, err := requireInitPaths()
+	if err != nil {
+		return err
+	}
+	dir, err := filepath.Abs(paths.AccountDir(name))
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("account %q does not exist; add it with 'ccp account add %s'", name, name)
+	}
+	a := profile.ReadAccount(paths, name)
+	if a.Err != nil {
+		return a.Err
+	}
+	if a.Harness != profile.HarnessClaude {
+		return fmt.Errorf("account %q uses harness %s; tokens are for Claude accounts only (agy accounts already run on any profile)", name, a.Harness)
+	}
+	goos := tokenGOOS()
+	key := tokenKey(goos, dir, name)
+	if err := checkNotSymlink(goos, key); err != nil {
+		return err
+	}
+	store := newTokenStore(goos)
+
+	if accountTokenClear {
+		release, err := lockForLink(dir)
+		if err != nil {
+			return err
+		}
+		defer release()
+		if err := checkNotSymlink(goos, key); err != nil {
+			return err
+		}
+		if _, err := store.Delete(key, tokenKeychainAcct); err != nil {
+			return fmt.Errorf("delete token of account %s (%s): %w", name, tokenLocation(goos, dir, name), err)
+		}
+		if err := profile.SetAccountTokenCreated(dir, ""); err != nil {
+			return err
+		}
+		fmt.Printf("Deleted the token of account %s\n", name)
+		return nil
+	}
+
+	fmt.Fprintln(os.Stderr, "Create the token with 'claude setup-token' while the browser is signed in to the claude.ai account of "+name+"; ccp cannot check which account it belongs to.")
+	var raw []byte
+	if stdinIsTerminal() {
+		raw, err = readTokenPrompt()
+	} else {
+		raw, err = io.ReadAll(io.LimitReader(tokenStdin(), maxTokenInput))
+	}
+	if err != nil {
+		return fmt.Errorf("read token: %w", err)
+	}
+	tok, err := validToken(raw)
+	if err != nil {
+		return err
+	}
+	release, err := lockForLink(dir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if err := checkNotSymlink(goos, key); err != nil {
+		return err
+	}
+	if err := store.Set(key, tokenKeychainAcct, []byte(tok)); err != nil {
+		return fmt.Errorf("store token of account %s (%s): %w", name, tokenLocation(goos, dir, name), err)
+	}
+	day := profile.TokenDay(tokenNow())
+	if err := profile.SetAccountTokenCreated(dir, day); err != nil {
+		if _, delErr := store.Delete(key, tokenKeychainAcct); delErr != nil {
+			return errors.Join(err, fmt.Errorf("the token stays in %s: %w", tokenLocation(goos, dir, name), delErr))
+		}
+		return err
+	}
+	exp, _ := profile.TokenExpiry(day)
+	fmt.Printf("Stored the token of account %s (%s, expires %s); 'ccp run <profile> --account %s' now runs it on profiles it is not linked to\n", name, tokenLocation(goos, dir, name), profile.TokenDay(exp), name)
+	return nil
+}
+
+func runAccountUse(cmd *cobra.Command, args []string) error {
+	if accountUseClear && len(args) == 1 {
+		return fmt.Errorf("give a rule or --clear, not both")
+	}
+	cmd.SilenceUsage = true
+	paths, mgr, err := requireProfileManager()
+	if err != nil {
+		return err
+	}
+	name := accountUseProfile
+	if name == "" {
+		p, err := mgr.GetCurrent()
+		if err != nil || p == nil {
+			return fmt.Errorf("no current profile; name one with --profile <name>")
+		}
+		name = p.Name
+	}
+	if err := profile.ValidateProfileName(name); err != nil {
+		return err
+	}
+	p, err := mgr.Get(name)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return fmt.Errorf("profile not found: %s", name)
+	}
+	switch {
+	case len(args) == 0 && !accountUseClear:
+		if p.Manifest.Account == "" {
+			fmt.Printf("Profile %s has no account rule; plain claude runs on the profile\n", name)
+		} else {
+			fmt.Printf("Profile %s: account rule %s\n", name, p.Manifest.Account)
+		}
+		return nil
+	case accountUseClear:
+		p.Manifest.Account = ""
+	default:
+		if err := validateAccountRule(paths, name, args[0]); err != nil {
+			return err
+		}
+		p.Manifest.Account = args[0]
+	}
+	if err := p.Manifest.Save(profile.ManifestPath(p.Path)); err != nil {
+		return err
+	}
+	if accountUseClear {
+		fmt.Printf("Profile %s has no account rule; plain claude runs on the profile\n", name)
+		return nil
+	}
+	fmt.Printf("Profile %s: account rule %s\n", name, p.Manifest.Account)
+	return ensureGlobalShim(paths)
+}
+
+func validateAccountRule(paths *config.Paths, profileName, rule string) error {
+	isAuto, _, err := profile.ParseAutoAccount(rule)
+	if err != nil {
+		return err
+	}
+	if isAuto {
+		return nil
+	}
+	if err := profile.ValidateAccountName(rule); err != nil {
+		return err
+	}
+	bound, harness, err := profile.AccountInfo(paths.AccountDir(rule))
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("account %q does not exist; add it with 'ccp account add %s %s'", rule, rule, profileName)
+	}
+	if err != nil {
+		return err
+	}
+	if harness != profile.HarnessClaude {
+		return fmt.Errorf("account %q is an %s account; the rule names the Claude login plain claude runs on", rule, harness)
+	}
+	if bound != profileName {
+		return fmt.Errorf("account %q is linked to profile %q, not %q; put it in a pool and use auto:<pool>, or relink it with 'ccp run %s --account %s --relink'", rule, bound, profileName, profileName, rule)
+	}
+	return nil
+}
+
+func applyProfileRule(paths *config.Paths, ra runArgs) (_ runArgs, plain bool) {
+	if currentAccountDir(paths) != "" {
+		ra.account, ra.accountSet, ra.orProfile, ra.plainFallback = profile.AutoAccount, true, true, true
+		return ra, false
+	}
+	if _, _, ok := currentTokenRunDir(paths); ok {
+		ra.account, ra.accountSet, ra.orProfile, ra.plainFallback = profile.AutoAccount, true, true, true
+		return ra, false
+	}
+	p, err := profile.NewManager(paths).GetCurrent()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "ccp: cannot read the current profile (%v); running without an account\n", err)
+		return ra, true
+	}
+	if p == nil || p.Manifest.Account == "" {
+		return ra, true
+	}
+	rule := p.Manifest.Account
+	if err := validateAccountRule(paths, p.Name, rule); err != nil {
+		fmt.Fprintf(os.Stderr, "ccp: account rule of profile %s: %v; running without an account\n", p.Name, err)
+		return ra, true
+	}
+	ra.profile, ra.account, ra.accountSet = p.Name, rule, true
+	if isAuto, _, _ := profile.ParseAutoAccount(rule); isAuto {
+		ra.orProfile, ra.plainFallback = true, true
+	}
+	return ra, false
+}
+
+func plainCmd(command []string) *exec.Cmd {
+	c := exec.Command(command[0], command[1:]...)
+	c.Env = os.Environ()
+	return c
+}
+
+func globalShimPath(paths *config.Paths) string {
+	return filepath.Join(paths.CcpDir, "bin", "claude")
+}
+
+func ensureGlobalShim(paths *config.Paths) error {
+	shim, want := globalShimPath(paths), globalShimScript()
+	if cur, err := os.ReadFile(shim); err != nil || string(cur) != want {
+		if err := os.MkdirAll(filepath.Dir(shim), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(shim, []byte(want), 0o755); err != nil {
+			return err
+		}
+		if err := os.Chmod(shim, 0o755); err != nil {
+			return err
+		}
+		fmt.Printf("Wrote %s: plain claude follows the loaded profile's account rule\n", shim)
+	}
+	if found, err := exec.LookPath("claude"); err == nil && filepath.Clean(found) == filepath.Clean(shim) {
+		return nil
+	}
+	dir := filepath.Dir(shim)
+	fmt.Printf("Put %s first on PATH so plain claude uses the shim, for example in your global mise config:\n  [env]\n  _.path = [%q]\n", dir, dir)
+	return nil
+}
+
+func printAccountRules(paths *config.Paths) {
+	profiles, err := profile.NewManager(paths).List()
+	if err != nil {
+		return
+	}
+	var rows [][2]string
+	w := len("PROFILE")
+	for _, p := range profiles {
+		if p.Manifest.Account != "" {
+			rows = append(rows, [2]string{p.Name, p.Manifest.Account})
+			w = max(w, len(p.Name))
+		}
+	}
+	if len(rows) == 0 {
+		return
+	}
+	fmt.Println("--- Account rules (ccp account use) ---")
+	fmt.Printf("  %-*s  %s\n", w, "PROFILE", "RULE")
+	for _, r := range rows {
+		fmt.Printf("  %-*s  %s\n", w, r[0], r[1])
+	}
+	fmt.Println()
+}
+
+func readAccountStatuses(paths *config.Paths) []accountusage.Status {
+	accounts, err := profile.ListAccounts(paths)
+	if err != nil || len(accounts) == 0 {
+		return nil
+	}
+	reader, err := newAccountUsageReader()
+	if err != nil {
+		out := make([]accountusage.Status, len(accounts))
+		for i, a := range accounts {
+			out[i] = accountusage.Status{Name: a.Name, Profile: a.Profile, Harness: a.Harness, Dir: a.Dir, Pool: a.Pool, Note: err.Error()}
+		}
+		return out
+	}
+	return reader.Read(accounts)
+}
+
+func readOtherLogins(paths *config.Paths) []accountusage.OtherLogin {
+	reader, err := newAccountUsageReader()
+	if err != nil {
+		return nil
+	}
+	return reader.ReadOtherLogins(paths)
+}
+
+func percent(w *accountusage.Window, now time.Time) string {
+	if v, ok := w.At(now); ok {
+		return fmt.Sprintf("%.0f%%", v)
+	}
+	return "-"
+}
+
+func printAccounts(statuses []accountusage.Status) {
+	now := time.Now()
+	fmt.Println("--- Accounts ---")
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "  ACCOUNT\tHARNESS\tPROFILE\tPOOL\tEMAIL\t5H\t7D\tMODEL WEEK\tAS OF\tLAST USED\tTOKEN")
+	for _, s := range statuses {
+		harness := profile.DefaultHarness(s.Harness)
+		prof, email, five, week, scoped, asOf, last := s.Profile, s.Email, "-", "-", "-", "-", "never"
+		if prof == "" {
+			prof = "?"
+		}
+		pool := s.Pool
+		if pool == "" {
+			pool = "-"
+		}
+		if email == "" {
+			email = "-"
+		}
+		if !s.LoggedIn {
+			email = "(not logged in)"
+		}
+		if s.Usage != nil {
+			five, week = percent(s.Usage.FiveHour, now), percent(s.Usage.SevenDay, now)
+			var parts []string
+			for _, sc := range s.Usage.Scoped {
+				parts = append(parts, sc.Name+" "+percent(&sc.Window, now))
+			}
+			if len(parts) > 0 {
+				scoped = strings.Join(parts, ", ")
+			}
+			asOf = accountusage.Ago(now, s.Usage.FetchedAt)
+		}
+		if !s.LastUsed.IsZero() {
+			last = accountusage.Ago(now, s.LastUsed)
+		}
+		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, harness, prof, pool, email, five, week, scoped, asOf, last, tokenState(accountTokenCreated(s.Dir), now))
+	}
+	w.Flush()
+	agy := false
+	for _, s := range statuses {
+		if profile.DefaultHarness(s.Harness) == profile.HarnessAgy {
+			agy = agy || s.LoggedIn
+			continue
+		}
+		if s.LoggedIn && s.Note != "" {
+			fmt.Printf("  %s: %s\n", s.Name, s.Note)
+		}
+	}
+	if agy {
+		fmt.Printf("  agy accounts: %s\n", accountusage.NoAgyUsage)
+	}
+	fmt.Println()
+}
+
+func printOtherLogins(others []accountusage.OtherLogin) {
+	now := time.Now()
+	fmt.Println("--- Other logins (not accounts) ---")
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "  KIND\tWHERE\tEMAIL\t5H\t7D\tAS OF")
+	hasClaudeProfile := false
+	for _, o := range others {
+		email, five, week, asOf := o.Email, "-", "-", "-"
+		if email == "" {
+			email = "-"
+		}
+		if o.Usage != nil {
+			five, week = percent(o.Usage.FiveHour, now), percent(o.Usage.SevenDay, now)
+			asOf = accountusage.Ago(now, o.Usage.FetchedAt)
+		}
+		if o.Kind == accountusage.OtherKindClaudeProfile {
+			hasClaudeProfile = true
+		}
+		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\n", o.Kind, o.Where, email, five, week, asOf)
+	}
+	w.Flush()
+	for _, o := range others {
+		if o.Note != "" {
+			fmt.Printf("  %s (%s): %s\n", o.Kind, o.Where, o.Note)
+		}
+	}
+	if hasClaudeProfile {
+		fmt.Println("\n  ccp migrate --accounts --dry-run previews moving profile logins into accounts (it moves every profile, including the global login)")
+	}
+	fmt.Println()
+}
+
+type accountStatusJSON struct {
+	Name         string   `json:"name"`
+	Harness      string   `json:"harness"`
+	Profile      string   `json:"profile"`
+	Pool         string   `json:"pool,omitempty"`
+	Email        string   `json:"email,omitempty"`
+	LoggedIn     bool     `json:"logged_in"`
+	Subscription string   `json:"subscription,omitempty"`
+	FiveHour     *float64 `json:"five_hour_percent,omitempty"`
+	SevenDay     *float64 `json:"seven_day_percent,omitempty"`
+	AsOf         string   `json:"usage_as_of,omitempty"`
+	LastUsed     string   `json:"last_used,omitempty"`
+	Token        string   `json:"token,omitempty"`
+	Note         string   `json:"note,omitempty"`
+}
+
+func accountTokenCreated(dir string) string {
+	return profile.ReadAccountDir(dir).TokenCreated
+}
+
+func accountJSON(statuses []accountusage.Status) []accountStatusJSON {
+	now := time.Now()
+	out := make([]accountStatusJSON, len(statuses))
+	for i, s := range statuses {
+		j := accountStatusJSON{Name: s.Name, Harness: profile.DefaultHarness(s.Harness), Profile: s.Profile, Pool: s.Pool, Email: s.Email, LoggedIn: s.LoggedIn, Subscription: s.SubscriptionStatus, Note: s.Note}
+		if s.Usage != nil {
+			if v, ok := s.Usage.FiveHour.At(now); ok {
+				j.FiveHour = &v
+			}
+			if v, ok := s.Usage.SevenDay.At(now); ok {
+				j.SevenDay = &v
+			}
+			j.AsOf = s.Usage.FetchedAt.Format(time.RFC3339)
+		}
+		if !s.LastUsed.IsZero() {
+			j.LastUsed = s.LastUsed.Format(time.RFC3339)
+		}
+		if st := tokenState(accountTokenCreated(s.Dir), now); st != "-" {
+			j.Token = st
+		}
+		out[i] = j
+	}
+	return out
 }

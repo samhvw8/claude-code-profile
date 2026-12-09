@@ -105,11 +105,11 @@ func TestParseItemRef(t *testing.T) {
 		{"hooks/pre-commit", config.HubHooks, "pre-commit", false},
 		{"rules/my-rule", config.HubRules, "my-rule", false},
 		{"commands/deploy", config.HubCommands, "deploy", false},
-		{"settings-templates/opus", "", "", true},  // excluded type
-		{"invalid", "", "", true},                  // no slash
-		{"/name", "", "", true},                    // empty type
-		{"skills/", "", "", true},                  // empty name
-		{"foo/bar", "", "", true},                  // unknown type
+		{"settings-templates/opus", "", "", true}, // excluded type
+		{"invalid", "", "", true},                 // no slash
+		{"/name", "", "", true},                   // empty type
+		{"skills/", "", "", true},                 // empty name
+		{"foo/bar", "", "", true},                 // unknown type
 	}
 
 	for _, tt := range tests {

@@ -7,33 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
 )
 
-// Style carriers are the files ccp writes so harnesses without output styles
-// get the active style: omp's and pi's APPEND_SYSTEM.md, opencode's
-// output-style.md, agy's GEMINI.md. One ledger in ~/.ccp/state records every carrier ccp wrote —
-// its absolute path and the hash of what was written — and is the only
-// evidence of ownership: a file is ccp's to rewrite or remove only while it
-// still holds exactly what ccp wrote there. A file edited by hand, or one ccp
-// never wrote, is left alone and reported, whatever its first line says.
-//
-// Carriers are grouped. A sync updates every recorded carrier of its group, not
-// only the one at today's path, so a carrier written while an environment
-// variable pointed elsewhere (PI_CODING_AGENT_DIR, XDG_CONFIG_HOME) is kept
-// current or removed instead of loading a stale style forever. pi, opencode
-// and agy follow the active profile, so each is one group; omp's named profiles mirror
-// different ccp profiles on purpose, so every omp directory is its own group.
-
 const (
 	carrierGroupPi       = "pi"
 	carrierGroupOpencode = "opencode"
 	carrierGroupAgy      = "agy"
-	carrierGroupOmp      = "omp:" // + the agent directory
+	carrierGroupOmp      = "omp:"
 )
 
 type carrierRecord struct {
@@ -42,8 +26,6 @@ type carrierRecord struct {
 }
 
 type carrierLedger struct {
-	// Follow records legacy auto-follow groups (such as pre-manifest pi entries);
-	// omp, opencode, agy, pi and custom harnesses have their own opt-in state.
 	Follow   []string                 `json:"follow,omitempty"`
 	Carriers map[string]carrierRecord `json:"carriers"`
 }
@@ -52,12 +34,8 @@ func carrierLedgerPath(paths *config.Paths) string {
 	return filepath.Join(paths.CcpDir, "state", "output-style-carriers.json")
 }
 
-// errCorruptLedger marks a ledger file that exists but does not parse.
 var errCorruptLedger = errors.New("output-style ledger is not valid JSON")
 
-// loadCarrierLedger reads the ledger for a look that changes nothing. A missing
-// file is an empty ledger; a corrupt one is an error wrapping errCorruptLedger,
-// which the next update repairs (updateCarrierLedger).
 func loadCarrierLedger(paths *config.Paths) (*carrierLedger, error) {
 	ledger := &carrierLedger{Carriers: map[string]carrierRecord{}}
 	data, err := os.ReadFile(carrierLedgerPath(paths))
@@ -76,11 +54,6 @@ func loadCarrierLedger(paths *config.Paths) (*carrierLedger, error) {
 	return ledger, nil
 }
 
-// updateCarrierLedger is the only way the ledger changes: it locks the ledger,
-// loads it, lets update change it, and saves it — also when update fails, so a
-// carrier written before a later failure stays recorded. A corrupt ledger is
-// moved aside to .bak and replaced by an empty one, with a note saying what was
-// lost: ownership proof, never a file. notes are lines for the report.
 func updateCarrierLedger(paths *config.Paths, update func(*carrierLedger) error) (notes []string, err error) {
 	unlock, err := lockCarrierLedger(paths)
 	if err != nil {
@@ -102,7 +75,6 @@ func updateCarrierLedger(paths *config.Paths, update func(*carrierLedger) error)
 	if err != nil {
 		return nil, err
 	}
-
 	before, _ := json.Marshal(ledger)
 	updateErr := update(ledger)
 	after, _ := json.Marshal(ledger)
@@ -114,9 +86,6 @@ func updateCarrierLedger(paths *config.Paths, update func(*carrierLedger) error)
 	return notes, updateErr
 }
 
-// RepairStyleLedger repairs a corrupt ledger before a profile change reaches
-// the harnesses, so the loss is reported once and up front. It changes nothing
-// when the ledger is fine or absent.
 func RepairStyleLedger(paths *config.Paths) ([]string, error) {
 	if _, err := loadCarrierLedger(paths); !errors.Is(err, errCorruptLedger) {
 		return nil, nil
@@ -124,21 +93,16 @@ func RepairStyleLedger(paths *config.Paths) ([]string, error) {
 	return updateCarrierLedger(paths, func(*carrierLedger) error { return nil })
 }
 
-// carrierLockWait is how long an update waits for another ccp's lock.
 var carrierLockWait = 5 * time.Second
 
-// lockCarrierLedger serializes ledger updates between ccp processes — a hook
-// and a manual command, say — so neither saves over the other's changes. The
-// lock is a file created exclusively; one older than a minute is left from a
-// killed process and is taken over.
 func lockCarrierLedger(paths *config.Paths) (unlock func(), err error) {
 	lock := carrierLedgerPath(paths) + ".lock"
-	if err := os.MkdirAll(filepath.Dir(lock), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(carrierLockWait)
 	for {
-		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err == nil {
 			f.Close()
 			return func() { os.Remove(lock) }, nil
@@ -165,54 +129,47 @@ func (l *carrierLedger) save(paths *config.Paths) error {
 	return writeFileAtomic(carrierLedgerPath(paths), string(data)+"\n")
 }
 
-func (l *carrierLedger) follows(group string) bool {
-	return slices.Contains(l.Follow, group)
-}
+func (l *carrierLedger) follows(group string) bool { return slices.Contains(l.Follow, group) }
 
 func clearCarrierFollow(paths *config.Paths, group string) error {
 	_, err := updateCarrierLedger(paths, func(ledger *carrierLedger) error {
-		filtered := ledger.Follow[:0]
+		filtered := make([]string, 0, len(ledger.Follow))
 		for _, g := range ledger.Follow {
 			if g != group {
 				filtered = append(filtered, g)
 			}
 		}
+		ledger.Follow = filtered
 		if len(filtered) == 0 {
 			ledger.Follow = nil
-		} else {
-			ledger.Follow = slices.Clone(filtered)
 		}
 		return nil
 	})
 	return err
 }
 
-// carrierAction is what a sync does to one carrier path. carrierPlan is the
-// single decision table: sync executes it, status only describes it, so the
-// two can never disagree.
 type carrierAction int
 
 const (
-	carrierNothing  carrierAction = iota // absent and unwanted, or already right
-	carrierWrite                         // missing, or ccp's file with old content
-	carrierRemove                        // ccp's file, no longer wanted
-	carrierAdopt                         // holds exactly what ccp would write
-	carrierEdited                        // ccp wrote it, someone changed it since
-	carrierOccupied                      // a file ccp never wrote
-	carrierForget                        // recorded, gone, and not wanted: drop the entry
+	carrierNothing carrierAction = iota
+	carrierWrite
+	carrierRemove
+	carrierAdopt
+	carrierEdited
+	carrierOccupied
+	carrierForget
 )
 
 func carrierPlan(path, want string, rec carrierRecord, recorded bool) (carrierAction, error) {
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
-		switch {
-		case want != "":
+		if want != "" {
 			return carrierWrite, nil
-		case recorded:
-			return carrierForget, nil
-		default:
-			return carrierNothing, nil
 		}
+		if recorded {
+			return carrierForget, nil
+		}
+		return carrierNothing, nil
 	}
 	if err != nil {
 		return 0, err
@@ -247,8 +204,6 @@ func carrierPlan(path, want string, rec carrierRecord, recorded bool) (carrierAc
 	}
 }
 
-// styleWant returns the carrier content a profile wants, or ok=false when the
-// selection is unknown and every carrier must be left as it is.
 func styleWant(p *Profile) (want string, sel StyleSelection, ok bool) {
 	sel = ActiveOutputStyle(p)
 	if sel.Unknown {
@@ -260,17 +215,11 @@ func styleWant(p *Profile) (want string, sel StyleSelection, ok bool) {
 	return want, sel, true
 }
 
-// syncStyleCarriers keeps every carrier of a group in step with the profile:
-// the one at path (where the harness reads today) and any other path the ledger
-// recorded for the group. It returns report lines and whether ccp owns the
-// carrier at path afterwards. The ledger is saved even when a carrier fails,
-// so what was written before the failure stays provably ccp's.
 func syncStyleCarriers(paths *config.Paths, p *Profile, group, path string) (lines []string, owned bool, err error) {
 	want, sel, ok := styleWant(p)
 	if !ok {
 		return []string{fmt.Sprintf("%s: %s", filepath.Base(path), sel.Note)}, false, nil
 	}
-
 	notes, err := updateCarrierLedger(paths, func(ledger *carrierLedger) error {
 		targets := []string{path}
 		for _, recorded := range sortedKeys(ledger.Carriers) {
@@ -278,38 +227,29 @@ func syncStyleCarriers(paths *config.Paths, p *Profile, group, path string) (lin
 				targets = append(targets, recorded)
 			}
 		}
-
 		for _, target := range targets {
 			label := target
 			if target == path {
 				label = filepath.Base(target)
 			} else if _, err := os.Stat(filepath.Dir(target)); err != nil {
-				// Its directory is not there now — an unmounted drive, a removed
-				// tree. Keep the entry: if it comes back, so does ccp's claim.
 				continue
 			}
 			rec, recorded := ledger.Carriers[target]
 			foreignOwner := recorded && rec.Group != "" && rec.Group != group
-			var action carrierAction
-			if foreignOwner {
-				action = carrierOccupied
-			} else {
+			action := carrierOccupied
+			if !foreignOwner {
 				var err error
-				action, err = carrierPlan(target, want, rec, recorded)
-				if err != nil {
+				if action, err = carrierPlan(target, want, rec, recorded); err != nil {
 					return err
 				}
 			}
 			switch action {
 			case carrierWrite:
-				// The harness reads this file into every session's system prompt,
-				// so a session starting mid-write must never see a truncated file.
 				if err := writeFileAtomic(target, want); err != nil {
 					return err
 				}
 				ledger.Carriers[target] = carrierRecord{Group: group, Hash: hashOf([]byte(want))}
-				lines = append(lines, fmt.Sprintf("%s (output style '%s', %s in every session)",
-					label, sel.Style.Name, ompHumanSize(len(want))))
+				lines = append(lines, fmt.Sprintf("%s (output style '%s', %s in every session)", label, sel.Style.Name, ompHumanSize(len(want))))
 			case carrierAdopt:
 				ledger.Carriers[target] = carrierRecord{Group: group, Hash: hashOf([]byte(want))}
 			case carrierForget:
@@ -325,7 +265,7 @@ func syncStyleCarriers(paths *config.Paths, p *Profile, group, path string) (lin
 				}
 				lines = append(lines, fmt.Sprintf("%s (removed: %s)", label, reason))
 			case carrierEdited:
-				delete(ledger.Carriers, target) // edited by hand: no longer ccp's
+				delete(ledger.Carriers, target)
 				lines = append(lines, fmt.Sprintf("%s: left alone — edited by hand since ccp wrote it; remove it to let ccp manage it", label))
 			case carrierOccupied:
 				if !foreignOwner {
@@ -351,13 +291,11 @@ func syncStyleCarriers(paths *config.Paths, p *Profile, group, path string) (lin
 	return lines, owned, err
 }
 
-// styleCarrierStatus describes the carrier at path without changing anything.
-// stale is true when a sync would change it.
 func styleCarrierStatus(paths *config.Paths, p *Profile, path string) (line string, stale, occupied bool, err error) {
 	file := filepath.Base(path)
 	want, sel, ok := styleWant(p)
 	if !ok {
-		return "", false, false, nil // nothing a sync would change
+		return "", false, false, nil
 	}
 	ledger, err := loadCarrierLedger(paths)
 	if errors.Is(err, errCorruptLedger) {
@@ -379,8 +317,6 @@ func styleCarrierStatus(paths *config.Paths, p *Profile, path string) (line stri
 		return fmt.Sprintf("%s outdated (output style '%s')", file, sel.Style.Name), true, false, nil
 	case carrierRemove:
 		return fmt.Sprintf("%s left over (profile selects no linked output style)", file), true, false, nil
-	case carrierForget:
-		return "", false, false, nil
 	case carrierEdited:
 		return file + " (edited by hand)", false, true, nil
 	case carrierOccupied:
@@ -399,9 +335,6 @@ type StyleCarrier struct {
 	hash string
 }
 
-// OwnedStyleCarriers returns the carriers that still hold exactly what ccp
-// wrote, optionally only those whose group starts with prefix. A carrier
-// edited by hand is not listed: it is the user's now.
 func OwnedStyleCarriers(paths *config.Paths, prefix string) ([]StyleCarrier, error) {
 	ledger, err := loadCarrierLedger(paths)
 	if err != nil {
@@ -422,51 +355,20 @@ func OwnedStyleCarriers(paths *config.Paths, prefix string) ([]StyleCarrier, err
 	return owned, nil
 }
 
-// RemoveStyleCarriers removes carriers listed earlier by OwnedStyleCarriers,
-// re-checking each one's content right before removing it: 'ccp reset' lists
-// them before ~/.ccp (and the ledger) is gone and removes them after. It
-// returns the paths removed; a file changed since it was listed is kept.
 func RemoveStyleCarriers(carriers []StyleCarrier) (removed, kept []string) {
-	for _, c := range carriers {
-		info, err := os.Lstat(c.Path)
-		switch {
-		case os.IsNotExist(err):
-			continue // already gone, e.g. a directory omp and pi share
-		case err != nil || !info.Mode().IsRegular():
-			kept = append(kept, c.Path)
-			continue
-		}
-		data, err := os.ReadFile(c.Path)
-		switch {
-		case os.IsNotExist(err):
-			continue
-		case err != nil || hashOf(data) != c.hash:
-			kept = append(kept, c.Path)
-		case os.Remove(c.Path) == nil:
-			removed = append(removed, c.Path)
-		default:
-			kept = append(kept, c.Path)
-		}
+	files := make([]hashedFile, len(carriers))
+	for i, c := range carriers {
+		files[i] = hashedFile{path: c.Path, hash: c.hash}
 	}
-	sort.Strings(removed)
+	removed, kept = removeHashedFiles(files)
 	return removed, kept
 }
 
-// retireStyleCarrierGroup removes or forgets every ledger entry belonging to
-// group whose path is not keepPath. checkSafe, when non-nil, returns a
-// non-empty note if the path must not be touched (e.g. symlinked parent dir);
-// unsafe entries are left on disk and reported without modifying them.
-// Unmodified regular files are deleted; hand-edited or non-regular entries are
-// forgotten from the ledger and reported in edited so they never permanently
-// block other harnesses.
 func retireStyleCarrierGroup(paths *config.Paths, group, keepPath string, checkSafe func(path string) string) (removed, edited, notes []string, err error) {
 	_, err = updateCarrierLedger(paths, func(ledger *carrierLedger) error {
 		for _, target := range sortedKeys(ledger.Carriers) {
 			rec := ledger.Carriers[target]
-			if rec.Group != group {
-				continue
-			}
-			if keepPath != "" && SamePath(target, keepPath) {
+			if rec.Group != group || (keepPath != "" && SamePath(target, keepPath)) {
 				continue
 			}
 			if checkSafe != nil {
@@ -477,41 +379,42 @@ func retireStyleCarrierGroup(paths *config.Paths, group, keepPath string, checkS
 				}
 			}
 			info, statErr := os.Lstat(target)
-			switch {
-			case os.IsNotExist(statErr):
+			if os.IsNotExist(statErr) {
 				delete(ledger.Carriers, target)
-			case statErr != nil:
+				continue
+			}
+			if statErr != nil {
 				return statErr
-			case !info.Mode().IsRegular():
+			}
+			if !info.Mode().IsRegular() {
 				edited = append(edited, target)
 				delete(ledger.Carriers, target)
-			default:
-				data, readErr := os.ReadFile(target)
-				if os.IsNotExist(readErr) {
-					delete(ledger.Carriers, target)
-					continue
-				}
-				if readErr != nil {
-					return readErr
-				}
-				if hashOf(data) != rec.Hash {
-					edited = append(edited, target)
-					delete(ledger.Carriers, target)
-					continue
-				}
-				if rmErr := os.Remove(target); rmErr != nil && !os.IsNotExist(rmErr) {
-					return rmErr
-				}
-				removed = append(removed, target)
-				delete(ledger.Carriers, target)
+				continue
 			}
+			data, readErr := os.ReadFile(target)
+			if os.IsNotExist(readErr) {
+				delete(ledger.Carriers, target)
+				continue
+			}
+			if readErr != nil {
+				return readErr
+			}
+			if hashOf(data) != rec.Hash {
+				edited = append(edited, target)
+				delete(ledger.Carriers, target)
+				continue
+			}
+			if rmErr := os.Remove(target); rmErr != nil && !os.IsNotExist(rmErr) {
+				return rmErr
+			}
+			removed = append(removed, target)
+			delete(ledger.Carriers, target)
 		}
 		return nil
 	})
 	return removed, edited, notes, err
 }
 
-// forgetStyleCarriers drops ledger entries for paths that no longer exist.
 func forgetStyleCarriers(paths *config.Paths, removed []string) error {
 	if len(removed) == 0 {
 		return nil

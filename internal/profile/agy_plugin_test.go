@@ -157,7 +157,7 @@ func TestAgySync_RefusesSymlinkedPluginsDir(t *testing.T) {
 
 func TestConvertAgyCommand(t *testing.T) {
 	in := "---\ndescription: Manage profiles\nargument-hint: \"[list|save] [name]\"\nallowed-tools:\n  - Read\n---\n\nFollow [the reference](../skills/diagram/references/profiles.md) and [docs](https://example.com/a). Use $ARGUMENTS.\n"
-	out, err := convertAgyCommand("profile", []byte(in), "/p/commands")
+	out, err := convertAgyCommand("profile", "diagram-design", []byte(in), "/p/commands")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,19 +168,28 @@ func TestConvertAgyCommand(t *testing.T) {
 	if fm["name"] != "profile" || fm["description"] != "Manage profiles" || len(fm) != 2 {
 		t.Errorf("frontmatter = %v", fm)
 	}
-	for _, want := range []string{"](/p/skills/diagram/references/profiles.md)", "](https://example.com/a)", "Arguments: `[list|save] [name]`", "the text the user wrote after `/profile`"} {
+	for _, want := range []string{"](/p/skills/diagram/references/profiles.md)", "](https://example.com/a)", "Arguments: `[list|save] [name]`", "the text the user wrote after `/diagram-design:profile`"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body lacks %q:\n%s", want, body)
 		}
 	}
 
-	out, err = convertAgyCommand("bare", []byte("Just do it.\n"), "/p/commands")
+	out, err = convertAgyCommand("bare", "", []byte("Just do it.\n"), "/p/commands")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fm, body, _ = splitFrontmatter(out)
 	if fm["description"] != "Run the bare command." || !strings.Contains(body, "Just do it.") || strings.Contains(body, "Arguments:") {
 		t.Errorf("no frontmatter: %v %q", fm, body)
+	}
+
+	out, err = convertAgyCommand("bare", "", []byte("Use $ARGUMENTS.\n"), "/p/commands")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ = splitFrontmatter(out)
+	if !strings.Contains(body, "the text the user wrote after `/bare`") {
+		t.Errorf("empty pluginName slash = %q", body)
 	}
 }
 
@@ -283,5 +292,211 @@ func TestAgySync_PortsMCPServersTheUserDoesNotHave(t *testing.T) {
 	}
 	if info, _ := os.Stat(path); info.Mode().Perm() != 0o600 {
 		t.Errorf("mode after re-sync = %v", info.Mode().Perm())
+	}
+}
+
+func linkSourceCommandToProfile(t *testing.T, paths *config.Paths, mgr *Manager, srcDir, relCmdPath, cmdFile string) {
+	t.Helper()
+	hubCmd := paths.HubItemPath(config.HubCommands, cmdFile)
+	if err := os.MkdirAll(filepath.Dir(hubCmd), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(srcDir, relCmdPath), hubCmd); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.LinkHubItem("p", config.HubCommands, cmdFile); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAgySync_PerSourceCommandPlugins(t *testing.T) {
+	paths, mgr, dir := setupAgyTest(t)
+	srcDir := paths.SourceDir("cathrynlavery/diagram-design")
+	mustWrite(t, filepath.Join(srcDir, "commands", "import-mermaid.md"), "---\ndescription: Redraw Mermaid\n---\nUse $ARGUMENTS\n")
+	mustWrite(t, filepath.Join(srcDir, "commands", "export-diagram.md"), "---\ndescription: Export diagram\n---\nExport\n")
+	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/import-mermaid.md", "import-mermaid.md")
+	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/export-diagram.md", "export-diagram.md")
+
+	cfg := config.DefaultCcpConfig()
+	cfg.Sources = map[string]config.SourceConfig{
+		"cathrynlavery/diagram-design": {
+			Path:      "sources/cathrynlavery--diagram-design",
+			Installed: []string{"commands/import-mermaid.md", "commands/export-diagram.md"},
+		},
+	}
+	if err := cfg.Save(paths.CcpDir); err != nil {
+		t.Fatal(err)
+	}
+
+	p, _ := mgr.Get("p")
+	r, err := AgySync(paths, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		filepath.Join(dir, "plugins", "diagram-design", "plugin.json"),
+		filepath.Join(dir, "plugins", "diagram-design", "skills", "import-mermaid", "SKILL.md"),
+		filepath.Join(dir, "plugins", "diagram-design", "skills", "export-diagram", "SKILL.md"),
+		filepath.Join(dir, "plugins", "ccp", "plugin.json"),
+		filepath.Join(dir, "plugins", "ccp", "skills", "ship", "SKILL.md"),
+	} {
+		if _, err := os.Stat(want); err != nil {
+			t.Errorf("missing %s: %v", want, err)
+		}
+	}
+	if data, _ := os.ReadFile(filepath.Join(dir, "plugins", "diagram-design", "skills", "import-mermaid", "SKILL.md")); !strings.Contains(string(data), "/diagram-design:import-mermaid") {
+		t.Errorf("expected plugin slash hint in body: %s", data)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "import-mermaid")); !os.IsNotExist(err) {
+		t.Error("source command should not be in plugins/ccp")
+	}
+
+	if r, err = AgySync(paths, p); err != nil || len(r.Written)+len(r.Removed) != 0 {
+		t.Errorf("second sync not idempotent: %+v err=%v", r, err)
+	}
+
+	for _, cmd := range []string{"import-mermaid.md", "export-diagram.md"} {
+		if err := mgr.UnlinkHubItem("p", config.HubCommands, cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, _ = mgr.Get("p")
+	if _, err := AgySync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "plugins", "diagram-design")); !os.IsNotExist(err) {
+		t.Error("empty source plugin folder left behind")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "ship", "SKILL.md")); err != nil {
+		t.Error("local command in plugins/ccp should remain")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins")); err != nil {
+		t.Error("plugins/ itself must not be removed")
+	}
+}
+
+func TestAgySync_CommandPluginNameFromManifest(t *testing.T) {
+	paths, mgr, dir := setupAgyTest(t)
+	srcDir := paths.SourceDir("cursor/plugins")
+	mustWrite(t, filepath.Join(srcDir, "harness", "pstack", ".claude-plugin", "plugin.json"), `{"name":"pstack"}`)
+	mustWrite(t, filepath.Join(srcDir, "harness", "pstack", "commands", "check.md"), "---\ndescription: Check\n---\nx\n")
+	linkSourceCommandToProfile(t, paths, mgr, srcDir, "harness/pstack/commands/check.md", "check.md")
+
+	p, _ := mgr.Get("p")
+	if _, err := AgySync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "pstack", "skills", "check", "SKILL.md")); err != nil {
+		t.Errorf("manifest plugin name not used: %v", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "plugins", "pstack", "plugin.json")); err != nil || !strings.Contains(string(data), `"name": "pstack"`) {
+		t.Errorf("pstack plugin.json = %q err=%v", data, err)
+	}
+}
+
+func TestAgySync_ForeignPluginNotOverwritten(t *testing.T) {
+	paths, mgr, dir := setupAgyTest(t)
+	srcDir := paths.SourceDir("cathrynlavery/diagram-design")
+	mustWrite(t, filepath.Join(srcDir, "commands", "import-mermaid.md"), "---\ndescription: Redraw Mermaid\n---\nx\n")
+	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/import-mermaid.md", "import-mermaid.md")
+	cfg := config.DefaultCcpConfig()
+	cfg.Sources = map[string]config.SourceConfig{
+		"cathrynlavery/diagram-design": {Installed: []string{"commands/import-mermaid.md"}},
+	}
+	if err := cfg.Save(paths.CcpDir); err != nil {
+		t.Fatal(err)
+	}
+
+	foreignManifest := filepath.Join(dir, "plugins", "diagram-design", "plugin.json")
+	mustWrite(t, foreignManifest, `{"name":"diagram-design","custom":true}`)
+
+	p, _ := mgr.Get("p")
+	r, err := AgySync(paths, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(foreignManifest); !strings.Contains(string(data), `"custom":true`) {
+		t.Errorf("foreign plugin modified: %s", data)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "import-mermaid", "SKILL.md")); err != nil {
+		t.Errorf("fallback command not placed in plugins/ccp: %v", err)
+	}
+	if !slices.ContainsFunc(r.Notes, func(s string) bool {
+		return strings.Contains(s, "plugins/diagram-design") && strings.Contains(s, "plugins/ccp")
+	}) {
+		t.Errorf("foreign plugin note missing: %v", r.Notes)
+	}
+}
+
+func TestAgySync_MigratesSourceCommandsOutOfCcpPlugin(t *testing.T) {
+	paths, mgr, dir := setupAgyTest(t)
+	if err := mgr.UnlinkHubItem("p", config.HubCommands, "ship.md"); err != nil {
+		t.Fatal(err)
+	}
+	srcDir := paths.SourceDir("cathrynlavery/diagram-design")
+	mustWrite(t, filepath.Join(srcDir, "commands", "import-mermaid.md"), "---\ndescription: Redraw Mermaid\n---\nx\n")
+	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/import-mermaid.md", "import-mermaid.md")
+	cfg := config.DefaultCcpConfig()
+	cfg.Sources = map[string]config.SourceConfig{
+		"cathrynlavery/diagram-design": {Installed: []string{"commands/import-mermaid.md"}},
+	}
+	if err := cfg.Save(paths.CcpDir); err != nil {
+		t.Fatal(err)
+	}
+
+	oldSkill := filepath.Join(dir, "plugins", "ccp", "skills", "import-mermaid", "SKILL.md")
+	oldContent := []byte("old-skill")
+	mustWrite(t, oldSkill, string(oldContent))
+	oldManifest := filepath.Join(dir, "plugins", "ccp", "plugin.json")
+	oldManifestBytes := []byte(`{"name":"ccp"}`)
+	mustWrite(t, oldManifest, string(oldManifestBytes))
+	if err := saveCopyState(agyStatePath(paths), &copyState{
+		Profile: "p",
+		Files: map[string]string{
+			"plugins/ccp/skills/import-mermaid/SKILL.md": hashOf(oldContent),
+			"plugins/ccp/plugin.json":                    hashOf(oldManifestBytes),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	p, _ := mgr.Get("p")
+	if _, err := AgySync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "diagram-design", "skills", "import-mermaid", "SKILL.md")); err != nil {
+		t.Errorf("migrated command missing: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "plugins", "ccp")); !os.IsNotExist(err) {
+		t.Errorf("empty plugins/ccp should be pruned after migration")
+	}
+}
+
+func TestAgySync_SourceOutputStyleCommandSuppressesGenerated(t *testing.T) {
+	paths, mgr, dir := setupAgyTest(t)
+	mustWrite(t, paths.HubItemPath(config.HubOutputStyles, "concise.md"), "# Concise\n\nBe brief.\n")
+	if err := mgr.LinkHubItem("p", config.HubOutputStyles, "concise.md"); err != nil {
+		t.Fatal(err)
+	}
+	srcDir := paths.SourceDir("acme/style-pack")
+	mustWrite(t, filepath.Join(srcDir, "commands", "output-style.md"), "---\ndescription: Custom style cmd\n---\nx\n")
+	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/output-style.md", "output-style.md")
+	cfg := config.DefaultCcpConfig()
+	cfg.Sources = map[string]config.SourceConfig{
+		"acme/style-pack": {Installed: []string{"commands/output-style.md"}},
+	}
+	if err := cfg.Save(paths.CcpDir); err != nil {
+		t.Fatal(err)
+	}
+
+	p, _ := mgr.Get("p")
+	if _, err := AgySync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "style-pack", "skills", "output-style", "SKILL.md")); err != nil {
+		t.Errorf("source output-style command missing: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "output-style")); !os.IsNotExist(err) {
+		t.Errorf("generated output-style should be suppressed when source command exists")
 	}
 }

@@ -9,10 +9,7 @@ import (
 	"github.com/samhvw8/claude-code-profile/internal/symlink"
 )
 
-// SyncLinks makes a profile's hub item symlinks match its manifest: the leaf
-// items it lists (rules link by basename) plus the members of its linked
-// bundles. Symlinks nothing expects are removed; real files and directories are
-// left alone. logf, when non-nil, is told about each change.
+// SyncLinks reconciles a profile's hub item symlinks with its manifest.
 func SyncLinks(paths *config.Paths, p *Profile, logf func(format string, args ...any)) error {
 	if logf == nil {
 		logf = func(string, ...any) {}
@@ -21,9 +18,6 @@ func SyncLinks(paths *config.Paths, p *Profile, logf func(format string, args ..
 	if symMgr == nil {
 		symMgr = NewManager(paths).symMgr
 	}
-
-	// Refuse before changing anything, so a refusal never leaves some types
-	// reconciled and the rest not.
 	if err := checkProfileItemDirs(p.Path); err != nil {
 		return err
 	}
@@ -36,11 +30,7 @@ func SyncLinks(paths *config.Paths, p *Profile, logf func(format string, args ..
 
 		expected := BundleMemberLinks(paths, p.Manifest, itemType)
 		for _, name := range p.Manifest.GetHubItems(itemType) {
-			linkName := name
-			if itemType == config.HubRules {
-				linkName = filepath.Base(name)
-			}
-			expected[linkName] = paths.HubItemPath(itemType, name)
+			expected[ruleLinkName(itemType, name)] = paths.HubItemPath(itemType, name)
 		}
 		if itemType == config.HubRules {
 			for linkName, target := range expected {
@@ -65,7 +55,7 @@ func SyncLinks(paths *config.Paths, p *Profile, logf func(format string, args ..
 			}
 			if isLink, _ := symMgr.IsSymlink(linkPath); isLink {
 				logf("  Removing unlinked %s: %s\n", itemType, entry.Name())
-				os.Remove(linkPath)
+				_ = os.Remove(linkPath)
 			}
 		}
 
@@ -79,7 +69,7 @@ func SyncLinks(paths *config.Paths, p *Profile, logf func(format string, args ..
 				if ok, _ := symMgr.Validate(linkPath, target); ok {
 					continue
 				}
-				os.Remove(linkPath) // wrong target: recreate
+				_ = os.Remove(linkPath)
 			}
 			logf("  Linking %s: %s\n", itemType, linkName)
 			if err := symMgr.Create(linkPath, target); err != nil {
@@ -90,9 +80,6 @@ func SyncLinks(paths *config.Paths, p *Profile, logf func(format string, args ..
 	return nil
 }
 
-// profileItemDir returns a profile's directory for one hub item type. A symlink
-// in its place was made by hand: linking into it would write wherever it
-// points — the hub itself, for a link to hub/<type> — so it is refused.
 func profileItemDir(profilePath string, itemType config.HubItemType) (string, error) {
 	dir := filepath.Join(profilePath, string(itemType))
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
@@ -102,7 +89,6 @@ func profileItemDir(profilePath string, itemType config.HubItemType) (string, er
 	return dir, nil
 }
 
-// checkProfileItemDirs runs profileItemDir over every hub item type.
 func checkProfileItemDirs(profilePath string) error {
 	for _, itemType := range config.AllHubItemTypes() {
 		if _, err := profileItemDir(profilePath, itemType); err != nil {
@@ -112,15 +98,10 @@ func checkProfileItemDirs(profilePath string) error {
 	return nil
 }
 
-// ccpMayRemove reports whether an entry the manifest does not list is ccp's to
-// remove. SyncLinks and drift both ask here, so 'profile sync' and 'doctor'
-// cannot disagree. output-styles/ was not ccp's before it became a hub type,
-// so there only links into the hub qualify.
 func ccpMayRemove(paths *config.Paths, itemType config.HubItemType, path string) bool {
 	return itemType != config.HubOutputStyles || isHubLink(paths, path)
 }
 
-// isHubLink reports whether path is a symlink into the hub (bundles included).
 func isHubLink(paths *config.Paths, path string) bool {
 	return symlink.PointsInto(path, paths.HubDir)
 }

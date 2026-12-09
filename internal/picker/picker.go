@@ -10,7 +10,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// filterMode controls which items are visible by check state
+const maxVisibleItems = 10
+
 type filterMode int
 
 const (
@@ -30,20 +31,28 @@ func (f filterMode) String() string {
 	}
 }
 
-// Item represents a selectable item
+// Item represents a selectable item.
 type Item struct {
 	ID       string
 	Label    string
 	Selected bool
 }
 
-// Model is the Bubble Tea model for multi-select picker
-type Model struct {
+// Tab represents a tab with items to select.
+type Tab struct {
+	Name     string
+	Items    []Item
+	cursor   int
+	offset   int
+	selected map[string]bool
+}
+
+type pickerModel struct {
 	title       string
-	items       []Item
-	cursor      int
-	offset      int // scroll offset
-	selected    map[string]bool
+	tabs        []Tab
+	currentTab  int
+	showTabs    bool
+	multiSelect bool
 	done        bool
 	quitting    bool
 	searchInput textinput.Model
@@ -51,368 +60,413 @@ type Model struct {
 	filter      filterMode
 }
 
-// New creates a new picker model
-func New(title string, items []Item) Model {
-	selected := make(map[string]bool)
-	for _, item := range items {
-		if item.Selected {
-			selected[item.ID] = true
+type keyBindings struct {
+	Up, Down, Left, Right, Toggle, All, Filter, Search, Confirm, Quit key.Binding
+}
+
+var navKeys = keyBindings{
+	Up:      key.NewBinding(key.WithKeys("up", "k")),
+	Down:    key.NewBinding(key.WithKeys("down", "j")),
+	Left:    key.NewBinding(key.WithKeys("left", "h")),
+	Right:   key.NewBinding(key.WithKeys("right", "l")),
+	Toggle:  key.NewBinding(key.WithKeys(" ", "tab")),
+	All:     key.NewBinding(key.WithKeys("a")),
+	Filter:  key.NewBinding(key.WithKeys("f")),
+	Search:  key.NewBinding(key.WithKeys("/")),
+	Confirm: key.NewBinding(key.WithKeys("enter")),
+	Quit:    key.NewBinding(key.WithKeys("q", "ctrl+c")),
+}
+
+func newPickerModel(title string, tabs []Tab, showTabs, multiSelect bool) pickerModel {
+	for i := range tabs {
+		tabs[i].selected = make(map[string]bool)
+		for j, item := range tabs[i].Items {
+			if item.Selected {
+				tabs[i].selected[item.ID] = true
+				if !multiSelect && tabs[i].cursor == 0 {
+					tabs[i].cursor = j
+				}
+			}
 		}
 	}
-
-	// Initialize search input
 	ti := textinput.New()
 	ti.Placeholder = "Type to search..."
 	ti.CharLimit = 50
 	ti.Width = 40
-
-	return Model{
+	return pickerModel{
 		title:       title,
-		items:       items,
-		selected:    selected,
+		tabs:        tabs,
+		showTabs:    showTabs,
+		multiSelect: multiSelect,
 		searchInput: ti,
 	}
 }
 
-// Selected returns the IDs of selected items
-func (m Model) Selected() []string {
-	var result []string
-	for _, item := range m.items {
-		if m.selected[item.ID] {
-			result = append(result, item.ID)
-		}
-	}
-	return result
-}
+func (m pickerModel) IsQuitting() bool { return m.quitting }
+func (m pickerModel) Init() tea.Cmd    { return nil }
 
-// IsQuitting returns true if the user quit without confirming
-func (m Model) IsQuitting() bool {
-	return m.quitting
-}
-
-// Init implements tea.Model
-func (m Model) Init() tea.Cmd {
-	return nil
-}
-
-// getFilteredItems returns items matching the current search query and filter mode
-func (m Model) getFilteredItems() []Item {
+func (m pickerModel) filteredItems(tab *Tab) []Item {
 	var filtered []Item
-	for _, item := range m.items {
-		if m.filter == filterChecked && !m.selected[item.ID] {
-			continue
-		}
-		if m.filter == filterUnchecked && m.selected[item.ID] {
-			continue
+	for _, item := range tab.Items {
+		if m.multiSelect {
+			if m.filter == filterChecked && !tab.selected[item.ID] {
+				continue
+			}
+			if m.filter == filterUnchecked && tab.selected[item.ID] {
+				continue
+			}
 		}
 		filtered = append(filtered, item)
 	}
-	if m.searchInput.Value() != "" {
-		filtered = sortByFuzzyScore(filtered, m.searchInput.Value())
+	if q := m.searchInput.Value(); q != "" {
+		return sortByFuzzyScore(filtered, q)
 	}
 	return filtered
 }
 
-// adjustScroll ensures cursor is visible within the viewport
-func (m *Model) adjustScroll() {
-	filteredItems := m.getFilteredItems()
-	itemCount := len(filteredItems)
-
-	// Clamp cursor to valid range
-	if m.cursor >= itemCount {
-		m.cursor = itemCount - 1
+func (m *pickerModel) adjustScroll() {
+	tab := &m.tabs[m.currentTab]
+	n := len(m.filteredItems(tab))
+	if tab.cursor >= n {
+		tab.cursor = n - 1
 	}
-	if m.cursor < 0 {
-		m.cursor = 0
+	if tab.cursor < 0 {
+		tab.cursor = 0
 	}
-
-	// Adjust offset to keep cursor visible
-	if m.cursor < m.offset {
-		m.offset = m.cursor
+	if tab.cursor < tab.offset {
+		tab.offset = tab.cursor
 	}
-	if m.cursor >= m.offset+maxVisibleItems {
-		m.offset = m.cursor - maxVisibleItems + 1
+	if tab.cursor >= tab.offset+maxVisibleItems {
+		tab.offset = tab.cursor - maxVisibleItems + 1
 	}
-
-	// Clamp offset
-	maxOffset := max(itemCount-maxVisibleItems, 0)
-	if m.offset > maxOffset {
-		m.offset = maxOffset
+	if maxOff := max(n-maxVisibleItems, 0); tab.offset > maxOff {
+		tab.offset = maxOff
 	}
-	if m.offset < 0 {
-		m.offset = 0
+	if tab.offset < 0 {
+		tab.offset = 0
 	}
 }
 
-// Update implements tea.Model
-func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	var cmd tea.Cmd
-
-	switch msg := msg.(type) {
-	case tea.KeyMsg:
-		// Handle search mode
-		if m.searching {
-			switch msg.String() {
-			case "esc":
-				m.searching = false
-				m.searchInput.SetValue("")
-				m.searchInput.Blur()
-				m.cursor = 0
-				m.offset = 0
-				return m, nil
-			case "enter":
-				m.done = true
-				return m, tea.Quit
-			case "up":
-				filteredItems := m.getFilteredItems()
-				if m.cursor > 0 {
-					m.cursor--
-				} else if len(filteredItems) > 0 {
-					m.cursor = len(filteredItems) - 1
-				}
-				m.adjustScroll()
-				return m, nil
-			case "down":
-				filteredItems := m.getFilteredItems()
-				if m.cursor < len(filteredItems)-1 {
-					m.cursor++
-				} else if len(filteredItems) > 0 {
-					m.cursor = 0
-					m.offset = 0
-				}
-				m.adjustScroll()
-				return m, nil
-			case "tab":
-				filteredItems := m.getFilteredItems()
-				if len(filteredItems) > 0 && m.cursor < len(filteredItems) {
-					id := filteredItems[m.cursor].ID
-					m.selected[id] = !m.selected[id]
-				}
-				return m, nil
-			default:
-				m.searchInput, cmd = m.searchInput.Update(msg)
-				m.cursor = 0
-				m.offset = 0
-				return m, cmd
-			}
+func (m *pickerModel) moveCursor(delta int) {
+	tab := &m.tabs[m.currentTab]
+	n := len(m.filteredItems(tab))
+	if n == 0 {
+		return
+	}
+	if delta < 0 {
+		if tab.cursor > 0 {
+			tab.cursor--
+		} else {
+			tab.cursor = n - 1
 		}
+		m.adjustScroll()
+		return
+	}
+	if tab.cursor < n-1 {
+		tab.cursor++
+		m.adjustScroll()
+	} else {
+		tab.cursor = 0
+		tab.offset = 0
+	}
+}
 
-		switch {
-		case key.Matches(msg, keys.Quit):
-			m.quitting = true
-			return m, tea.Quit
+func (m *pickerModel) toggleCurrent() {
+	if !m.multiSelect {
+		return
+	}
+	tab := &m.tabs[m.currentTab]
+	items := m.filteredItems(tab)
+	if len(items) > 0 && tab.cursor < len(items) {
+		id := items[tab.cursor].ID
+		tab.selected[id] = !tab.selected[id]
+	}
+}
 
-		case key.Matches(msg, keys.Search):
-			m.searching = true
-			m.searchInput.Focus()
-			return m, textinput.Blink
-
-		case key.Matches(msg, keys.Up):
-			filteredItems := m.getFilteredItems()
-			if m.cursor > 0 {
-				m.cursor--
-				m.adjustScroll()
-			} else if len(filteredItems) > 0 {
-				m.cursor = len(filteredItems) - 1
-				m.adjustScroll()
-			}
-
-		case key.Matches(msg, keys.Down):
-			filteredItems := m.getFilteredItems()
-			if m.cursor < len(filteredItems)-1 {
-				m.cursor++
-				m.adjustScroll()
-			} else if len(filteredItems) > 0 {
-				m.cursor = 0
-				m.offset = 0
-			}
-
-		case key.Matches(msg, keys.Toggle):
-			filteredItems := m.getFilteredItems()
-			if len(filteredItems) > 0 && m.cursor < len(filteredItems) {
-				id := filteredItems[m.cursor].ID
-				m.selected[id] = !m.selected[id]
-			}
-
-		case key.Matches(msg, keys.All):
-			filteredItems := m.getFilteredItems()
-			allSelected := true
-			for _, item := range filteredItems {
-				if !m.selected[item.ID] {
-					allSelected = false
-					break
-				}
-			}
-			for _, item := range filteredItems {
-				m.selected[item.ID] = !allSelected
-			}
-
-		case key.Matches(msg, keys.Filter):
-			m.filter = (m.filter + 1) % 3
-			m.cursor = 0
-			m.offset = 0
-
-		case key.Matches(msg, keys.Confirm):
+func (m pickerModel) updateState(msg tea.Msg) (pickerModel, tea.Cmd) {
+	keyMsg, ok := msg.(tea.KeyMsg)
+	if !ok {
+		return m, nil
+	}
+	tab := &m.tabs[m.currentTab]
+	if m.searching {
+		switch keyMsg.String() {
+		case "esc":
+			m.searching = false
+			m.searchInput.SetValue("")
+			m.searchInput.Blur()
+			tab.cursor, tab.offset = 0, 0
+		case "enter":
 			m.done = true
 			return m, tea.Quit
+		case "up":
+			m.moveCursor(-1)
+		case "down":
+			m.moveCursor(1)
+		case "tab":
+			m.toggleCurrent()
+		default:
+			var cmd tea.Cmd
+			m.searchInput, cmd = m.searchInput.Update(keyMsg)
+			tab.cursor, tab.offset = 0, 0
+			return m, cmd
 		}
+		return m, nil
 	}
 
+	switch {
+	case key.Matches(keyMsg, navKeys.Quit):
+		m.quitting = true
+		return m, tea.Quit
+	case key.Matches(keyMsg, navKeys.Search):
+		m.searching = true
+		m.searchInput.Focus()
+		return m, textinput.Blink
+	case key.Matches(keyMsg, navKeys.Left) && m.showTabs && m.currentTab > 0:
+		m.currentTab--
+		m.searchInput.SetValue("")
+	case key.Matches(keyMsg, navKeys.Right) && m.showTabs && m.currentTab < len(m.tabs)-1:
+		m.currentTab++
+		m.searchInput.SetValue("")
+	case key.Matches(keyMsg, navKeys.Up):
+		m.moveCursor(-1)
+	case key.Matches(keyMsg, navKeys.Down):
+		m.moveCursor(1)
+	case key.Matches(keyMsg, navKeys.Toggle):
+		m.toggleCurrent()
+	case key.Matches(keyMsg, navKeys.All) && m.multiSelect:
+		items := m.filteredItems(tab)
+		allSelected := true
+		for _, it := range items {
+			if !tab.selected[it.ID] {
+				allSelected = false
+				break
+			}
+		}
+		for _, it := range items {
+			tab.selected[it.ID] = !allSelected
+		}
+	case key.Matches(keyMsg, navKeys.Filter) && m.multiSelect:
+		m.filter = (m.filter + 1) % 3
+		tab.cursor, tab.offset = 0, 0
+	case key.Matches(keyMsg, navKeys.Confirm):
+		m.done = true
+		return m, tea.Quit
+	}
 	return m, nil
 }
 
-// View implements tea.Model
-func (m Model) View() string {
+func (m pickerModel) View() string {
 	if m.done || m.quitting {
 		return ""
 	}
-
 	var b strings.Builder
-
 	titleStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("69"))
+	activeTabStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212")).Underline(true)
+	inactiveTabStyle := lipgloss.NewStyle().Faint(true)
 	selectedStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
 	cursorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("212"))
-	countStyle := lipgloss.NewStyle().Faint(true)
-	scrollIndicatorStyle := lipgloss.NewStyle().Faint(true).Foreground(lipgloss.Color("240"))
-
-	// Count selected
-	selectedCount := 0
-	for _, item := range m.items {
-		if m.selected[item.ID] {
-			selectedCount++
-		}
-	}
+	faintStyle := lipgloss.NewStyle().Faint(true)
+	scrollStyle := lipgloss.NewStyle().Faint(true).Foreground(lipgloss.Color("240"))
 
 	b.WriteString(titleStyle.Render(m.title))
-	b.WriteString(" ")
-	b.WriteString(countStyle.Render(fmt.Sprintf("(%d/%d selected)", selectedCount, len(m.items))))
-	if m.filter != filterAll {
-		filterStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-		b.WriteString(" ")
-		b.WriteString(filterStyle.Render(fmt.Sprintf("[filter: %s]", m.filter)))
+	if m.showTabs {
+		b.WriteString("\n\n")
+		var tabNames []string
+		for i, tab := range m.tabs {
+			cnt := 0
+			for _, it := range tab.Items {
+				if tab.selected[it.ID] {
+					cnt++
+				}
+			}
+			label := tab.Name
+			if i == m.currentTab {
+				label = activeTabStyle.Render(label)
+			} else {
+				label = inactiveTabStyle.Render(label)
+			}
+			tabNames = append(tabNames, label+" "+faintStyle.Render(fmt.Sprintf("(%d/%d)", cnt, len(tab.Items))))
+		}
+		b.WriteString(strings.Join(tabNames, "  │  "))
+		if m.filter != filterAll {
+			b.WriteString("  " + lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(fmt.Sprintf("[filter: %s]", m.filter)))
+		}
+		b.WriteString("\n" + strings.Repeat("─", 60))
+	} else if m.multiSelect {
+		cnt := 0
+		for _, it := range m.tabs[0].Items {
+			if m.tabs[0].selected[it.ID] {
+				cnt++
+			}
+		}
+		b.WriteString(" " + faintStyle.Render(fmt.Sprintf("(%d selected)", cnt)))
+		if m.filter != filterAll {
+			b.WriteString(" " + lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Render(fmt.Sprintf("[filter: %s]", m.filter)))
+		}
 	}
 	b.WriteString("\n")
 
-	// Search bar
 	if m.searching {
-		b.WriteString("\n")
-		b.WriteString("🔍 ")
-		b.WriteString(m.searchInput.View())
-		b.WriteString("\n")
+		b.WriteString("\n🔍 " + m.searchInput.View() + "\n")
 	} else if m.searchInput.Value() != "" {
-		b.WriteString("\n")
-		b.WriteString(countStyle.Render(fmt.Sprintf("Filter: %s (press / to edit, esc to clear)", m.searchInput.Value())))
-		b.WriteString("\n")
+		b.WriteString("\n" + faintStyle.Render(fmt.Sprintf("Filter: %s (press / to edit, esc to clear)", m.searchInput.Value())) + "\n")
 	}
 	b.WriteString("\n")
 
-	filteredItems := m.getFilteredItems()
-
-	if len(filteredItems) == 0 {
+	tab := m.tabs[m.currentTab]
+	items := m.filteredItems(&tab)
+	if len(items) == 0 {
+		msg := "  (no items)"
 		if m.searchInput.Value() != "" {
-			b.WriteString(lipgloss.NewStyle().Faint(true).Render("  (no matching items)"))
-		} else {
-			b.WriteString(lipgloss.NewStyle().Faint(true).Render("  (no items)"))
+			msg = "  (no matching items)"
 		}
-		b.WriteString("\n")
+		b.WriteString(faintStyle.Render(msg) + "\n")
 	} else {
-		// Show scroll indicator at top
-		if m.offset > 0 {
-			b.WriteString(scrollIndicatorStyle.Render(fmt.Sprintf("  ↑ %d more above", m.offset)))
-			b.WriteString("\n")
+		if tab.offset > 0 {
+			b.WriteString(scrollStyle.Render(fmt.Sprintf("  ↑ %d more above", tab.offset)) + "\n")
 		}
-
-		// Calculate visible range
-		start := m.offset
-		end := min(start+maxVisibleItems, len(filteredItems))
-
-		// Render visible items
-		for i := start; i < end; i++ {
-			item := filteredItems[i]
+		end := min(tab.offset+maxVisibleItems, len(items))
+		for i := tab.offset; i < end; i++ {
+			item := items[i]
+			if !m.multiSelect {
+				if i == tab.cursor {
+					b.WriteString(cursorStyle.Render("> ") + selectedStyle.Render(item.Label) + "\n")
+				} else {
+					b.WriteString("  " + item.Label + "\n")
+				}
+				continue
+			}
 			cursor := "  "
-			if i == m.cursor {
+			if i == tab.cursor {
 				cursor = cursorStyle.Render("> ")
 			}
-
 			checked := "[ ]"
-			if m.selected[item.ID] {
+			if tab.selected[item.ID] {
 				checked = selectedStyle.Render("[x]")
 			}
-
 			b.WriteString(fmt.Sprintf("%s%s %s\n", cursor, checked, item.Label))
 		}
-
-		// Show scroll indicator at bottom
-		remaining := len(filteredItems) - end
-		if remaining > 0 {
-			b.WriteString(scrollIndicatorStyle.Render(fmt.Sprintf("  ↓ %d more below", remaining)))
-			b.WriteString("\n")
+		if rem := len(items) - end; rem > 0 {
+			b.WriteString(scrollStyle.Render(fmt.Sprintf("  ↓ %d more below", rem)) + "\n")
 		}
 	}
 
 	b.WriteString("\n")
-	if m.searching {
-		b.WriteString(lipgloss.NewStyle().Faint(true).Render("↑/↓: navigate • tab: toggle • enter: confirm • esc: clear"))
-	} else {
-		b.WriteString(lipgloss.NewStyle().Faint(true).Render("↑/↓: navigate • space: toggle • a: all/none • f: filter • /: search • enter: confirm • q: quit"))
+	switch {
+	case !m.multiSelect && m.searching:
+		b.WriteString(faintStyle.Render("↑/↓: navigate • enter: select • esc: clear"))
+	case !m.multiSelect:
+		b.WriteString(faintStyle.Render("↑/↓: navigate • /: search • enter: select • q: quit"))
+	case m.searching:
+		b.WriteString(faintStyle.Render("↑/↓: navigate • tab: toggle • enter: confirm • esc: clear"))
+	case m.showTabs:
+		b.WriteString(faintStyle.Render("←/→: switch tab • ↑/↓: navigate • space: toggle • a: all/none • f: filter • /: search • enter: confirm • q: quit"))
+	default:
+		b.WriteString(faintStyle.Render("↑/↓: navigate • space: toggle • a: all/none • f: filter • /: search • enter: confirm • q: quit"))
 	}
-
 	return b.String()
 }
 
-// KeyMap defines the key bindings
-type keyMap struct {
-	Up      key.Binding
-	Down    key.Binding
-	Toggle  key.Binding
-	All     key.Binding
-	Filter  key.Binding
-	Search  key.Binding
-	Confirm key.Binding
-	Quit    key.Binding
+// Model is the Bubble Tea model for multi-select picker.
+type Model struct{ pickerModel }
+
+// SingleModel is the Bubble Tea model for single-select picker.
+type SingleModel struct{ pickerModel }
+
+// TabbedModel is the Bubble Tea model for multi-tab multi-select picker.
+type TabbedModel struct{ pickerModel }
+
+func New(title string, items []Item) Model {
+	return Model{newPickerModel(title, []Tab{{Items: items}}, false, true)}
+}
+func NewSingle(title string, items []Item) SingleModel {
+	return SingleModel{newPickerModel(title, []Tab{{Items: items}}, false, false)}
+}
+func NewTabbed(tabs []Tab) TabbedModel {
+	return TabbedModel{newPickerModel("Create Profile - Select Items", tabs, true, true)}
 }
 
-var keys = keyMap{
-	Up: key.NewBinding(
-		key.WithKeys("up", "k"),
-	),
-	Down: key.NewBinding(
-		key.WithKeys("down", "j"),
-	),
-	Toggle: key.NewBinding(
-		key.WithKeys(" ", "tab"),
-	),
-	All: key.NewBinding(
-		key.WithKeys("a"),
-	),
-	Filter: key.NewBinding(
-		key.WithKeys("f"),
-	),
-	Search: key.NewBinding(
-		key.WithKeys("/"),
-	),
-	Confirm: key.NewBinding(
-		key.WithKeys("enter"),
-	),
-	Quit: key.NewBinding(
-		key.WithKeys("q", "ctrl+c"),
-	),
+func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	pm, cmd := m.updateState(msg)
+	return Model{pm}, cmd
+}
+func (m SingleModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	pm, cmd := m.updateState(msg)
+	return SingleModel{pm}, cmd
+}
+func (m TabbedModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	pm, cmd := m.updateState(msg)
+	return TabbedModel{pm}, cmd
 }
 
-// Run runs the picker and returns selected item IDs
+func (m Model) Selected() []string {
+	var out []string
+	for _, it := range m.tabs[0].Items {
+		if m.tabs[0].selected[it.ID] {
+			out = append(out, it.ID)
+		}
+	}
+	return out
+}
+
+func (m SingleModel) Selected() string {
+	items := m.filteredItems(&m.tabs[0])
+	if len(items) > 0 && m.tabs[0].cursor < len(items) {
+		return items[m.tabs[0].cursor].ID
+	}
+	return ""
+}
+
+func (m TabbedModel) GetTabSelections() map[string][]string {
+	out := make(map[string][]string, len(m.tabs))
+	for _, tab := range m.tabs {
+		var sel []string
+		for _, it := range tab.Items {
+			if tab.selected[it.ID] {
+				sel = append(sel, it.ID)
+			}
+		}
+		out[tab.Name] = sel
+	}
+	return out
+}
+
+// Run runs the multi-select picker and returns selected item IDs.
 func Run(title string, items []Item) ([]string, error) {
-	m := New(title, items)
-	p := tea.NewProgram(m)
-
-	finalModel, err := p.Run()
+	fm, err := tea.NewProgram(New(title, items)).Run()
 	if err != nil {
 		return nil, err
 	}
-
-	fm := finalModel.(Model)
-	if fm.IsQuitting() {
+	res := fm.(Model)
+	if res.IsQuitting() {
 		return nil, nil
 	}
+	return res.Selected(), nil
+}
 
-	return fm.Selected(), nil
+// RunSingle runs the single-select picker and returns selected item ID.
+func RunSingle(title string, items []Item) (string, error) {
+	fm, err := tea.NewProgram(NewSingle(title, items)).Run()
+	if err != nil {
+		return "", err
+	}
+	res := fm.(SingleModel)
+	if res.IsQuitting() {
+		return "", nil
+	}
+	return res.Selected(), nil
+}
+
+// RunTabbed runs the tabbed picker and returns selected items per tab.
+func RunTabbed(tabs []Tab) (map[string][]string, error) {
+	fm, err := tea.NewProgram(NewTabbed(tabs)).Run()
+	if err != nil {
+		return nil, err
+	}
+	res := fm.(TabbedModel)
+	if res.IsQuitting() {
+		return nil, nil
+	}
+	return res.GetTabSelections(), nil
 }

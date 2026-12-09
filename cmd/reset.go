@@ -1,12 +1,10 @@
 package cmd
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -85,11 +83,11 @@ func runReset(cmd *cobra.Command, args []string) error {
 		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(agyLinks), profile.AgyConfigDir())
 	}
 	customHarnessLinks := profile.HarnessManagedLinks(paths)
-	for _, root := range sortedHarnessRoots(customHarnessLinks) {
+	for _, root := range sortedKeys(customHarnessLinks) {
 		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(customHarnessLinks[root]), root)
 	}
 	customHarnessCopies := profile.HarnessManagedCopies(paths)
-	for _, root := range sortedHarnessRoots(customHarnessCopies) {
+	for _, root := range sortedKeys(customHarnessCopies) {
 		fmt.Printf("  Will remove: %d ccp generated file(s) in %s (unless hand-edited)\n", len(customHarnessCopies[root]), root)
 	}
 	// Output-style carriers in omp, pi, opencode and agy are listed now, while the
@@ -108,14 +106,11 @@ func runReset(cmd *cobra.Command, args []string) error {
 	fmt.Println()
 
 	if !resetForce {
-		fmt.Print("This will remove all profiles except the active one. Continue? [y/N] ")
-		reader := bufio.NewReader(os.Stdin)
-		response, err := reader.ReadString('\n')
+		ok, err := confirmPrompt("This will remove all profiles except the active one. Continue? [y/N] ")
 		if err != nil {
 			return err
 		}
-		response = strings.TrimSpace(strings.ToLower(response))
-		if response != "y" && response != "yes" {
+		if !ok {
 			fmt.Println("Aborted")
 			return nil
 		}
@@ -152,7 +147,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 		fmt.Printf("Removed %d ccp link(s) from %s\n", agyRemoved, profile.AgyConfigDir())
 	}
 
-	for _, root := range sortedHarnessRoots(customHarnessLinks) {
+	for _, root := range sortedKeys(customHarnessLinks) {
 		n := 0
 		for _, link := range customHarnessLinks[root] {
 			if !profile.HarnessLinkUnchanged(link) {
@@ -169,7 +164,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	for _, root := range sortedHarnessRoots(customHarnessCopies) {
+	for _, root := range sortedKeys(customHarnessCopies) {
 		removed, kept := profile.RemoveHarnessCopies(customHarnessCopies[root])
 		for _, path := range removed {
 			fmt.Printf("Removed %s\n", path)

@@ -376,7 +376,7 @@ func (f *fakeCredKeychain) Get(key string) ([]byte, string, bool, error) {
 	return v, "", ok, nil
 }
 
-func (f *fakeCredKeychain) Set(string, string, []byte) error       { return nil }
+func (f *fakeCredKeychain) Set(string, string, []byte) error      { return nil }
 func (f *fakeCredKeychain) Delete(string, string) (string, error) { return "", nil }
 
 func (f *fakeCredKeychain) Exists(service, acct string) (bool, error) {
@@ -425,7 +425,7 @@ func TestReader_ReadOtherLogins_ClaudeDarwinAndCache(t *testing.T) {
 	absGt, _ := filepath.Abs(gtDir)
 	store := &fakeCredKeychain{
 		secrets: map[string][]byte{
-			migration.KeychainServiceFor("", true):       cred(now.Add(time.Hour)),
+			migration.KeychainServiceFor("", true):               cred(now.Add(time.Hour)),
 			migration.LoginKey("darwin", filepath.Clean(absDef)): cred(now.Add(time.Hour)),
 			migration.LoginKey("darwin", filepath.Clean(absGt)):  []byte(`{"mcpOAuth":{"s":{"accessToken":"x"}}}`),
 		},
@@ -530,7 +530,6 @@ func TestReader_ReadOtherLogins_LinuxDeduplicatesGlobalSymlink(t *testing.T) {
 		t.Errorf("got = %+v", got)
 	}
 }
-
 
 // The plain agy login is no longer an other login, and listing them never
 // starts agy.

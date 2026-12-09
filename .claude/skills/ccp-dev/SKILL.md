@@ -1,120 +1,79 @@
 ---
 name: ccp-dev
-description: "Develop, debug, and extend ccp — the Claude Code Profile Manager CLI. Use when: adding a new command, fixing a bug in profile/hub/source logic, extending the source system, modifying settings generation, working with symlinks or manifests, understanding how ccp works internally. Actions: build, fix, add, extend, refactor, debug ccp code. Keywords: ccp, profile manager, hub item, source install, Cobra command, settings template, manifest, picker, fuzzy search, symlink, migration, go build, go test. Casual triggers: 'add a command to ccp', 'ccp is broken', 'how does ccp source work', 'new ccp feature', 'profile not switching', 'hub items not linking', 'picker not working'."
+description: "Develop, debug, and extend ccp (Claude Code Profile Manager CLI). Use when modifying Cobra commands, harness isolation/renders, caching, profile/hub/source logic, settings generation, pickers, migrations, symlinks, or tests in Go. For using ccp as a CLI user, use the `ccp` skill."
 ---
 
 # ccp Development
 
-Go CLI tool for managing Claude Code profiles via a central hub.
+Go CLI (`github.com/samhvw8/claude-code-profile`) for managing Claude Code and multi-harness profiles through a central hub.
 
 ## Architecture
 
-```
-cmd/                    # Cobra commands — thin wrappers calling internal/
+```text
+cmd/                    # Feature-grouped Cobra commands; keep thin and delegate to internal/
+└── ccp/                # Binary entry point (go build -o ccp ./cmd/ccp)
 internal/
-├── config/             # Paths, CcpConfig (ccp.toml), types
-├── errors/             # Custom error types
-├── hub/                # Hub scanning, templates, item management
-├── source/             # Source system (providers, registries, installer)
-├── profile/            # Profile CRUD, manifest, settings generation, drift
-├── symlink/            # Platform-specific symlink operations (unix/windows)
-├── migration/          # Format migrations, rollback
-└── picker/             # Bubble Tea TUI (fuzzy search, tab-to-toggle, fzf-style)
+├── accountusage/       # OAuth usage/profile polling & --account auto selection
+├── config/             # Path resolution, CcpConfig (ccp.toml), CcpLock (ccp.lock), hook JSON types
+├── hookadapt/          # Cross-harness hook translation (agy payload and answer adaptation)
+├── hub/                # Hub scanning, item management, settings templates, bundles, item validation
+├── migration/          # Init, reset, legacy migrations (legacy_migrator.go), keychain cache
+├── picker/             # Unified Bubble Tea TUI (Model, SingleModel, TabbedModel in picker.go; fuzzy.go)
+├── profile/            # Profile CRUD, manifests, settings, drift, harness sync, per-session renders
+├── source/             # Source system (Registry -> Provider -> Installer, shadow links, ccp.toml)
+└── symlink/            # Platform-specific symlink operations (unix/windows build tags)
 ```
 
 ## Patterns
 
-### Adding a Command
-1. Create `cmd/<parent>_<child>.go` (or `cmd/<name>.go` for top-level)
-2. Define `var <name>Cmd = &cobra.Command{...}` with `RunE`
-3. Register in `init()` with `parentCmd.AddCommand()`
-4. Keep cmd layer thin — delegate to `internal/`
+### Adding or Updating Commands
+1. Group commands by feature in `cmd/<command>.go` (split large helpers into `cmd/<area>_ops.go`, `cmd/helpers.go`, or `cmd/envfile.go` rather than one file per subcommand).
+2. Keep `cmd/` thin: validate flags/args, call `internal/`, and format output.
+3. Update `TestCLIFlagContracts` in `cmd/doctor_contract_test.go` whenever adding, renaming, or removing top-level commands, aliases, or key flags (`ccp run` uses `DisableFlagParsing: true` + `parseRunArgs` in `cmd/run.go`).
+4. Respect the **7-concept budget** (6 in use): prefer flags on existing commands over adding new top-level commands.
 
-**Watch out:** Max 7 user-facing concepts (6 in use). Prefer flags on existing commands over new commands.
+### Profile Safety & Nil Checks
+- Always validate profile names through `profile.ValidateProfileName` (`Manager.{Get,Create,Delete,Exists}` in `internal/profile/profile.go` and `cmd/profile.go`) to block path traversal, hidden names, whitespace, and `"shared"`.
+- `Manager.Get(name)` returns `(nil, nil)` when the profile directory does not exist; always check `err != nil || p == nil` before dereferencing `*profile.Profile`.
 
-### Reaching the other harnesses
-- A command that changes the active profile or hub items calls `followHarnesses` (`cmd/follow.go`), or sets it as a Cobra `PostRun`. It is the one place a change reaches agy, opencode, pi, omp (style only) and custom harnesses, and only those the user opted into.
-- `ccp profile sync` adds a full omp sync (`syncOptedInOmp`) and runs `syncNamedHarnesses` for `--harness`. A new built-in harness goes into `builtinHarnesses` and that switch in `cmd/profile_sync.go`.
-- Global harness folders hold the active profile only (`globalActive` ignores `CLAUDE_CONFIG_DIR`). Never write another profile into them without an explicit request.
-- Test harness writes with a scratch HOME (`accountCmdEnv`). A real run with `./ccp` rewrites agy's `hooks.json` to call the repo build: re-run the installed `ccp agy sync` afterwards.
+### Harnesses, Per-Session Isolation & Caching
+- **Global follow:** commands changing the active profile or hub links call `followHarnesses` (`cmd/follow.go`). `ccp profile sync` runs full `OmpSync` when opted in plus `syncNamedHarnesses` (`builtinHarnesses` in `cmd/profile_ops.go`) for `--harness`.
+- **Per-session isolated renders (`internal/profile/render*.go`):** `ccp run` renders isolated workspaces under `~/.ccp/state/render/<harness>/<key>/` (`render.go`, `render_agy.go`, `render_opencode.go`, `render_omp.go`, `render_pi.go`, `render_lock_{unix,other}.go`, `frontmatter.go`, `pathutil.go`).
+- **Fingerprint & stamp invariants:**
+  - Every input read during render or `OmpSync` must be hashed in `computeRenderFingerprint` (`render.go`) and `ompGlobalFingerprint` (`omp.go`): `hub.BundleManifestFile` (`bundle.yaml`), `hashManifestRules` (for unlinked harness-scoped hub rules), `hashHookDir`/`hashHooksUnderDir` (profile, manifest, and bundle hooks for `agy`), dual `follow` stats for `agyAllowlistEntries`, and global `plugins/*/mcp_config.json`.
+  - Keep `ompGlobalConfigUsesClaudeProvider` (`omp.go`) fail-closed (`return true` when `~/.omp/agent/config.yml` is missing or unreadable YAML) so fast-path `omp` launches never leak `~/.claude` from another active profile.
+- **CLI help contract & live probe:** `harness_contract.go` verifies CLI flag/subcommand parity and live `omp` zero-leak isolation (`ccp doctor --probe`). Keep the five `var <name> = map[string]bool{...}` declarations in `render_opencode.go`, `render_omp.go`, and `render_pi.go` as standalone multi-line literals (`contract_oracle.py` and `Verify*HelpContract` depend on them).
+- **Project-scoped shims (`cmd/use.go`, `cmd/envfile.go`):** `ccp use <p> --harness <h>` writes `CCP_<H>_PROFILE` to `mise.local.toml` (`.envrc` fallback) and maintains shared pass-through shims in `~/.ccp/bin/harnesses/` (`CCP_BYPASS=1` bypasses).
+- **Test hygiene:** keep harness tests in scratch `HOME` (`accountCmdEnv`); if running a local `./ccp` build touches `~/.gemini/config/plugins/ccp/hooks.json`, re-run the installed `ccp agy sync` afterward.
 
-### Picker TUI (`internal/picker/`)
-
-| File | Model | Use |
-|------|-------|-----|
-| `picker.go` | `Model` | Multi-select with checkboxes |
-| `single.go` | `SingleModel` | Single-select (profile switch) |
-| `tabbed.go` | `TabbedModel` | Multi-tab multi-select (profile create/edit) |
-| `fuzzy.go` | — | fzf-style fuzzy scorer + `sortByFuzzyScore()` |
-
-**Key behavior (fzf-style):**
-- `/` enters search mode — type to fuzzy-filter, results sorted by match quality
-- In search mode: `↑`/`↓` navigate, `Tab` toggles, `Enter` confirms, `Esc` clears
-- In normal mode: `Tab`/`Space` toggle, `a` all/none, `f` filter checked/unchecked
-- Fuzzy scoring: consecutive char bonus, word boundary bonus, start-of-string bonus
-- `getFilteredItems()` applies filter mode first, then `sortByFuzzyScore()` if search active
-
-### Source System
-Three-layer: Registry → Provider → Installer
-- Registry: resolves package ID to URL (skills.sh, GitHub, manual)
-- Provider: fetches content (git clone, HTTP download)
-- Installer: discovers items in source dir, copies to hub
-- Layouts: root `skills/`, `.claude/skills/`, `.claude-plugin/plugin.json`, `plugins/<name>/skills/`
-
-### Settings Generation
-Single function, not a pipeline:
-`profile.GenerateSettings(manifest, hubDir)` — loads template, overlays hooks, returns map.
-No processor/builder interfaces (deliberately simplified in v0.28).
-
-### Symlinks
-Use `internal/symlink/` package. Relative symlinks for portability.
-**Watch out:** macOS `/var` → `/private/var`. Use `filepath.EvalSymlinks()` in tests.
-**Watch out:** `os.Readlink` returns raw target — resolve relative targets with `filepath.Join(filepath.Dir(link), target)` before `os.Stat`.
+### Picker, Sources, Settings, Migrations, Symlinks
+- **Picker (`internal/picker/`):** `picker.go` implements multi-select (`Model`), single-select (`SingleModel`), and multi-tab (`TabbedModel`); `fuzzy.go` scores `/` search queries without external fuzzy libraries.
+- **Source system (`internal/source/`):** three layers — `registry*.go` (skills.sh, GitHub), `provider.go` (shared `fetchJSON` + `provider_git.go`, `provider_http.go`), and `installer.go` (`shadow.go`, `project.go`), with shared types/errors/URL/follow helpers in `types.go`.
+- **Settings generation:** single-function pipeline `profile.GenerateSettings(manifest, paths, profileDir)` (`generator.go`) + `GenerateSettingsHooks` (`settings_generator.go`); never re-introduce processor chains or key fragments.
+- **Migrations (`internal/migration/`):** consolidated legacy migrators live in `legacy_migrator.go`; macOS `KeychainStore.ListServices` (`credentials.go`) caches `login.keychain-db` service dumps keyed by path, size, mtime, and prefix.
+- **Symlinks (`internal/symlink/`):** prefer relative symlinks; on macOS handle `/var` → `/private/var` via `filepath.EvalSymlinks()`, and resolve relative `os.Readlink` targets with `filepath.Dir(link)` before `os.Stat`.
 
 ## Anti-Patterns (Do NOT Re-introduce)
 
 | Pattern | Why Removed |
 |---------|-------------|
-| Engines/Contexts | Premature abstraction for solo-dev tool |
-| Setting fragments | Per-key YAML replaced by complete templates |
-| CLAUDE.md @import parsing | Too complex for niche feature |
-| Processor interface chains | Single function suffices |
-| Configurable data sharing | All data always shared |
-| Force-updating git tags | Prevents GitHub CI from re-running |
-| External fuzzy lib | Hand-rolled 70-line scorer suffices |
+| Engines / Contexts | Premature abstraction for solo-dev CLI |
+| Setting fragments | Per-key YAML replaced by full templates |
+| `CLAUDE.md` `@import` parsing | High complexity for niche usage |
+| Processor interface chains | Direct functions (`GenerateSettings`) suffice |
+| Configurable data sharing | All session data dirs share unconditionally |
+| Force-updating git tags | Prevents GitHub release CI from re-running |
+| External fuzzy library | 70-line hand-rolled `fuzzy.go` scorer suffices |
 
-## Build & Test
+## Build, Test & Verification
 
 ```bash
-go build -o ccp ./cmd/ccp  # Build
-go test ./...              # All tests
-go test ./... -v           # Verbose
-go mod tidy                # Dependencies
+go build -o ccp ./cmd/ccp                                      # or: mise run build
+go test -count=1 ./...                                         # Full suite
+go test -race -count=1 ./internal/profile/... ./cmd/... ./internal/migration/...
+go vet ./...
+codegraph cycles                                               # Must report 0 circular imports
+okf validate .okf                                              # Check OKF docs (.okf/index.md uses v0.2)
 ```
 
-## Key Types
-
-```go
-type Paths struct {
-    CcpDir, ClaudeDir, GlobalClaudeDir string
-    HubDir, ProfilesDir, SharedDir, StoreDir string
-}
-type Manifest struct {
-    Version int
-    Name, Description, SettingsTemplate string
-    Hub HubLinks
-}
-type Source struct {
-    Registry, Provider, URL, Path, Ref, Commit string
-    Installed []string
-}
-```
-
-## Decision Heuristics
-
-- Flat profiles, no composition layers
-- Hub IS the sharing mechanism
-- Complete templates over fragments
-- Max 7 user-facing concepts (6 in use)
-- If it can be a flag, don't make it a command
-- Hidden commands are OK for power users
+Read project knowledge with `okf find <query>` and `okf show <path#section>` before editing an unfamiliar area (`architecture/package-layout.md`, `cli/command-reference.md`, `decisions/harness-profile-management.md`).

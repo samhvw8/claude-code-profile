@@ -222,3 +222,13 @@ No service.
 [^probe]: Live runs on 2026-11-28: agy `-p` twice and two interactive sessions at once, opencode
 `debug agents` and `debug config` with and without `--standalone`, omp `-p` with `--add-dir`,
 pi `-p` with and without `--no-context-files --no-skills`. Probe folders were removed afterwards.
+
+# Addendum (2026-12-07): Project-scoped per-harness shims (Hybrid A)
+
+To run different profiles per harness inside the same project using plain `claude`, `agy`, `opencode`, `omp`, and `pi` without changing global binaries:
+
+- **Shared opt-in shim folder (`~/.ccp/bin/harnesses/`):** `ccp use <profile> --harness <h>` writes shared pass-through POSIX shims (`agy`, `opencode`, `omp`, `pi`) into `~/.ccp/bin/harnesses/`. Outside opted-in projects, that folder is **not** on `PATH`.
+- **Project activation (`mise.local.toml` / `.envrc`):** `ccp use <profile> --harness <h>` sets `CCP_<HARNESS>_PROFILE` (`CCP_AGY_PROFILE`, `CCP_OPENCODE_PROFILE`, `CCP_OMP_PROFILE`, `CCP_PI_PROFILE`) and prepends `~/.ccp/bin/harnesses` to `_.path` in `mise.local.toml` (gitignored via `.git/info/exclude`, or `.envrc` when no mise file exists). `--harness claude` or `--local` sets `CLAUDE_CONFIG_DIR` in `mise.local.toml`.
+- **Pass-through default & bypass:** When `CCP_<HARNESS>_PROFILE` is unset or `CCP_BYPASS=1` is set, the shim executes the real binary directly outside `~/.ccp/bin/harnesses/`. When `CCP_<HARNESS>_PROFILE` is set, it runs `ccp run "$CCP_<HARNESS>_PROFILE" -- "$real" "$@"`.
+- **Env resolution & anti-recursion:** `ccp run -- <h>` resolves `CCP_<HARNESS>_PROFILE` when no positional `<profile>` or `--account` is passed. Both `ccp run` and `ccp doctor --probe` resolve binaries outside `~/.ccp/bin/harnesses/` (and `doctor` sets `CCP_BYPASS=1`) so explicit `ccp run <other> -- <h>` never loops back into a project shim.
+- **`--clear` cleanup:** `ccp use --harness <h> --clear [--local]` removes the override env var and drops `~/.ccp/bin/harnesses` from `_.path` / `PATH_add` once no `CCP_*_PROFILE` entries remain in that file.

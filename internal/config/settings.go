@@ -18,18 +18,6 @@ type SettingsHookCommand struct {
 	Timeout int    `json:"timeout"`
 }
 
-// NewSettings creates an empty Settings structure
-func NewSettings() *Settings {
-	return &Settings{
-		Hooks: make(map[HookType][]SettingsHookEntry),
-	}
-}
-
-// AddHookEntry adds a hook entry to the settings
-func (s *Settings) AddHookEntry(hookType HookType, entry SettingsHookEntry) {
-	s.Hooks[hookType] = append(s.Hooks[hookType], entry)
-}
-
 // NewSettingsHookEntry creates a hook entry for settings.json
 func NewSettingsHookEntry(matcher, command string, timeout int) SettingsHookEntry {
 	return SettingsHookEntry{

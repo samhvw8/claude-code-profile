@@ -53,7 +53,7 @@ The hub stores real content only for **local items** — anything that is not a 
 
 The local-edit guard and the commit lock need a git source. An item that resolves outside
 `sources/` is refused. In `internal/source/shadow.go`: `InstallMode` (`Shadow`, `Clone`),
-`Installer.State`, `Reshadow`, `FollowUpdate` (in `follow.go`), `IsShadow`, `LocalEdits`, `SweepLeftovers`, `ValidCommit` and
+`Installer.State`, `Reshadow`, `FollowUpdate` (in `types.go`), `IsShadow`, `LocalEdits`, `SweepLeftovers`, `ValidCommit` and
 `GitProvider.CheckoutCommit`.
 
 # Discovery layouts

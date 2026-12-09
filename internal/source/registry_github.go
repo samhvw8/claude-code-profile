@@ -2,7 +2,6 @@ package source
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -13,7 +12,6 @@ import (
 
 const githubAPIBase = "https://api.github.com"
 
-// GitHubRegistry searches GitHub for claude-related repos
 type GitHubRegistry struct {
 	baseURL string
 	client  *http.Client
@@ -21,41 +19,33 @@ type GitHubRegistry struct {
 }
 
 func init() {
-	RegisterRegistryProvider(&GitHubRegistry{
-		baseURL: githubAPIBase,
-		client:  http.DefaultClient,
-	})
+	RegisterRegistryProvider(&GitHubRegistry{baseURL: githubAPIBase, client: http.DefaultClient})
 }
 
-func (r *GitHubRegistry) Name() string {
-	return "github"
-}
+func (r *GitHubRegistry) Name() string { return "github" }
 
 func (r *GitHubRegistry) CanHandle(identifier string) bool {
-	// Explicit github: prefix
 	if strings.HasPrefix(identifier, "github:") {
 		return true
 	}
-	// owner/repo@ref format (@ indicates explicit ref, treat as direct GitHub)
-	if strings.Contains(identifier, "@") && strings.Contains(identifier, "/") {
-		// Exclude URLs
-		if strings.Contains(identifier, "://") || strings.Contains(identifier, ".com") {
-			return false
-		}
-		return true
+	return strings.Contains(identifier, "@") && strings.Contains(identifier, "/") &&
+		!strings.Contains(identifier, "://") && !strings.Contains(identifier, ".com")
+}
+
+func (r *GitHubRegistry) headers() map[string]string {
+	h := map[string]string{"Accept": "application/vnd.github.v3+json"}
+	if r.token != "" {
+		h["Authorization"] = "token " + r.token
 	}
-	return false
+	return h
 }
 
 func (r *GitHubRegistry) Search(ctx context.Context, query string, opts SearchOptions) ([]PackageInfo, error) {
 	cfg := config.GetConfig()
-
-	// Use topics from config
 	topics := cfg.GitHub.Topics
 	if len(topics) == 0 {
 		topics = []string{"agent-skills", "claude-code", "claude-skills", "awesome-skills", "claude-plugin"}
 	}
-
 	perPage := cfg.GitHub.PerPage
 	if perPage == 0 {
 		perPage = 10
@@ -63,10 +53,8 @@ func (r *GitHubRegistry) Search(ctx context.Context, query string, opts SearchOp
 
 	seen := make(map[string]bool)
 	var packages []PackageInfo
-
 	for _, topic := range topics {
-		searchQuery := fmt.Sprintf("%s topic:%s", query, topic)
-		results, err := r.doSearch(ctx, searchQuery, perPage)
+		results, err := r.doSearch(ctx, fmt.Sprintf("%s topic:%s", query, topic), perPage)
 		if err != nil {
 			continue
 		}
@@ -77,8 +65,6 @@ func (r *GitHubRegistry) Search(ctx context.Context, query string, opts SearchOp
 			}
 		}
 	}
-
-	// Limit results
 	limit := 20
 	if opts.Limit > 0 {
 		limit = opts.Limit
@@ -86,7 +72,6 @@ func (r *GitHubRegistry) Search(ctx context.Context, query string, opts SearchOp
 	if len(packages) > limit {
 		packages = packages[:limit]
 	}
-
 	return packages, nil
 }
 
@@ -98,27 +83,6 @@ func (r *GitHubRegistry) doSearch(ctx context.Context, searchQuery string, perPa
 	q.Set("per_page", fmt.Sprintf("%d", perPage))
 	baseURL.RawQuery = q.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, "GET", baseURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if r.token != "" {
-		req.Header.Set("Authorization", "token "+r.token)
-	}
-
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return nil, &SourceError{Op: "github search", Err: err}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, &SourceError{Op: "github search",
-			Err: fmt.Errorf("status %d", resp.StatusCode)}
-	}
-
 	var result struct {
 		Items []struct {
 			FullName    string   `json:"full_name"`
@@ -127,60 +91,22 @@ func (r *GitHubRegistry) doSearch(ctx context.Context, searchQuery string, perPa
 			HTMLURL     string   `json:"html_url"`
 		} `json:"items"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := fetchJSON(ctx, r.client, baseURL.String(), r.headers(), "github search", "", &result); err != nil {
 		return nil, err
 	}
-
 	packages := make([]PackageInfo, len(result.Items))
 	for i, item := range result.Items {
 		packages[i] = PackageInfo{
-			ID:          item.FullName,
-			Name:        item.FullName,
-			Description: item.Description,
-			Registry:    "github",
-			Tags:        item.Topics,
+			ID: item.FullName, Name: item.FullName, Description: item.Description,
+			Registry: "github", Tags: item.Topics,
 		}
 	}
-
 	return packages, nil
 }
 
 func (r *GitHubRegistry) Get(ctx context.Context, packageID string) (*PackageDetails, error) {
 	packageID = strings.TrimPrefix(packageID, "github:")
-
-	// Parse ref from owner/repo@ref format
-	var requestedRef string
-	if idx := strings.Index(packageID, "@"); idx != -1 {
-		requestedRef = packageID[idx+1:]
-		packageID = packageID[:idx]
-	}
-
-	u := fmt.Sprintf("%s/repos/%s", r.baseURL, packageID)
-
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if r.token != "" {
-		req.Header.Set("Authorization", "token "+r.token)
-	}
-
-	resp, err := r.client.Do(req)
-	if err != nil {
-		return nil, &SourceError{Op: "github get", Source: packageID, Err: err}
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, &SourceError{Op: "github get", Source: packageID, Err: ErrSourceNotFound}
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, &SourceError{Op: "github get", Source: packageID,
-			Err: fmt.Errorf("status %d", resp.StatusCode)}
-	}
+	packageID, requestedRef, _ := strings.Cut(packageID, "@")
 
 	var result struct {
 		FullName      string   `json:"full_name"`
@@ -190,23 +116,16 @@ func (r *GitHubRegistry) Get(ctx context.Context, packageID string) (*PackageDet
 		CloneURL      string   `json:"clone_url"`
 		DefaultBranch string   `json:"default_branch"`
 	}
-
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	u := fmt.Sprintf("%s/repos/%s", r.baseURL, packageID)
+	if err := fetchJSON(ctx, r.client, u, r.headers(), "github get", packageID, &result); err != nil {
 		return nil, err
 	}
-
-	// Use requestedRef if provided, otherwise default branch
 	ref := result.DefaultBranch
 	if requestedRef != "" {
 		ref = requestedRef
 	}
-
 	return &PackageDetails{
-		ID:           result.FullName,
-		Name:         result.FullName,
-		Description:  result.Description,
-		Registry:     "github",
-		Tags:         result.Topics,
+		PackageInfo:  PackageInfo{ID: result.FullName, Name: result.FullName, Description: result.Description, Registry: "github", Tags: result.Topics},
 		DownloadURL:  result.CloneURL,
 		ProviderType: "git",
 		Ref:          ref,

@@ -150,10 +150,6 @@ func commandHarness(cmd0 string) string {
 	}
 }
 
-func hasAppDataDirFlag(args []string) bool {
-	return hasAgyFlag(args, "app_data_dir")
-}
-
 // hasAgyFlag reports whether args set the Go-style flag name (-name, --name,
 // with or without =value) before a "--".
 func hasAgyFlag(args []string, name string) bool {
@@ -189,6 +185,11 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		}
 	}()
 	cmdArgs := slices.Clone(ra.command)
+	if ra.profile == "" && !ra.accountSet && len(cmdArgs) > 0 {
+		if envVar := profile.HarnessProfileEnvVar(detectRunHarness(cmdArgs[0])); envVar != "" {
+			ra.profile = strings.TrimSpace(os.Getenv(envVar))
+		}
+	}
 	harness := ""
 	isAuto, pool, err := profile.ParseAutoAccount(ra.account)
 	if err != nil {
@@ -245,12 +246,8 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		if dir := currentAccountDir(paths); dir != "" {
 			if h, err := profile.AccountHarness(dir); err == nil && h == harness && h == profile.HarnessClaude && commandHarness(cmdArgs[0]) == profile.HarnessClaude {
 				if bound, err := profile.AccountProfile(dir); err == nil {
-					cmdArgs = withProfileMCP(paths, bound, cmdArgs)
-					if ra.style != "" {
-						cmdArgs, err = applyClaudeStyleFlag(paths, bound, ra.style, cmdArgs)
-						if err != nil {
-							return nil, release, err
-						}
+					if cmdArgs, err = prepareClaudeLaunchArgs(paths, bound, ra.style, cmdArgs); err != nil {
+						return nil, release, err
 					}
 				}
 				execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
@@ -258,16 +255,10 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 				return execCmd, release, nil
 			}
 		}
-		// A session started as a token run keeps it: its token-run folder
-		// and the token it already has in its environment.
 		if harness == profile.HarnessClaude && commandHarness(cmdArgs[0]) == profile.HarnessClaude {
 			if _, prof, ok := currentTokenRunDir(paths); ok {
-				cmdArgs = withProfileMCP(paths, prof, cmdArgs)
-				if ra.style != "" {
-					cmdArgs, err = applyClaudeStyleFlag(paths, prof, ra.style, cmdArgs)
-					if err != nil {
-						return nil, release, err
-					}
+				if cmdArgs, err = prepareClaudeLaunchArgs(paths, prof, ra.style, cmdArgs); err != nil {
+					return nil, release, err
 				}
 				execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
 				execCmd.Env = os.Environ()
@@ -321,12 +312,8 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 			default:
 				fmt.Fprintf(os.Stderr, "ccp: no account of profile %s is logged in; running on the profile\n", profileName)
 			}
-			cmdArgs = withProfileMCP(paths, profileName, cmdArgs)
-			if ra.style != "" && runH == profile.HarnessClaude {
-				cmdArgs, err = applyClaudeStyleFlag(paths, profileName, ra.style, cmdArgs)
-				if err != nil {
-					return nil, release, err
-				}
+			if cmdArgs, err = prepareClaudeLaunchArgs(paths, profileName, ra.style, cmdArgs); err != nil {
+				return nil, release, err
 			}
 			execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
 			execCmd.Env = profile.WithEnv(os.Environ(), "CLAUDE_CONFIG_DIR="+paths.ProfileDir(profileName))
@@ -342,9 +329,13 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 	}
 
 	if runH == profile.HarnessAgy {
-		exe, err := exec.LookPath(cmdArgs[0])
+		realAgy := resolveOutsideHarnessShims(cmdArgs[0], paths.HarnessBinDir())
+		exe, err := exec.LookPath(realAgy)
 		if err != nil {
 			return nil, release, fmt.Errorf("agy not found on PATH; install Antigravity CLI (agy) first: %w", err)
+		}
+		if profile.SameDir(filepath.Dir(exe), paths.HarnessBinDir()) {
+			return nil, release, fmt.Errorf("agy not found outside %s", paths.HarnessBinDir())
 		}
 		mgr := profile.NewManager(paths)
 		var settingsPath string
@@ -397,43 +388,34 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		if account != "" {
 			return nil, release, fmt.Errorf("--account is not supported for %s", runH)
 		}
+		realCmd := resolveOutsideHarnessShims(cmdArgs[0], paths.HarnessBinDir())
+		if resolved, lookErr := exec.LookPath(realCmd); lookErr == nil && profile.SameDir(filepath.Dir(resolved), paths.HarnessBinDir()) {
+			return nil, release, fmt.Errorf("%s not found outside %s", runH, paths.HarnessBinDir())
+		}
 		p, err := profile.NewManager(paths).Get(profileName)
 		if err != nil {
 			return nil, release, err
 		}
+		var flags, launchEnv, unsetEnv []string
 		switch runH {
 		case "opencode":
-			flags, launchEnv, _, err := profile.OpencodeSessionLaunch(paths, p, ra.style, cmdArgs[1:], os.Environ())
-			if err != nil {
-				return nil, release, err
-			}
-			launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
-			execCmd := exec.Command(cmdArgs[0], launchArgs...)
-			execCmd.Env = profile.WithEnv(os.Environ(), launchEnv...)
-			return execCmd, release, nil
+			flags, launchEnv, _, err = profile.OpencodeSessionLaunch(paths, p, ra.style, cmdArgs[1:], os.Environ())
 		case "omp":
-			flags, launchEnv, unsetEnv, _, err := profile.OmpSessionLaunch(paths, p, ra.style, cmdArgs[1:], os.Environ())
-			if err != nil {
-				return nil, release, err
-			}
-			env := os.Environ()
-			for _, k := range unsetEnv {
-				env = withoutEnv(env, k)
-			}
-			launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
-			execCmd := exec.Command(cmdArgs[0], launchArgs...)
-			execCmd.Env = profile.WithEnv(env, launchEnv...)
-			return execCmd, release, nil
+			flags, launchEnv, unsetEnv, _, err = profile.OmpSessionLaunch(paths, p, ra.style, cmdArgs[1:], os.Environ())
 		case "pi":
-			flags, launchEnv, _, err := profile.PiSessionLaunch(paths, p, ra.style, cmdArgs[1:], os.Environ())
-			if err != nil {
-				return nil, release, err
-			}
-			launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
-			execCmd := exec.Command(cmdArgs[0], launchArgs...)
-			execCmd.Env = profile.WithEnv(os.Environ(), launchEnv...)
-			return execCmd, release, nil
+			flags, launchEnv, _, err = profile.PiSessionLaunch(paths, p, ra.style, cmdArgs[1:], os.Environ())
 		}
+		if err != nil {
+			return nil, release, err
+		}
+		env := os.Environ()
+		for _, k := range unsetEnv {
+			env = withoutEnv(env, k)
+		}
+		launchArgs := append(slices.Clone(flags), cmdArgs[1:]...)
+		execCmd := exec.Command(realCmd, launchArgs...)
+		execCmd.Env = profile.WithEnv(env, launchEnv...)
+		return execCmd, release, nil
 	}
 
 	var configDir string
@@ -466,16 +448,24 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 			reportAccountOnlyMCP(paths, profileName, account, configDir)
 		}
 	}
-	cmdArgs = withProfileMCP(paths, profileName, cmdArgs)
-	if ra.style != "" && runH == profile.HarnessClaude {
-		cmdArgs, err = applyClaudeStyleFlag(paths, profileName, ra.style, cmdArgs)
-		if err != nil {
+	if runH == profile.HarnessClaude {
+		if cmdArgs, err = prepareClaudeLaunchArgs(paths, profileName, ra.style, cmdArgs); err != nil {
 			return nil, release, err
 		}
+	} else {
+		cmdArgs = withProfileMCP(paths, profileName, cmdArgs)
 	}
 	execCmd := exec.Command(cmdArgs[0], cmdArgs[1:]...)
 	execCmd.Env = profile.WithEnv(env, "CLAUDE_CONFIG_DIR="+configDir)
 	return execCmd, release, nil
+}
+
+func prepareClaudeLaunchArgs(paths *config.Paths, profileName, styleOverride string, cmdArgs []string) ([]string, error) {
+	cmdArgs = withProfileMCP(paths, profileName, cmdArgs)
+	if styleOverride != "" {
+		return applyClaudeStyleFlag(paths, profileName, styleOverride, cmdArgs)
+	}
+	return cmdArgs, nil
 }
 
 func applyClaudeStyleFlag(paths *config.Paths, profileName, styleOverride string, cmdArgs []string) ([]string, error) {
@@ -485,6 +475,9 @@ func applyClaudeStyleFlag(paths *config.Paths, profileName, styleOverride string
 	p, err := profile.NewManager(paths).Get(profileName)
 	if err != nil {
 		return nil, err
+	}
+	if p == nil {
+		return nil, fmt.Errorf("profile not found: %s", profileName)
 	}
 	sel, err := profile.ResolveOutputStyle(p, styleOverride)
 	if err != nil {
@@ -598,7 +591,13 @@ func parseRunArgs(args []string) (runArgs, error) {
 		return ra, nil
 	}
 	if ra.profile == "" && !ra.accountSet {
-		return ra, fmt.Errorf("profile name required (or --account)")
+		envVar := ""
+		if len(ra.command) > 0 {
+			envVar = profile.HarnessProfileEnvVar(detectRunHarness(ra.command[0]))
+		}
+		if envVar == "" || strings.TrimSpace(os.Getenv(envVar)) == "" {
+			return ra, fmt.Errorf("profile name required (or --account)")
+		}
 	}
 	if len(ra.command) == 0 {
 		return ra, fmt.Errorf("command required after --")

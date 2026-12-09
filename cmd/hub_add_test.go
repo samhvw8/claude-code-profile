@@ -76,3 +76,9 @@ func TestPromoteToHub_ReplaceWithDanglingSourceKeepsHubItem(t *testing.T) {
 		t.Errorf("hub item deleted: %v", err)
 	}
 }
+
+func TestHubAdd_FromProfileFlagRegistered(t *testing.T) {
+	if f := hubAddCmd.Flags().Lookup("from-profile"); f == nil {
+		t.Fatalf("expected --from-profile flag on 'ccp hub add'")
+	}
+}

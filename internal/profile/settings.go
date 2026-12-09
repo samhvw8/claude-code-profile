@@ -27,10 +27,9 @@ type Settings struct {
 	rawData       map[string]any
 }
 
-// LoadSettings loads settings.json from a profile directory
+// LoadSettings loads settings.json from a profile directory.
 func (sm *SettingsManager) LoadSettings(profileDir string) (*Settings, error) {
 	settingsPath := filepath.Join(profileDir, "settings.json")
-
 	data, err := os.ReadFile(settingsPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -46,90 +45,26 @@ func (sm *SettingsManager) LoadSettings(profileDir string) (*Settings, error) {
 	if err := json.Unmarshal(data, &rawData); err != nil {
 		return nil, err
 	}
-
-	settings := &Settings{
-		Hooks:   make(map[config.HookType][]config.SettingsHookEntry),
-		rawData: rawData,
+	var typed struct {
+		Hooks map[config.HookType][]config.SettingsHookEntry `json:"hooks"`
 	}
-
-	// Parse hooks if present
-	if hooksData, ok := rawData["hooks"].(map[string]any); ok {
-		for hookTypeName, entries := range hooksData {
-			hookType := config.HookType(hookTypeName)
-			if entriesArr, ok := entries.([]any); ok {
-				for _, entry := range entriesArr {
-					if entryMap, ok := entry.(map[string]any); ok {
-						hookEntry := config.SettingsHookEntry{}
-						if matcher, ok := entryMap["matcher"].(string); ok {
-							hookEntry.Matcher = matcher
-						}
-						if hooksArr, ok := entryMap["hooks"].([]any); ok {
-							for _, h := range hooksArr {
-								if hMap, ok := h.(map[string]any); ok {
-									cmd := config.SettingsHookCommand{Type: "command"}
-									if c, ok := hMap["command"].(string); ok {
-										cmd.Command = c
-									}
-									if t, ok := hMap["timeout"].(float64); ok {
-										cmd.Timeout = int(t)
-									}
-									if tp, ok := hMap["type"].(string); ok {
-										cmd.Type = tp
-									}
-									hookEntry.Hooks = append(hookEntry.Hooks, cmd)
-								}
-							}
-						}
-						settings.Hooks[hookType] = append(settings.Hooks[hookType], hookEntry)
-					}
-				}
-			}
-		}
+	_ = json.Unmarshal(data, &typed)
+	if typed.Hooks == nil {
+		typed.Hooks = make(map[config.HookType][]config.SettingsHookEntry)
 	}
-
-	return settings, nil
+	return &Settings{Hooks: typed.Hooks, rawData: rawData}, nil
 }
 
-// SaveSettings saves settings.json to a profile directory
+// SaveSettings saves settings.json to a profile directory.
 func (sm *SettingsManager) SaveSettings(profileDir string, settings *Settings) error {
-	settingsPath := filepath.Join(profileDir, "settings.json")
-
-	// Start with raw data to preserve unknown fields
 	output := settings.rawData
 	if output == nil {
 		output = make(map[string]any)
 	}
-
-	// Convert hooks to JSON structure
 	if len(settings.Hooks) > 0 {
-		hooksData := make(map[string]any)
-		for hookType, entries := range settings.Hooks {
-			var entriesData []any
-			for _, entry := range entries {
-				entryData := make(map[string]any)
-				if entry.Matcher != "" {
-					entryData["matcher"] = entry.Matcher
-				}
-				var hooksArr []any
-				for _, h := range entry.Hooks {
-					hookData := map[string]any{
-						"command": h.Command,
-						"type":    h.Type,
-					}
-					if h.Timeout > 0 {
-						hookData["timeout"] = h.Timeout
-					}
-					hooksArr = append(hooksArr, hookData)
-				}
-				entryData["hooks"] = hooksArr
-				entriesData = append(entriesData, entryData)
-			}
-			hooksData[string(hookType)] = entriesData
-		}
-		output["hooks"] = hooksData
+		output["hooks"] = settings.Hooks
 	}
-
-	return writeJSONFile(settingsPath, output)
+	return writeJSONFile(filepath.Join(profileDir, "settings.json"), output)
 }
 
 // SyncHooksFromManifest updates settings.json hooks based on manifest

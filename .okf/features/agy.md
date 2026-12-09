@@ -24,7 +24,8 @@ agy reads none of `~/.claude`, so `ccp agy sync` sets everything up in `~/.gemin
 | Agents | `agents/<name>.md` | Converted copy (below) |
 | Skills | `skills/<name>` | Link to the hub item behind the profile's skill (bundle members resolve inside their bundle, as for omp) |
 | Hooks | `plugins/ccp/claude-hooks.json`, `plugins/ccp/hooks.json` | The hooks unchanged, in Claude Code's format; agy's `hooks.json` starts `ccp hook-adapt`, which translates payload and answer (below) |
-| Commands | `plugins/ccp/skills/<name>/SKILL.md` | Converted copy: a skill agy runs on `/<name>` |
+| Commands (local) | `plugins/ccp/skills/<name>/SKILL.md` | Converted copy: a skill agy runs on `/ccp:<name>` |
+| Commands (from source) | `plugins/<source>/skills/<name>/SKILL.md` | Converted copy in a per-source plugin (`plugins/<source>/plugin.json`): a skill agy runs on `/<source>:<name>` |
 | Style switcher | `plugins/ccp/skills/output-style/SKILL.md` | Generated skill when the profile links output styles (unless a skill or command named `output-style` already exists); runs `ccp profile style` |
 | `mcp.json` | `plugins/ccp/mcp_config.json` | Converted copy, mode 0600: only the servers agy does not already have; agy names them `ccp_<server>` |
 
@@ -61,10 +62,12 @@ agy truncates a rule file at 24,000 bytes; a larger rule is still written and re
 default instead of what the Claude agent had. Frontmatter that is not valid YAML (prose
 descriptions) is read line by line, as for omp.
 
-# Hooks, commands and MCP servers: the ccp plugin
+# Hooks, commands and MCP servers: ccp plugins
 
-agy loads every folder under `plugins/` with no install step, so ccp owns one, `plugins/ccp/`, and
-never writes the user's `hooks.json` or `mcp_config.json`
+agy loads every folder under `plugins/` with no install step and prefixes its skills as
+`/<plugin>:<name>`. `ccp` owns `plugins/ccp/` (hooks, MCP servers, local commands and
+`output-style`) plus one `plugins/<source>/` folder per command source, and never writes the
+user's `hooks.json`, `mcp_config.json`, or pre-existing user plugins
 ([decision, event and tool mapping](/decisions/agy-hooks-commands-plugin.md)).
 
 - `ccp hook-adapt agy <event> <claude-hooks.json>` (hidden) reads agy's payload, runs the matching
@@ -74,12 +77,16 @@ never writes the user's `hooks.json` or `mcp_config.json`
   model call.
 - Not ported, and named in the report: hooks on an event agy lacks (`SubagentStop`), a hook whose
   script the user's own `hooks.json` already names, a command with the name of a profile skill.
+- Source-installed commands resolve their plugin name from an enclosing `plugin.json` /
+  `.claude-plugin/plugin.json` inside `sources/` or fall back to the sanitized repo name. If
+  `plugins/<source>/` already exists outside ccp's `agy.json` state, ccp leaves it untouched,
+  notes it, and places its commands in `plugins/ccp/`.
 - A command's `argument-hint` and `$ARGUMENTS` get one explaining line each; `allowed-tools` is
   dropped; links relative to the command file become absolute.
 - MCP servers: `url` becomes `serverUrl`; `headers`, `command`, `args`, `env` are kept. Not
   ported, and named in the report: a server whose name is in the user's own `mcp_config.json` or
   in another plugin, and a server that uses `${VAR}`.
-- When the profile has nothing to carry, ccp removes the plugin folder.
+- When a plugin folder has nothing left to carry, ccp removes it cleanly without removing `plugins/`.
 
 # Ownership and safety
 
@@ -105,7 +112,7 @@ For per-session multi-profile runs, `ccp run [<profile>] [--style <name|none>] [
 reuses `~/.gemini/config` when it already mirrors the target profile (with an up-to-date
 `GEMINI.md` and no `--style` override), and otherwise renders an isolated folder under
 `~/.ccp/state/render/agy/<key>/` (with allowlisted symlinks to user `mcp_config.json`, `hooks.json`,
-`hooks/`, and non-`ccp` plugins) and passes `--gemini_dir=<render>` plus a relative `--app_data_dir`
+`hooks/`, and plugins not managed by `ccp` in `agy.json`) and passes `--gemini_dir=<render>` plus a relative `--app_data_dir`
 back to the main or account data directory
 ([harness profile management](/decisions/harness-profile-management.md)).
 

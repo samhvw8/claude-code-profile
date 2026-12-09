@@ -138,24 +138,18 @@ func init() {
 	rootCmd.AddCommand(ompCmd)
 }
 
-func runOmpLink(cmd *cobra.Command, args []string) error {
-	paths, err := config.ResolvePaths()
+func runOmpLink(_ *cobra.Command, args []string) error {
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
 	}
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
-	}
-
 	if len(args) == 0 {
 		return runInteractiveOmpLink(paths)
 	}
-
 	result, err := profile.OmpLink(paths, args)
 	if err != nil {
 		return err
 	}
-
 	reportOmpResult(result)
 	for _, item := range result.Skipped {
 		fmt.Printf("Already linked %s\n", item)
@@ -164,12 +158,10 @@ func runOmpLink(cmd *cobra.Command, args []string) error {
 }
 
 func runInteractiveOmpLink(paths *config.Paths) error {
-	scanner := hub.NewScanner()
-	h, err := scanner.Scan(paths.HubDir)
+	h, err := hub.NewScanner().Scan(paths.HubDir)
 	if err != nil {
 		return fmt.Errorf("failed to scan hub: %w", err)
 	}
-
 	linked, err := profile.OmpList(paths)
 	if err != nil {
 		return err
@@ -178,39 +170,32 @@ func runInteractiveOmpLink(paths *config.Paths) error {
 	for _, ref := range linked {
 		linkedRefs[ref] = true
 	}
-
 	offered := make(map[config.HubItemType][]string)
 	for _, itemType := range profile.OmpLinkTypes {
 		for _, item := range h.GetItems(itemType) {
-			if linkedRefs[string(itemType)+"/"+item.Name] {
-				continue
+			if !linkedRefs[string(itemType)+"/"+item.Name] {
+				offered[itemType] = append(offered[itemType], item.Name)
 			}
-			offered[itemType] = append(offered[itemType], item.Name)
 		}
 	}
-
-	tabs := ompTabs(offered)
-	if len(tabs) == 0 {
+	refs, hasTabs, err := ompPickOffered(offered, fmt.Sprintf("Link hub items to omp (%s)\n\n", profile.OmpAgentDir()))
+	if err != nil {
+		return err
+	}
+	if !hasTabs {
 		fmt.Println("Every hub skill and command is already linked to omp")
 		return nil
 	}
-
-	fmt.Printf("Link hub items to omp (%s)\n\n", profile.OmpAgentDir())
-
-	refs, err := ompPickRefs(tabs)
-	if err != nil || refs == nil {
-		return err
-	}
 	if len(refs) == 0 {
-		fmt.Println("No items selected")
+		if refs != nil {
+			fmt.Println("No items selected")
+		}
 		return nil
 	}
-
 	result, err := profile.OmpLink(paths, refs)
 	if err != nil {
 		return err
 	}
-
 	reportOmpResult(result)
 	return nil
 }
@@ -224,19 +209,13 @@ func runInteractiveOmpUnlink(paths *config.Paths) error {
 		fmt.Println("No hub items linked to omp")
 		return nil
 	}
-
 	offered := make(map[config.HubItemType][]string)
 	for _, ref := range linked {
-		itemType, name, ok := strings.Cut(ref, "/")
-		if !ok {
-			continue
+		if itemType, name, ok := strings.Cut(ref, "/"); ok {
+			offered[config.HubItemType(itemType)] = append(offered[config.HubItemType(itemType)], name)
 		}
-		offered[config.HubItemType(itemType)] = append(offered[config.HubItemType(itemType)], name)
 	}
-
-	fmt.Printf("Unlink hub items from omp (%s)\n\n", profile.OmpAgentDir())
-
-	refs, err := ompPickRefs(ompTabs(offered))
+	refs, _, err := ompPickOffered(offered, fmt.Sprintf("Unlink hub items from omp (%s)\n\n", profile.OmpAgentDir()))
 	if err != nil || refs == nil {
 		return err
 	}
@@ -244,52 +223,46 @@ func runInteractiveOmpUnlink(paths *config.Paths) error {
 		fmt.Println("No items selected")
 		return nil
 	}
-
 	unlinked, err := profile.OmpUnlink(paths, refs)
 	if err != nil {
 		return err
 	}
-
 	for _, item := range unlinked {
 		fmt.Printf("Unlinked %s\n", item)
 	}
 	return nil
 }
 
-// ompTabs groups item names by hub type into picker tabs, skipping empty types.
-func ompTabs(names map[config.HubItemType][]string) []picker.Tab {
+func ompPickOffered(offered map[config.HubItemType][]string, header string) ([]string, bool, error) {
 	var tabs []picker.Tab
 	for _, itemType := range profile.OmpLinkTypes {
 		var items []picker.Item
-		for _, name := range names[itemType] {
+		for _, name := range offered[itemType] {
 			items = append(items, picker.Item{ID: name, Label: name})
 		}
 		if len(items) > 0 {
 			tabs = append(tabs, picker.Tab{Name: string(itemType), Items: items})
 		}
 	}
-	return tabs
-}
-
-// ompPickRefs runs the tabbed picker, returning selected items as type/name
-// refs. A nil slice means the user cancelled.
-func ompPickRefs(tabs []picker.Tab) ([]string, error) {
+	if len(tabs) == 0 {
+		return nil, false, nil
+	}
+	fmt.Print(header)
 	selections, err := picker.RunTabbed(tabs)
 	if err != nil {
-		return nil, fmt.Errorf("picker error: %w", err)
+		return nil, true, fmt.Errorf("picker error: %w", err)
 	}
 	if selections == nil {
 		fmt.Println("Cancelled")
-		return nil, nil
+		return nil, true, nil
 	}
-
-	var refs []string
+	refs := []string{}
 	for _, itemType := range profile.OmpLinkTypes {
 		for _, name := range selections[string(itemType)] {
 			refs = append(refs, string(itemType)+"/"+name)
 		}
 	}
-	return refs, nil
+	return refs, true, nil
 }
 
 func runOmpUnlink(cmd *cobra.Command, args []string) error {
@@ -333,25 +306,19 @@ func runOmpUnlink(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func runOmpSync(cmd *cobra.Command, args []string) error {
-	paths, err := config.ResolvePaths()
+func runOmpSync(_ *cobra.Command, args []string) error {
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
 	}
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
-	}
-
-	p, err := resolveOmpProfile(paths, args)
+	p, err := resolveTargetProfile(profile.NewManager(paths), args)
 	if err != nil {
 		return err
 	}
-
 	result, err := profile.OmpSync(paths, p)
 	if err != nil {
 		return err
 	}
-
 	reportOmpResult(result)
 	if len(result.Linked) == 0 && len(result.Removed) == 0 && len(result.Context) == 0 {
 		fmt.Printf("omp is up to date with profile '%s'\n", p.Name)
@@ -472,34 +439,6 @@ func reportOmpNotes(diff profile.OmpDiff, context profile.OmpContextReport) {
 	}
 }
 
-// resolveOmpProfile returns the profile named on the command line, or the
-// active profile.
-func resolveOmpProfile(paths *config.Paths, args []string) (*profile.Profile, error) {
-	mgr := profile.NewManager(paths)
-	if len(args) == 0 {
-		p, err := mgr.GetActive()
-		if err != nil {
-			return nil, fmt.Errorf("failed to get active profile: %w", err)
-		}
-		if p == nil {
-			return nil, fmt.Errorf("no active profile: specify a profile name or run 'ccp use <profile>'")
-		}
-		return p, nil
-	}
-
-	p, err := mgr.Get(args[0])
-	if err != nil {
-		return nil, fmt.Errorf("failed to get profile: %w", err)
-	}
-	if p == nil {
-		return nil, fmt.Errorf("profile not found: %s", args[0])
-	}
-	return p, nil
-}
-
-// reportOmpResult prints the changes an omp link or sync pass made, plus the
-// notes a sync cannot fix by itself. Already-linked items are reported by 'link'
-// only.
 func reportOmpResult(result profile.OmpLinkResult) {
 	for _, item := range result.Removed {
 		fmt.Printf("Removed %s\n", item)

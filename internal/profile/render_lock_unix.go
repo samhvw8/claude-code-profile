@@ -28,3 +28,10 @@ func lockRenderDir(renderRoot string) (func(), error) {
 		f.Close()
 	}), nil
 }
+
+func fileInode(info os.FileInfo) uint64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st != nil {
+		return st.Ino
+	}
+	return 0
+}

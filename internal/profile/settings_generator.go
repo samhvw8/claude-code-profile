@@ -15,8 +15,22 @@ import (
 	"github.com/samhvw8/claude-code-profile/internal/hub"
 )
 
-// GenerateSettingsHooks generates the hooks section for settings.json from linked hub hooks
-// Uses $HOME-based absolute paths for portability
+func resolveHooksJSON(profileHookDir, fallbackDir string, errCtx string, hooks map[config.HookType][]config.SettingsHookEntry) (bool, error) {
+	hooksJSON, err := hub.GetHooksJSON(profileHookDir)
+	if errors.Is(err, os.ErrNotExist) {
+		hooksJSON, err = hub.GetHooksJSON(fallbackDir)
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("failed to read hooks.json for %s: %w", errCtx, err)
+	}
+	if err == nil && hooksJSON != nil {
+		processHooksJSON(hooksJSON, profileHookDir, hooks)
+		return true, nil
+	}
+	return false, nil
+}
+
+// GenerateSettingsHooks generates the hooks section for settings.json from linked hub hooks.
 func GenerateSettingsHooks(paths *config.Paths, profileDir string, manifest *Manifest) (map[config.HookType][]config.SettingsHookEntry, error) {
 	hooks := make(map[config.HookType][]config.SettingsHookEntry)
 	profileHooksDir := filepath.Join(profileDir, "hooks")
@@ -28,47 +42,22 @@ func GenerateSettingsHooks(paths *config.Paths, profileDir string, manifest *Man
 		}
 		seen[hookName] = true
 		hookDir := filepath.Join(profileHooksDir, hookName)
-
-		// Try hooks.json first (official format): prefer the profile's linked
-		// dir, falling back to the hub source only when missing so settings
-		// generation still resolves ${CLAUDE_PLUGIN_ROOT} and keeps every event
-		// when symlinks have not been created yet (e.g. `ccp use -g` before
-		// `ccp bootstrap`). Malformed JSON surfaces as an error instead of
-		// silently dropping hooks.
-		hooksJSON, err := hub.GetHooksJSON(hookDir)
-		if errors.Is(err, os.ErrNotExist) {
-			hooksJSON, err = hub.GetHooksJSON(paths.HubItemPath(config.HubHooks, hookName))
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("failed to read hooks.json for hook %s: %w", hookName, err)
-		}
-		if err == nil && hooksJSON != nil {
-			processHooksJSON(hooksJSON, hookDir, hooks)
-			continue
-		}
-
-		// Fall back to hook.yaml (legacy format via GetHookManifest)
-		hookManifest, err := hub.GetHookManifest(paths.HubDir, hookName)
+		ok, err := resolveHooksJSON(hookDir, paths.HubItemPath(config.HubHooks, hookName), "hook "+hookName, hooks)
 		if err != nil {
-			// Skip hooks that don't have a manifest
+			return nil, err
+		}
+		if ok {
 			continue
 		}
-
-		processLegacyHook(hookManifest, profileHooksDir, hookName, hooks)
+		if hookManifest, err := hub.GetHookManifest(paths.HubDir, hookName); err == nil {
+			processLegacyHook(hookManifest, profileHooksDir, hookName, hooks)
+		}
 	}
 
-	// Legacy hooks: old-style manifests list hooks in manifest.Hooks rather
-	// than linking hub hooks. Generate them the way SyncHooksFromManifest does,
-	// so no rewrite drops them.
 	for hookType, entries := range legacyManifestHooks(profileDir, manifest) {
 		hooks[hookType] = append(hooks[hookType], entries...)
 	}
 
-	// Bundle hooks: bundle members are tracked only by bundle name (never in
-	// Hub.Hooks), so resolve each linked bundle and process its hook members.
-	// Direct hub hooks take precedence over same-named bundle hooks (matching
-	// SyncLinks). Fall back to the bundle dir only when the profile symlink is
-	// missing; surface malformed JSON as an error.
 	for _, bundleName := range manifest.Hub.Bundles {
 		bundle, err := hub.LoadBundle(paths.BundlesDir(), bundleName)
 		if err != nil {
@@ -80,35 +69,23 @@ func GenerateSettingsHooks(paths *config.Paths, profileDir string, manifest *Man
 			}
 			seen[hookName] = true
 			hookDir := filepath.Join(profileHooksDir, hookName)
-			hooksJSON, err := hub.GetHooksJSON(hookDir)
-			if errors.Is(err, os.ErrNotExist) {
-				hooksJSON, err = hub.GetHooksJSON(filepath.Join(paths.BundleDir(bundleName), "hooks", hookName))
-			}
-			if err != nil && !errors.Is(err, os.ErrNotExist) {
-				return nil, fmt.Errorf("failed to read hooks.json for bundle hook %s/%s: %w", bundleName, hookName, err)
-			}
-			if err == nil && hooksJSON != nil {
-				processHooksJSON(hooksJSON, hookDir, hooks)
+			if _, err := resolveHooksJSON(hookDir, filepath.Join(paths.BundleDir(bundleName), "hooks", hookName), "bundle hook "+bundleName+"/"+hookName, hooks); err != nil {
+				return nil, err
 			}
 		}
 	}
-
 	return hooks, nil
 }
 
-// processHooksJSON processes hooks.json format entries
 func processHooksJSON(hooksJSON *config.HooksJSON, hookDir string, hooks map[config.HookType][]config.SettingsHookEntry) {
 	for hookType, entries := range hooksJSON.Hooks {
 		for _, hookEntry := range entries {
 			for _, cmd := range hookEntry.Hooks {
-				command := resolvePluginRootPath(cmd.Command, hookDir)
 				timeout := cmd.Timeout
 				if timeout == 0 {
 					timeout = config.DefaultHookTimeout()
 				}
-
-				entry := config.NewSettingsHookEntry(hookEntry.Matcher, command, timeout)
-				// Preserve the original type if specified
+				entry := config.NewSettingsHookEntry(hookEntry.Matcher, resolvePluginRootPath(cmd.Command, hookDir), timeout)
 				if cmd.Type != "" {
 					entry.Hooks[0].Type = cmd.Type
 				}
@@ -118,53 +95,35 @@ func processHooksJSON(hooksJSON *config.HooksJSON, hookDir string, hooks map[con
 	}
 }
 
-// processLegacyHook processes legacy hook.yaml format
 func processLegacyHook(hookManifest *hub.HookManifest, profileHooksDir, hookName string, hooks map[config.HookType][]config.SettingsHookEntry) {
 	command := buildLegacyCommand(hookManifest, profileHooksDir, hookName)
-
-	// Prepend interpreter if specified
 	if hookManifest.Interpreter != "" && hookManifest.Inline == "" {
 		command = hookManifest.Interpreter + " " + command
 	}
-
 	timeout := hookManifest.Timeout
 	if timeout == 0 {
 		timeout = config.DefaultHookTimeout()
 	}
-
-	entry := config.NewSettingsHookEntry(hookManifest.Matcher, command, timeout)
-	hookType := hookManifest.Type
-	hooks[hookType] = append(hooks[hookType], entry)
+	hooks[hookManifest.Type] = append(hooks[hookManifest.Type], config.NewSettingsHookEntry(hookManifest.Matcher, command, timeout))
 }
 
-// resolvePluginRootPath replaces ${CLAUDE_PLUGIN_ROOT} with the portable hook directory path
 func resolvePluginRootPath(command, hookDir string) string {
 	if !strings.Contains(command, "${CLAUDE_PLUGIN_ROOT}") {
 		return command
 	}
-	portablePath := config.ToPortablePath(hookDir)
-	return strings.ReplaceAll(command, "${CLAUDE_PLUGIN_ROOT}", portablePath)
+	return strings.ReplaceAll(command, "${CLAUDE_PLUGIN_ROOT}", config.ToPortablePath(hookDir))
 }
 
-// buildLegacyCommand builds the command string for legacy hook.yaml format
 func buildLegacyCommand(hookManifest *hub.HookManifest, profileHooksDir, hookName string) string {
 	if hookManifest.Inline != "" {
 		return hookManifest.Inline
 	}
 	if len(hookManifest.Command) > 0 && hookManifest.Command[0] == '/' {
-		// Absolute path - use as-is
 		return hookManifest.Command
 	}
-	// Build portable path using profile's hooks directory
-	absPath := filepath.Join(profileHooksDir, hookName, hookManifest.Command)
-	return config.ToPortablePath(absPath)
+	return config.ToPortablePath(filepath.Join(profileHooksDir, hookName, hookManifest.Command))
 }
 
-// snapshotPath is where ccp records what it last wrote to a profile's
-// settings.json, so later runs can tell edits made since then (by hand or by
-// Claude Code) apart from changes to the template, fragment or hooks. It lives
-// under ~/.ccp/state, outside the profile, because it describes this machine's
-// last write: a copy carried to another machine by dotfiles would misjudge edits.
 func snapshotPath(paths *config.Paths, profileDir string) string {
 	return filepath.Join(paths.CcpDir, "state", "settings", filepath.Base(profileDir)+".json")
 }
@@ -186,10 +145,6 @@ func RemoveSettingsSnapshot(paths *config.Paths, profileDir string) error {
 	return err
 }
 
-// buildSettings returns the settings.json ccp would write now and the part of
-// it that ccp generated. They differ by hooks that ccp did not create — added
-// by hand or with Claude Code's /hooks — which are carried over from disk. An
-// unreadable settings.json contributes nothing.
 func buildSettings(paths *config.Paths, profileDir string, manifest *Manifest) (final, generated map[string]any, err error) {
 	raw, err := GenerateSettings(manifest, paths, profileDir)
 	if err != nil {
@@ -215,36 +170,26 @@ func PreviewSettings(paths *config.Paths, profileDir string, manifest *Manifest)
 	return marshalJSON(final)
 }
 
-// SettingsChanged returns true if the generated settings differ from the current settings.json.
+// SettingsChanged reports whether generated settings differ from current settings.json.
 func SettingsChanged(paths *config.Paths, profileDir string, manifest *Manifest) (bool, error) {
-	settingsPath := filepath.Join(profileDir, "settings.json")
-
 	newData, err := PreviewSettings(paths, profileDir, manifest)
 	if err != nil {
 		return false, err
 	}
-
-	oldData, err := os.ReadFile(settingsPath)
+	oldData, err := os.ReadFile(filepath.Join(profileDir, "settings.json"))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return true, nil
 		}
 		return false, err
 	}
-
 	return string(oldData) != string(newData), nil
 }
 
-// ApplySettings brings settings.json in line with the manifest without losing
-// edits. When settings.json holds non-hook edits made since ccp last wrote it
-// (UncapturedSettings), only the hooks key is rewritten and those keys are
-// returned; template and fragment changes wait until the edits are captured or
-// discarded. With force, or when there are none, the whole file is regenerated.
-// Hooks ccp did not create survive either way.
+// ApplySettings brings settings.json in line with the manifest without losing edits.
 func ApplySettings(paths *config.Paths, profileDir string, manifest *Manifest, force bool) ([]string, error) {
 	uncaptured, err := applySettings(paths, profileDir, manifest, force)
 	if err == nil {
-		// A first settings.json is a new entry the profile's accounts must see.
 		if name, ok := CcpConfigDirProfile(paths, profileDir); ok {
 			RefreshAccounts(paths, name)
 		}
@@ -265,13 +210,7 @@ func applySettings(paths *config.Paths, profileDir string, manifest *Manifest, f
 	return nil, RegenerateSettings(paths, profileDir, manifest)
 }
 
-// UncapturedSettings returns the top-level non-hook keys of settings.json that
-// regenerating would lose: edited since ccp last wrote the file (changed, added
-// or deleted relative to the snapshot) and not reproduced by the template and
-// fragment. A captured edit is reproduced by the fragment, so it no longer
-// counts. Without a snapshot (written by an older ccp), any on-disk key that
-// regeneration would change counts. A null value is treated as absent: ccp
-// never writes nulls, and Claude Code reads one as unset.
+// UncapturedSettings returns top-level non-hook keys of settings.json that regenerating would lose.
 func UncapturedSettings(paths *config.Paths, profileDir string, manifest *Manifest) ([]string, error) {
 	current, err := readSettingsMap(profileDir)
 	if err != nil || current == nil {
@@ -288,28 +227,25 @@ func UncapturedSettings(paths *config.Paths, profileDir string, manifest *Manife
 
 	var keys []string
 	for k, v := range current {
-		if reflect.DeepEqual(generated[k], v) {
-			continue // regeneration writes the same value
-		}
-		if snapshot != nil && reflect.DeepEqual(snapshot[k], v) {
-			continue // unchanged since ccp wrote it: an input changed, not the file
+		if reflect.DeepEqual(generated[k], v) || (snapshot != nil && reflect.DeepEqual(snapshot[k], v)) {
+			continue
 		}
 		keys = append(keys, k)
 	}
 	for k := range snapshot {
-		_, onDisk := current[k]
-		_, regenerated := generated[k]
-		if k != "hooks" && !onDisk && regenerated {
-			keys = append(keys, k) // deleted on disk; regeneration would restore it
+		if k != "hooks" && current[k] == nil && generated[k] != nil {
+			_, onDisk := current[k]
+			_, regenerated := generated[k]
+			if !onDisk && regenerated {
+				keys = append(keys, k)
+			}
 		}
 	}
 	sort.Strings(keys)
 	return keys, nil
 }
 
-// SyncHooks rewrites only the hooks key of settings.json from the profile's
-// linked hub hooks, leaving every other key — and hooks ccp did not create — as
-// they are on disk.
+// SyncHooks rewrites only the hooks key of settings.json from linked hub hooks.
 func SyncHooks(paths *config.Paths, profileDir string, manifest *Manifest) error {
 	current, err := readSettingsMap(profileDir)
 	if err != nil {
@@ -326,10 +262,6 @@ func SyncHooks(paths *config.Paths, profileDir string, manifest *Manifest) error
 	if err := writeJSONFile(filepath.Join(profileDir, "settings.json"), current); err != nil {
 		return err
 	}
-
-	// ccp now owns these hooks. Without a snapshot (an older ccp wrote this
-	// profile), record the full generation: it is what ccp would have written,
-	// so edits on disk still differ from it and stay protected.
 	snapshot := loadSnapshot(paths, profileDir)
 	if snapshot == nil {
 		snapshot = generated
@@ -338,12 +270,6 @@ func SyncHooks(paths *config.Paths, profileDir string, manifest *Manifest) error
 	return saveSnapshot(paths, profileDir, snapshot)
 }
 
-// foreignHooks returns the hook entries in settings.json that ccp did not
-// generate. An entry is ccp's when it points into the profile's hooks
-// directory or the hub's hooks or bundles (where 'ccp init' and migrations
-// point), when ccp wrote
-// it last time (per the snapshot), or when some hub hook would generate it —
-// which recognises ccp's own entries on profiles that have no snapshot yet.
 func foreignHooks(paths *config.Paths, profileDir string, manifest *Manifest, current map[string]any) map[string][]any {
 	written := hooksOf(loadSnapshot(paths, profileDir))
 	known := knownHookEntries(paths, profileDir, manifest)
@@ -373,28 +299,28 @@ func foreignHooks(paths *config.Paths, profileDir string, manifest *Manifest, cu
 	return foreign
 }
 
-// knownHookEntries returns every entry a hub hook, bundle hook or legacy
-// manifest hook would generate for this profile, linked or not.
 func knownHookEntries(paths *config.Paths, profileDir string, manifest *Manifest) map[string]any {
 	hooks := make(map[config.HookType][]config.SettingsHookEntry)
 	profileHooksDir := filepath.Join(profileDir, "hooks")
-	entries, _ := os.ReadDir(paths.HubItemDir(config.HubHooks))
-	for _, e := range entries {
-		if hj, err := hub.GetHooksJSON(filepath.Join(paths.HubItemDir(config.HubHooks), e.Name())); err == nil && hj != nil {
-			processHooksJSON(hj, filepath.Join(profileHooksDir, e.Name()), hooks)
-		} else if hm, err := hub.GetHookManifest(paths.HubDir, e.Name()); err == nil {
-			processLegacyHook(hm, profileHooksDir, e.Name(), hooks)
+	if entries, err := os.ReadDir(paths.HubItemDir(config.HubHooks)); err == nil {
+		for _, e := range entries {
+			if hj, err := hub.GetHooksJSON(filepath.Join(paths.HubItemDir(config.HubHooks), e.Name())); err == nil && hj != nil {
+				processHooksJSON(hj, filepath.Join(profileHooksDir, e.Name()), hooks)
+			} else if hm, err := hub.GetHookManifest(paths.HubDir, e.Name()); err == nil {
+				processLegacyHook(hm, profileHooksDir, e.Name(), hooks)
+			}
 		}
 	}
-	bundles, _ := os.ReadDir(paths.BundlesDir())
-	for _, b := range bundles {
-		bundle, err := hub.LoadBundle(paths.BundlesDir(), b.Name())
-		if err != nil {
-			continue
-		}
-		for _, name := range bundle.Members.Hooks {
-			if hj, err := hub.GetHooksJSON(filepath.Join(paths.BundleDir(b.Name()), "hooks", name)); err == nil && hj != nil {
-				processHooksJSON(hj, filepath.Join(profileHooksDir, name), hooks)
+	if bundles, err := os.ReadDir(paths.BundlesDir()); err == nil {
+		for _, b := range bundles {
+			bundle, err := hub.LoadBundle(paths.BundlesDir(), b.Name())
+			if err != nil {
+				continue
+			}
+			for _, name := range bundle.Members.Hooks {
+				if hj, err := hub.GetHooksJSON(filepath.Join(paths.BundleDir(b.Name()), "hooks", name)); err == nil && hj != nil {
+					processHooksJSON(hj, filepath.Join(profileHooksDir, name), hooks)
+				}
 			}
 		}
 	}
@@ -405,8 +331,6 @@ func knownHookEntries(paths *config.Paths, profileDir string, manifest *Manifest
 	return hooksOf(generic)
 }
 
-// mergeForeignHooks appends foreign hook entries after the generated ones,
-// skipping any the generation already produced.
 func mergeForeignHooks(hooks map[string]any, foreign map[string][]any) map[string]any {
 	if len(foreign) == 0 {
 		return hooks
@@ -435,14 +359,12 @@ func containsEntry(list any, entry any) bool {
 	return false
 }
 
-// hooksOf returns the hooks object of a generic settings map, or nil.
 func hooksOf(settings map[string]any) map[string]any {
 	hooks, _ := settings["hooks"].(map[string]any)
 	return hooks
 }
 
-// setHooks stores hooks in settings, removing the key when there are none.
-func setHooks(settings map[string]any, hooks map[string]any) {
+func setHooks(settings, hooks map[string]any) {
 	if len(hooks) == 0 {
 		delete(settings, "hooks")
 		return
@@ -450,7 +372,6 @@ func setHooks(settings map[string]any, hooks map[string]any) {
 	settings["hooks"] = hooks
 }
 
-// stripNullsMap returns m without null values, at any depth.
 func stripNullsMap(m map[string]any) map[string]any {
 	if m == nil {
 		return nil
@@ -468,8 +389,6 @@ func stripNullsMap(m map[string]any) map[string]any {
 	return out
 }
 
-// toGeneric round-trips a value through JSON so it compares equal to what
-// reading settings.json back would produce.
 func toGeneric(v any) (map[string]any, error) {
 	data, err := json.Marshal(v)
 	if err != nil {
@@ -485,10 +404,6 @@ func toGeneric(v any) (map[string]any, error) {
 	return m, nil
 }
 
-// loadSnapshot returns what ccp last wrote, or nil. A missing or unreadable
-// snapshot only costs precision (ccp falls back to comparing with a fresh
-// generation), so it is never fatal; a corrupt one is reported and replaced on
-// the next write.
 func loadSnapshot(paths *config.Paths, profileDir string) map[string]any {
 	path := snapshotPath(paths, profileDir)
 	data, err := os.ReadFile(path)
@@ -517,7 +432,6 @@ func saveSnapshot(paths *config.Paths, profileDir string, snapshot map[string]an
 	return writeJSONFile(path, snapshot)
 }
 
-// readSettingsMap reads settings.json as a generic map; nil when it does not exist.
 func readSettingsMap(profileDir string) (map[string]any, error) {
 	data, err := os.ReadFile(filepath.Join(profileDir, "settings.json"))
 	if err != nil {
@@ -536,9 +450,7 @@ func readSettingsMap(profileDir string) (map[string]any, error) {
 	return m, nil
 }
 
-// RegenerateSettings regenerates settings.json from the template, fragment and
-// hub hooks, keeps hooks ccp did not create, and records what it generated. An
-// unreadable settings.json is kept as settings.json.bak, not parsed.
+// RegenerateSettings regenerates settings.json from template, fragment, and hub hooks.
 func RegenerateSettings(paths *config.Paths, profileDir string, manifest *Manifest) error {
 	settingsPath := filepath.Join(profileDir, "settings.json")
 	if _, err := readSettingsMap(profileDir); err != nil {
@@ -559,7 +471,6 @@ func RegenerateSettings(paths *config.Paths, profileDir string, manifest *Manife
 	return saveSnapshot(paths, profileDir, generated)
 }
 
-// marshalJSON serializes data as pretty JSON without HTML escaping
 func marshalJSON(data any) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
@@ -571,7 +482,6 @@ func marshalJSON(data any) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// writeJSONFile writes data as JSON without HTML escaping
 func writeJSONFile(path string, data any) error {
 	b, err := marshalJSON(data)
 	if err != nil {
@@ -580,15 +490,13 @@ func writeJSONFile(path string, data any) error {
 	return os.WriteFile(path, b, 0644)
 }
 
-// SettingsHaveHooks reports whether the profile's settings.json has a hooks key,
-// which may need removing once its last hook is unlinked.
+// SettingsHaveHooks reports whether settings.json has a hooks key.
 func SettingsHaveHooks(profileDir string) bool {
 	current, err := readSettingsMap(profileDir)
 	return err == nil && hooksOf(current) != nil
 }
 
-// CountHookEntries returns how many settings.json hook entries the profile's
-// hub hooks and bundles generate.
+// CountHookEntries returns how many settings.json hook entries the profile generates.
 func CountHookEntries(paths *config.Paths, profileDir string, manifest *Manifest) int {
 	hooks, err := GenerateSettingsHooks(paths, profileDir, manifest)
 	if err != nil {

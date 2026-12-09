@@ -21,18 +21,18 @@ Module path: `github.com/samhvw8/claude-code-profile`. The binary's `main` packa
 
 ```
 internal/
-├── config/     # Path resolution, types, CcpConfig (ccp.toml), hook JSON types
-├── errors/     # Custom error types
-├── hub/        # Hub scanning, item management, settings templates, bundles, item-name validation
-├── source/     # Unified source system (providers, registries, installer)
-├── profile/    # Profile CRUD, manifest, settings generation, sync, drift, omp mirror
-├── hookadapt/  # Runs Claude Code hooks under another harness's hook events (agy payload and answer translation)
-├── symlink/    # Platform-specific symlink operations (unix/windows build tags)
-├── migration/  # YAML→TOML and flatten migrations, reset, rollback
-└── picker/     # Bubble Tea multi-select TUI with fuzzy search
+├── accountusage/ # OAuth usage/profile polling & least-used selection (--account auto)
+├── config/       # Path resolution, types, CcpConfig (ccp.toml), CcpLock (ccp.lock), hook JSON types
+├── hookadapt/    # Runs Claude Code hooks under another harness's hook events (agy payload and answer translation)
+├── hub/          # Hub scanning, item management, settings templates, bundles, item-name validation
+├── migration/    # Init, reset, legacy YAML/flatten/fragment & account login migrations
+├── picker/       # Bubble Tea multi-select TUI with fuzzy search
+├── profile/      # Profile CRUD, manifest, settings generation, sync, drift, harness & omp sync/render
+├── source/       # Unified source system (providers, registries, installer, shadow links)
+└── symlink/      # Platform-specific symlink operations (unix/windows build tags)
 
-cmd/            # Cobra commands, one file per command or subcommand
-└── ccp/        # main package — the binary entry point
+cmd/              # Cobra commands consolidated by command/feature area
+└── ccp/          # main package — the binary entry point
 ```
 
 # Rules of the layout
@@ -40,7 +40,7 @@ cmd/            # Cobra commands, one file per command or subcommand
 | Rule | Detail |
 |------|--------|
 | Thin `cmd/` | Parse flags, call domain logic, print. No domain logic in commands |
-| One file per command | `cmd/<command>.go`, subcommands as `cmd/<parent>_<child>.go` |
+| Feature-grouped `cmd/` | Consolidated by command/domain (`cmd/<command>.go`, helpers split only when large) |
 | Interfaces for testability | `Scanner`, `Manager`, `Detector` — only where a test needs a seam |
 | Platform code | Build tags, e.g. `//go:build !windows` in `internal/symlink` |
 

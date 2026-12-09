@@ -6,16 +6,14 @@ import (
 	"github.com/samhvw8/claude-code-profile/internal/config"
 )
 
-// HookLocation represents where a hook file is located
 type HookLocation int
 
 const (
-	HookLocationInside  HookLocation = iota // Inside ~/.claude
-	HookLocationOutside                     // Outside ~/.claude
-	HookLocationInline                      // Inline script (no file)
+	HookLocationInside HookLocation = iota
+	HookLocationOutside
+	HookLocationInline
 )
 
-// String returns the string representation of HookLocation
 func (l HookLocation) String() string {
 	switch l {
 	case HookLocationInside:
@@ -29,37 +27,25 @@ func (l HookLocation) String() string {
 	}
 }
 
-// ClassifiedHook is an ExtractedHook with its location classification
 type ClassifiedHook struct {
 	ExtractedHook
 	Location     HookLocation
-	RelativePath string   // Path relative to ~/.claude (for inside hooks)
-	ParentDirs   []string // Parent directories to warn about (for outside hooks)
+	RelativePath string
+	ParentDirs   []string
 }
 
-// HookClassification contains all classified hooks grouped by location
 type HookClassification struct {
 	Inside  []ClassifiedHook
 	Outside []ClassifiedHook
 	Inline  []ClassifiedHook
 }
 
-// ClassifyHook determines where a hook file is located relative to claudeDir
 func ClassifyHook(hook ExtractedHook, claudeDir string) ClassifiedHook {
-	classified := ClassifiedHook{
-		ExtractedHook: hook,
-	}
-
-	if hook.IsInline {
+	classified := ClassifiedHook{ExtractedHook: hook}
+	if hook.IsInline || hook.FilePath == "" {
 		classified.Location = HookLocationInline
 		return classified
 	}
-
-	if hook.FilePath == "" {
-		classified.Location = HookLocationInline
-		return classified
-	}
-
 	if hook.IsInside {
 		classified.Location = HookLocationInside
 		classified.RelativePath = getRelativePath(hook.FilePath, claudeDir)
@@ -67,71 +53,55 @@ func ClassifyHook(hook ExtractedHook, claudeDir string) ClassifiedHook {
 		classified.Location = HookLocationOutside
 		classified.ParentDirs = getParentDirs(hook.FilePath)
 	}
-
 	return classified
 }
 
-// ClassifyHooks classifies all hooks and returns them grouped by location
 func ClassifyHooks(hooks []ExtractedHook, claudeDir string) *HookClassification {
 	result := &HookClassification{
 		Inside:  make([]ClassifiedHook, 0),
 		Outside: make([]ClassifiedHook, 0),
 		Inline:  make([]ClassifiedHook, 0),
 	}
-
 	for _, hook := range hooks {
-		classified := ClassifyHook(hook, claudeDir)
-		switch classified.Location {
+		c := ClassifyHook(hook, claudeDir)
+		switch c.Location {
 		case HookLocationInside:
-			result.Inside = append(result.Inside, classified)
+			result.Inside = append(result.Inside, c)
 		case HookLocationOutside:
-			result.Outside = append(result.Outside, classified)
+			result.Outside = append(result.Outside, c)
 		case HookLocationInline:
-			result.Inline = append(result.Inline, classified)
+			result.Inline = append(result.Inline, c)
 		}
 	}
-
 	return result
 }
 
-// getRelativePath returns the path relative to the base directory
 func getRelativePath(path, baseDir string) string {
-	path = expandHome(path)
-	baseDir = expandHome(baseDir)
-
-	rel, err := filepath.Rel(baseDir, path)
+	rel, err := filepath.Rel(expandHome(baseDir), expandHome(path))
 	if err != nil {
 		return path
 	}
 	return rel
 }
 
-// getParentDirs extracts parent directories for warning display
 func getParentDirs(path string) []string {
-	path = expandHome(path)
-
-	dir := filepath.Dir(path)
+	dir := filepath.Dir(expandHome(path))
 	var parents []string
-
-	// Get up to 3 parent directories
 	for i := 0; i < 3 && dir != "/" && dir != "." && dir != ""; i++ {
 		parents = append([]string{dir}, parents...)
 		dir = filepath.Dir(dir)
 	}
-
 	return parents
 }
 
-// HookMigrationChoice represents user's choice for handling an outside hook
 type HookMigrationChoice int
 
 const (
-	HookChoiceCopy   HookMigrationChoice = iota // Copy to hub
-	HookChoiceSkip                              // Skip (remove from settings)
-	HookChoiceKeep                              // Keep external reference
+	HookChoiceCopy HookMigrationChoice = iota
+	HookChoiceSkip
+	HookChoiceKeep
 )
 
-// String returns the string representation of HookMigrationChoice
 func (c HookMigrationChoice) String() string {
 	switch c {
 	case HookChoiceCopy:
@@ -145,56 +115,42 @@ func (c HookMigrationChoice) String() string {
 	}
 }
 
-// HookMigrationDecision combines a classified hook with the user's choice
 type HookMigrationDecision struct {
 	Hook   ClassifiedHook
 	Choice HookMigrationChoice
 }
 
-// HookMigrationPlan contains all decisions for hook migration
 type HookMigrationPlan struct {
-	Inside    []ClassifiedHook        // Always migrate
-	Inline    []ClassifiedHook        // Extract to hub
-	Decisions []HookMigrationDecision // User decisions for outside hooks
+	Inside    []ClassifiedHook
+	Inline    []ClassifiedHook
+	Decisions []HookMigrationDecision
 }
 
-// HookManifest represents the hook.yaml file in hub
 type HookManifest struct {
 	Name        string          `yaml:"name"`
 	Type        config.HookType `yaml:"type"`
 	Timeout     int             `yaml:"timeout,omitempty"`
-	Command     string          `yaml:"command,omitempty"`     // Relative to hook folder
-	Interpreter string          `yaml:"interpreter,omitempty"` // e.g., "bash", "node"
+	Command     string          `yaml:"command,omitempty"`
+	Interpreter string          `yaml:"interpreter,omitempty"`
 	Matcher     string          `yaml:"matcher,omitempty"`
-	Inline      string          `yaml:"inline,omitempty"` // For inline hooks
+	Inline      string          `yaml:"inline,omitempty"`
 }
 
-// GetHooksToMigrate returns all hooks that should be migrated to hub
 func (p *HookMigrationPlan) GetHooksToMigrate() []ClassifiedHook {
-	var result []ClassifiedHook
-
-	// Inside hooks are always migrated
-	result = append(result, p.Inside...)
-
-	// Inline hooks are always migrated
-	result = append(result, p.Inline...)
-
-	// Add outside hooks that user chose to copy
-	for _, decision := range p.Decisions {
-		if decision.Choice == HookChoiceCopy {
-			result = append(result, decision.Hook)
+	result := append(append([]ClassifiedHook{}, p.Inside...), p.Inline...)
+	for _, d := range p.Decisions {
+		if d.Choice == HookChoiceCopy {
+			result = append(result, d.Hook)
 		}
 	}
-
 	return result
 }
 
-// GetHooksToKeep returns outside hooks that user chose to keep as external references
 func (p *HookMigrationPlan) GetHooksToKeep() []ClassifiedHook {
 	var result []ClassifiedHook
-	for _, decision := range p.Decisions {
-		if decision.Choice == HookChoiceKeep {
-			result = append(result, decision.Hook)
+	for _, d := range p.Decisions {
+		if d.Choice == HookChoiceKeep {
+			result = append(result, d.Hook)
 		}
 	}
 	return result

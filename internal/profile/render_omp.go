@@ -14,175 +14,81 @@ import (
 
 const harnessOmp = "omp"
 
-var ompAllowlistEntries = []string{"mcp.json"}
-
-var ompNonPromptSubcmds = map[string]bool{
-	"update": true,
-	"login":  true,
-	"logout": true,
-	"config": true,
-	"auth":   true,
-	"help":   true,
-}
+var (
+	ompAllowlistEntries = []string{"mcp.json"}
+	ompNonPromptSubcmds = stringSet("update login logout config auth help")
+)
 
 var ompValueFlags = map[string]bool{
-	"model":                  true,
-	"smol":                   true,
-	"slow":                   true,
-	"plan":                   true,
-	"preset":                 true,
-	"goal":                   true,
-	"prewalk-into":           true,
-	"plan-yolo-into":         true,
-	"provider":               true,
-	"api-key":                true,
-	"system-prompt":          true,
-	"system-prompt-template": true,
-	"append-system-prompt":   true,
-	"agent-name":             true,
-	"profile":                true,
-	"alias":                  true,
-	"cwd":                    true,
-	"mode":                   true,
-	"config":                 true,
-	"add-dir":                true,
-	"r":                      true,
-	"resume":                 true,
-	"restore":                true,
-	"session-dir":            true,
-	"session-id":             true,
-	"models":                 true,
-	"tools":                  true,
-	"thinking":               true,
-	"service-tier":           true,
-	"max-time":               true,
-	"warn-cost":              true,
-	"max-cost":               true,
-	"approval-mode":          true,
-	"hook":                   true,
-	"e":                      true,
-	"extension":              true,
-	"skills":                 true,
-	"skill":                  true,
-	"only-mcp":               true,
-	"export":                 true,
-	"spinner-interval":       true,
-	"max-fps":                true,
-	"motion":                 true,
-	"prepaint":               true,
-	"plugin-dir":             true,
+	"model": true, "smol": true, "slow": true, "plan": true, "preset": true, "goal": true,
+	"prewalk-into": true, "plan-yolo-into": true, "provider": true, "api-key": true,
+	"system-prompt": true, "system-prompt-template": true, "append-system-prompt": true,
+	"agent-name": true, "profile": true, "alias": true, "cwd": true, "mode": true,
+	"config": true, "add-dir": true, "r": true, "resume": true, "restore": true,
+	"session-dir": true, "session-id": true, "models": true, "tools": true, "thinking": true,
+	"service-tier": true, "max-time": true, "warn-cost": true, "max-cost": true,
+	"approval-mode": true, "hook": true, "e": true, "extension": true, "skills": true,
+	"skill": true, "only-mcp": true, "export": true, "spinner-interval": true,
+	"max-fps": true, "motion": true, "prepaint": true, "plugin-dir": true,
 }
 
-// RenderOmpSession renders an isolated omp overlay folder (skills, agents,
-// commands, alwaysApply rules for CLAUDE.md + profile rules, APPEND_SYSTEM.md,
-// allowlisted mcp.json, and overlay.yml) under ~/.ccp/state/render/omp/<key>.
 func RenderOmpSession(paths *config.Paths, p *Profile, styleOverride string) (string, error) {
-	key, canonicalOverride, err := resolveRenderStyleKey(p, styleOverride)
-	if err != nil {
-		return "", err
-	}
-	return RenderOmpSessionAt(paths, p, canonicalOverride, paths.RenderDir(harnessOmp, key))
+	return renderSession(harnessOmp, paths, p, styleOverride, RenderOmpSessionAt)
 }
 
-// RenderOmpSessionAt renders an isolated omp overlay folder into renderRoot.
 func RenderOmpSessionAt(paths *config.Paths, p *Profile, styleOverride, renderRoot string) (string, error) {
-	if abs, err := filepath.Abs(renderRoot); err == nil {
-		renderRoot = abs
-	}
-	unlock, err := lockRenderDir(renderRoot)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-
-	if err := os.MkdirAll(renderRoot, 0700); err != nil {
-		return "", err
-	}
-
-	desiredLinks := ompDesiredLinks(paths, p.Manifest)
-	for _, itemType := range OmpLinkTypes {
-		if err := syncRenderSymlinks(filepath.Join(renderRoot, string(itemType)), desiredLinks[itemType], paths.CcpDir); err != nil {
-			return "", err
+	return renderWithCache(harnessOmp, paths, p, styleOverride, renderRoot, "", []string{".ccp-state.json", "overlay.yml", "APPEND_SYSTEM.md"}, func(root string) error {
+		desiredLinks := ompDesiredLinks(paths, p.Manifest)
+		for _, itemType := range OmpLinkTypes {
+			if err := syncRenderSymlinks(filepath.Join(root, string(itemType)), desiredLinks[itemType], paths.CcpDir); err != nil {
+				return err
+			}
 		}
-	}
-
-	statePath := filepath.Join(renderRoot, ".ccp-state.json")
-	state, err := loadCopyState(statePath)
-	if err != nil {
-		return "", err
-	}
-	desiredRules := map[string][]byte{}
-	if claudeData, err := os.ReadFile(filepath.Join(p.Path, "CLAUDE.md")); err == nil {
-		// CLAUDE.md is plain Markdown (may start with a '---' horizontal rule),
-		// so wrap it directly instead of parsing it as YAML frontmatter.
-		if out, err := joinFrontmatter(map[string]any{"alwaysApply": true}, "\n"+string(stripBOM(claudeData))); err == nil {
-			desiredRules["rules/00-ccp-context.md"] = out
+		desiredRules := map[string][]byte{}
+		if claudeData, err := os.ReadFile(filepath.Join(p.Path, "CLAUDE.md")); err == nil {
+			if out, err := joinFrontmatter(map[string]any{"alwaysApply": true}, "\n"+string(stripBOM(claudeData))); err == nil {
+				desiredRules["rules/00-ccp-context.md"] = out
+			}
 		}
-	}
-	for _, rule := range profileRules(paths, p) {
-		data, err := os.ReadFile(rule.Path)
-		if err != nil || !ruleMatchesHarness(data, harnessOmp) {
-			continue
+		for _, rule := range profileRules(paths, p) {
+			if data, err := os.ReadFile(rule.Path); err == nil && ruleMatchesHarness(data, harnessOmp) {
+				if out, err := ensureOmpAlwaysApply(data); err == nil {
+					desiredRules["rules/"+rule.Name] = out
+				}
+			}
 		}
-		out, err := ensureOmpAlwaysApply(data)
+		if err := syncRenderCopies(root, desiredRules); err != nil {
+			return err
+		}
+		sel, err := ResolveOutputStyle(p, styleOverride)
 		if err != nil {
-			continue
+			return err
 		}
-		desiredRules["rules/"+rule.Name] = out
-	}
-
-	if _, err := syncCopies(renderRoot, state, desiredRules, nil); err != nil {
-		return "", err
-	}
-	if err := saveCopyState(statePath, state); err != nil {
-		return "", err
-	}
-
-	// Always write APPEND_SYSTEM.md (empty when no style) so passing
-	// --append-system-prompt=<renderRoot>/APPEND_SYSTEM.md overrides any global
-	// ~/.omp/agent/APPEND_SYSTEM.md instead of leaking it.
-	sel, err := ResolveOutputStyle(p, styleOverride)
-	if err != nil {
-		return "", err
-	}
-	appendContent := ""
-	if sel.Style != nil {
-		appendContent = outputStyleCarrier(p, sel.Style)
-	}
-	if err := writeRenderFileIfChanged(filepath.Join(renderRoot, "APPEND_SYSTEM.md"), []byte(appendContent), 0600); err != nil {
-		return "", err
-	}
-
-	globalDir := OmpAgentDir()
-	if globalDir != "" {
-		if err := syncAllowlistLinks(globalDir, renderRoot, ompAllowlistEntries); err != nil {
-			return "", err
+		appendContent := ""
+		if sel.Style != nil {
+			appendContent = outputStyleCarrier(p, sel.Style)
 		}
-	}
-
-	if err := writeOmpOverlay(renderRoot, globalDir, desiredLinks[config.HubAgents]); err != nil {
-		return "", err
-	}
-	return renderRoot, nil
+		if err := writeRenderFileIfChanged(filepath.Join(root, "APPEND_SYSTEM.md"), []byte(appendContent), 0o600); err != nil {
+			return err
+		}
+		globalDir := OmpAgentDir()
+		if globalDir != "" {
+			if err := syncAllowlistLinks(globalDir, root, ompAllowlistEntries); err != nil {
+				return err
+			}
+		}
+		return writeOmpOverlay(root, globalDir, desiredLinks[config.HubAgents])
+	})
 }
 
-// OmpSessionLaunch resolves CLI flags, environment variables, and variables to
-// unset (always CLAUDE_CONFIG_DIR) for running omp on profile p.
 func OmpSessionLaunch(paths *config.Paths, p *Profile, styleOverride string, userArgs, baseEnv []string) (flags []string, env []string, unsetEnv []string, usedRender string, err error) {
 	unsetEnv = []string{"CLAUDE_CONFIG_DIR"}
-	optedIn, _ := OmpOptedIn(paths)
 	nestedRender := envValue(baseEnv, "PI_CONFIG_FILES") != "" || envValue(baseEnv, "CCP_RENDER") != ""
-
-	if strings.TrimSpace(styleOverride) == "" &&
-		optedIn &&
-		p.Name == profileActiveGlobalName(paths) &&
-		envValue(baseEnv, "OMP_PROFILE") == "" &&
-		envValue(baseEnv, "PI_PROFILE") == "" &&
-		!nestedRender &&
+	if strings.TrimSpace(styleOverride) == "" && !nestedRender &&
+		envValue(baseEnv, "OMP_PROFILE") == "" && envValue(baseEnv, "PI_PROFILE") == "" &&
 		ompGlobalMatchesProfile(paths, p) {
 		return nil, []string{"CCP_PROFILE=" + p.Name}, unsetEnv, "", nil
 	}
-
 	renderRoot, err := RenderOmpSession(paths, p, styleOverride)
 	if err != nil {
 		return nil, nil, nil, "", err
@@ -190,10 +96,8 @@ func OmpSessionLaunch(paths *config.Paths, p *Profile, styleOverride string, use
 	if !hasCLIFlag(userArgs, "append-system-prompt") && !ompNonPromptSubcmds[firstPositionalArg(userArgs, ompValueFlags)] {
 		flags = append(flags, "--append-system-prompt="+filepath.Join(renderRoot, "APPEND_SYSTEM.md"))
 	}
-	overlayPath := filepath.Join(renderRoot, "overlay.yml")
-	piConfigFiles := appendEnvList(envValue(baseEnv, "PI_CONFIG_FILES"), overlayPath)
 	env = []string{
-		"PI_CONFIG_FILES=" + piConfigFiles,
+		"PI_CONFIG_FILES=" + appendEnvList(envValue(baseEnv, "PI_CONFIG_FILES"), filepath.Join(renderRoot, "overlay.yml")),
 		"CCP_PROFILE=" + p.Name,
 		"CCP_RENDER=" + renderRoot,
 	}
@@ -201,15 +105,31 @@ func OmpSessionLaunch(paths *config.Paths, p *Profile, styleOverride string, use
 }
 
 func ompGlobalMatchesProfile(paths *config.Paths, p *Profile) bool {
-	ctx, err := OmpContextStatus(paths, p)
-	if err != nil || ctx.OutOfDate() || len(ctx.Unreadable) > 0 || len(ctx.Occupied) > 0 {
+	agentDir := OmpAgentDir()
+	if ompGlobalConfigUsesClaudeProvider(agentDir) && p.Name != profileActiveGlobalName(paths) {
 		return false
 	}
-	diff, err := OmpStatus(paths, p.Manifest)
-	if err != nil || len(diff.Missing) > 0 || len(diff.Stale) > 0 {
+	if readOmpSyncStampHit(paths, p, agentDir) {
+		return true
+	}
+	links, extra, err := ompScanDefaultAndCounts(paths)
+	if err != nil {
 		return false
 	}
-	return true
+	if len(links)+extra == 0 {
+		stylePath := ompAppendSystemPath()
+		if stylePath == "" {
+			return false
+		}
+		if carriers, cErr := OwnedStyleCarriers(paths, carrierGroupOmp+filepath.Dir(stylePath)); cErr != nil || len(carriers) == 0 {
+			return false
+		}
+	}
+	if ctx, err := OmpContextStatus(paths, p); err != nil || ctx.OutOfDate() || len(ctx.Unreadable) > 0 || len(ctx.Occupied) > 0 {
+		return false
+	}
+	diff, err := ompStatusOpts(paths, p.Manifest, true, links, true)
+	return err == nil && len(diff.Missing) == 0 && len(diff.Stale) == 0
 }
 
 func ensureOmpAlwaysApply(data []byte) ([]byte, error) {
@@ -229,11 +149,10 @@ func writeOmpOverlay(renderRoot, globalDir string, profileAgents map[string]stri
 	if globalDir != "" {
 		cfgPath := filepath.Join(globalDir, "config.yml")
 		data, err := os.ReadFile(cfgPath)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				return fmt.Errorf("cannot read %s: %w", cfgPath, err)
-			}
-		} else if len(strings.TrimSpace(string(stripBOM(data)))) > 0 {
+		if err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("cannot read %s: %w", cfgPath, err)
+		}
+		if len(strings.TrimSpace(string(stripBOM(data)))) > 0 {
 			if err := yaml.Unmarshal(stripBOM(data), &cfg); err != nil {
 				return fmt.Errorf("cannot parse %s: %w", cfgPath, err)
 			}
@@ -242,7 +161,6 @@ func writeOmpOverlay(renderRoot, globalDir string, profileAgents map[string]stri
 	if cfg == nil {
 		cfg = map[string]any{}
 	}
-
 	cfg["disabledProviders"] = mergeUniqueStrings(yamlStringSlice(cfg["disabledProviders"]), "native")
 	cfg["extensions"] = mergeUniqueStrings(yamlStringSlice(cfg["extensions"]), renderRoot, ".omp")
 
@@ -252,18 +170,16 @@ func writeOmpOverlay(renderRoot, globalDir string, profileAgents map[string]stri
 	}
 	disabledAgents := yamlStringSlice(taskMap["disabledAgents"])
 	if globalDir != "" {
-		profileAgentStems := make(map[string]bool, len(profileAgents))
+		stems := make(map[string]bool, len(profileAgents))
 		for name := range profileAgents {
-			profileAgentStems[strings.TrimSuffix(name, ".md")] = true
+			stems[strings.TrimSuffix(name, ".md")] = true
 		}
 		if entries, err := os.ReadDir(filepath.Join(globalDir, "agents")); err == nil {
 			for _, e := range entries {
-				if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") || strings.HasPrefix(e.Name(), ".") {
-					continue
-				}
-				stem := strings.TrimSuffix(e.Name(), ".md")
-				if !profileAgentStems[stem] {
-					disabledAgents = mergeUniqueStrings(disabledAgents, stem)
+				if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") && !strings.HasPrefix(e.Name(), ".") {
+					if stem := strings.TrimSuffix(e.Name(), ".md"); !stems[stem] {
+						disabledAgents = mergeUniqueStrings(disabledAgents, stem)
+					}
 				}
 			}
 		}
@@ -272,29 +188,28 @@ func writeOmpOverlay(renderRoot, globalDir string, profileAgents map[string]stri
 		taskMap["disabledAgents"] = disabledAgents
 		cfg["task"] = taskMap
 	}
-
 	out, err := yaml.Marshal(cfg)
 	if err != nil {
 		return fmt.Errorf("marshal omp overlay.yml: %w", err)
 	}
-	return writeRenderFileIfChanged(filepath.Join(renderRoot, "overlay.yml"), out, 0600)
+	return writeRenderFileIfChanged(filepath.Join(renderRoot, "overlay.yml"), out, 0o600)
 }
 
 func yamlStringSlice(v any) []string {
-	raw, ok := v.([]any)
-	if !ok {
-		if ss, ok := v.([]string); ok {
-			return slices.Clone(ss)
+	switch raw := v.(type) {
+	case []string:
+		return slices.Clone(raw)
+	case []any:
+		var out []string
+		for _, item := range raw {
+			if s, ok := item.(string); ok && s != "" {
+				out = append(out, s)
+			}
 		}
+		return out
+	default:
 		return nil
 	}
-	var out []string
-	for _, item := range raw {
-		if s, ok := item.(string); ok && s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 func mergeUniqueStrings(base []string, extra ...string) []string {
@@ -312,8 +227,7 @@ func appendEnvList(existing, item string) string {
 		return item
 	}
 	sep := string(os.PathListSeparator)
-	parts := strings.Split(existing, sep)
-	if slices.Contains(parts, item) {
+	if slices.Contains(strings.Split(existing, sep), item) {
 		return existing
 	}
 	return existing + sep + item

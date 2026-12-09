@@ -14,31 +14,23 @@ import (
 	"strings"
 )
 
-// ClaudeProcess is a running Claude Code process and the CLAUDE_CONFIG_DIR it
-// was started with.
 type ClaudeProcess struct {
 	PID       int
-	ConfigDir string // "" when unset
-	EnvKnown  bool   // false when the environment could not be read
+	ConfigDir string
+	EnvKnown  bool
 }
 
-// AgyProcess is a running process that carries an --app_data_dir flag, or a
-// process whose arguments could not be read and whose executable name may be
-// agy.
 type AgyProcess struct {
 	PID        int
-	AppDataDir string // value of --app_data_dir / -app_data_dir, "" when unknown
-	ArgsKnown  bool   // false when argv could not be read
+	AppDataDir string
+	ArgsKnown  bool
 }
 
-// ProcessLister finds running Claude Code and agy processes.
 type ProcessLister interface {
 	ClaudeProcesses() ([]ClaudeProcess, error)
 	AgyProcesses() ([]AgyProcess, error)
 }
 
-// NewProcessLister returns this machine's process lister: sysctl on macOS,
-// /proc on Linux, nil elsewhere (callers must treat nil as "cannot tell").
 func NewProcessLister() ProcessLister {
 	switch runtime.GOOS {
 	case "darwin":
@@ -51,19 +43,6 @@ func NewProcessLister() ProcessLister {
 
 var jsRuntime = regexp.MustCompile(`^(node|nodejs|bun|deno)[0-9.]*$`)
 
-// isClaudeProcess reports whether a process is Claude Code: a native "claude"
-// binary (mise's .../claude/<ver>/claude included), a native install started
-// through its resolved path (exec path under .../claude/versions/ or
-// .../installs/claude/, such as ~/.local/share/claude/versions/2.1.77), or a
-// JS runtime running the npm package anywhere in its arguments (node
-// /usr/local/bin/claude, node --flag .../@anthropic-ai/claude-code/cli.js).
-// execPath may be "" when unknown.
-//
-// A script started through its "#!/usr/bin/env node" shebang shows argv
-// [/usr/bin/env, node, .../claude] right after exec: whatever follows env
-// (options, NAME=value assignments) is skipped and the rest is checked the
-// same way.
-// Other wrappers (bash -c, npx) are not seen through.
 func isClaudeProcess(execPath string, argv []string) bool {
 	if strings.Contains(execPath, "/claude/versions/") || strings.Contains(execPath, "/installs/claude/") {
 		return true
@@ -72,10 +51,6 @@ func isClaudeProcess(execPath string, argv []string) bool {
 		return false
 	}
 	if filepath.Base(argv[0]) == "env" {
-		// env's options differ by system and some take an argument (-u NAME,
-		// -C DIR, -S "node --flag" as one shebang token), so its grammar is
-		// not parsed: the arguments are split on spaces and every tail is
-		// checked. A false match only makes the folder count as busy.
 		var words []string
 		for _, a := range argv[1:] {
 			if v, ok := strings.CutPrefix(a, "--split-string="); ok {
@@ -93,8 +68,6 @@ func isClaudeProcess(execPath string, argv []string) bool {
 	return isClaudeArgv(argv)
 }
 
-// isClaudeArgv is isClaudeProcess for an argv that is not started through
-// env: it never recurses, so a long run of env words stays quadratic.
 func isClaudeArgv(argv []string) bool {
 	if filepath.Base(argv[0]) == "claude" {
 		return true
@@ -110,28 +83,15 @@ func isClaudeArgv(argv []string) bool {
 	return false
 }
 
-// mayBeClaude reports whether a bare executable name could be Claude Code,
-// for processes whose arguments cannot be read.
-func mayBeClaude(comm string) bool {
-	return comm == "claude" || jsRuntime.MatchString(comm)
-}
+func mayBeClaude(comm string) bool { return comm == "claude" || jsRuntime.MatchString(comm) }
+func mayBeAgy(comm string) bool    { return comm == "agy" || strings.HasPrefix(comm, "antigravity") }
 
-// mayBeAgy reports whether a bare executable name could be agy, for processes
-// whose arguments cannot be read.
-func mayBeAgy(comm string) bool {
-	return comm == "agy" || strings.HasPrefix(comm, "antigravity")
-}
-
-// appDataDirOf extracts the value of --app_data_dir or -app_data_dir from argv
-// (both --flag=value and --flag value forms, stopping at "--"), matching
-// cmd.hasAppDataDirFlag. When the flag is repeated, the last value wins.
 func appDataDirOf(argv []string) (string, bool) {
 	if len(argv) < 2 {
 		return "", false
 	}
 	args := argv[1:]
-	val := ""
-	found := false
+	val, found := "", false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
@@ -159,25 +119,18 @@ func configDirOf(env []string) string {
 	return dir
 }
 
-// procEntry is one process from the kernel's process table.
 type procEntry struct {
 	pid  int
-	comm string // executable name, possibly truncated
+	comm string
 }
 
-// errProcessGone marks a process that exited while it was being read.
 var errProcessGone = errors.New("process exited")
 
-// sysctlLister reads every process's exact argv and environment from the
-// kernel (macOS kern.procargs2), so paths with spaces stay intact.
 type sysctlLister struct {
 	procs    func() ([]procEntry, error)
-	procargs func(pid int) ([]byte, error) // returns errProcessGone for ESRCH
+	procargs func(pid int) ([]byte, error)
 }
 
-// sysctlProc is one process as the kernel reports it; readable is false when
-// its arguments could not be read or parsed (another user's process, or a
-// malformed buffer).
 type sysctlProc struct {
 	pid        int
 	comm, exec string
@@ -185,7 +138,6 @@ type sysctlProc struct {
 	readable   bool
 }
 
-// read walks the process table once for both ClaudeProcesses and AgyProcesses.
 func (l sysctlLister) read() ([]sysctlProc, error) {
 	entries, err := l.procs()
 	if err != nil {
@@ -218,7 +170,6 @@ func (l sysctlLister) ClaudeProcesses() ([]ClaudeProcess, error) {
 	var out []ClaudeProcess
 	for _, p := range procs {
 		if !p.readable {
-			// A process that may be Claude counts as using every login.
 			if mayBeClaude(p.comm) {
 				out = append(out, ClaudeProcess{PID: p.pid})
 			}
@@ -251,9 +202,6 @@ func (l sysctlLister) AgyProcesses() ([]AgyProcess, error) {
 	return out, nil
 }
 
-// parseProcargs2 decodes a kern.procargs2 buffer: int32 argc, the exec path
-// and NUL padding, argc NUL-terminated arguments, then NUL-terminated
-// environment strings up to an empty one or the end.
 func parseProcargs2(buf []byte) (execPath string, argv, env []string, err error) {
 	if len(buf) < 4 {
 		return "", nil, nil, fmt.Errorf("procargs2: short buffer")
@@ -265,22 +213,18 @@ func parseProcargs2(buf []byte) (execPath string, argv, env []string, err error)
 		return "", nil, nil, fmt.Errorf("procargs2: no exec path")
 	}
 	execPath = string(rest[:i])
-	rest = rest[i:]
-	for len(rest) > 0 && rest[0] == 0 {
-		rest = rest[1:]
-	}
+	rest = bytes.TrimLeft(rest[i:], "\x00")
 	next := func() (string, bool) {
 		if len(rest) == 0 {
 			return "", false
 		}
-		j := bytes.IndexByte(rest, 0)
-		if j < 0 {
-			s := string(rest)
-			rest = nil
+		if j := bytes.IndexByte(rest, 0); j >= 0 {
+			s := string(rest[:j])
+			rest = rest[j+1:]
 			return s, true
 		}
-		s := string(rest[:j])
-		rest = rest[j+1:]
+		s := string(rest)
+		rest = nil
 		return s, true
 	}
 	for range argc {
@@ -300,13 +244,8 @@ func parseProcargs2(buf []byte) (execPath string, argv, env []string, err error)
 	return execPath, argv, env, nil
 }
 
-// procLister lists processes from /proc (Linux).
-type procLister struct {
-	root string
-}
+type procLister struct{ root string }
 
-// procCmdline is one /proc entry: its argv, or, when cmdline could not be
-// read, its executable name (commKnown false when that failed too).
 type procCmdline struct {
 	pid       int
 	dir       string
@@ -316,7 +255,6 @@ type procCmdline struct {
 	commKnown bool
 }
 
-// read walks /proc once for both ClaudeProcesses and AgyProcesses.
 func (l procLister) read() ([]procCmdline, error) {
 	entries, err := os.ReadDir(l.root)
 	if err != nil {
@@ -331,7 +269,7 @@ func (l procLister) read() ([]procCmdline, error) {
 		dir := filepath.Join(l.root, e.Name())
 		cmdline, err := os.ReadFile(filepath.Join(dir, "cmdline"))
 		if errors.Is(err, fs.ErrNotExist) {
-			continue // exited
+			continue
 		}
 		if err != nil {
 			comm, cerr := os.ReadFile(filepath.Join(dir, "comm"))
@@ -339,7 +277,7 @@ func (l procLister) read() ([]procCmdline, error) {
 			continue
 		}
 		if len(cmdline) == 0 {
-			continue // kernel thread or zombie
+			continue
 		}
 		out = append(out, procCmdline{pid: pid, dir: dir, readable: true,
 			argv: strings.Split(strings.TrimRight(string(cmdline), "\x00"), "\x00")})
@@ -360,14 +298,13 @@ func (l procLister) ClaudeProcesses() ([]ClaudeProcess, error) {
 			}
 			continue
 		}
-		exe, _ := os.Readlink(filepath.Join(c.dir, "exe")) // unreadable for other users' processes
+		exe, _ := os.Readlink(filepath.Join(c.dir, "exe"))
 		if !isClaudeProcess(exe, c.argv) {
 			continue
 		}
 		environ, err := os.ReadFile(filepath.Join(c.dir, "environ"))
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			continue // exited
 		case err != nil:
 			procs = append(procs, ClaudeProcess{PID: c.pid})
 		default:

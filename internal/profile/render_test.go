@@ -203,6 +203,51 @@ func TestRenderAgySession_AndLaunch(t *testing.T) {
 	}
 }
 
+func TestRenderAgySession_SkipsManagedPerSourcePlugins(t *testing.T) {
+	paths, mgr, p1, p2 := setupRenderTestProfiles(t)
+	srcDir := paths.SourceDir("cathrynlavery/diagram-design")
+	mustWrite(t, filepath.Join(srcDir, "commands", "import-mermaid.md"), "---\ndescription: Redraw Mermaid\n---\nx\n")
+	hubCmd := paths.HubItemPath(config.HubCommands, "import-mermaid.md")
+	if err := os.MkdirAll(filepath.Dir(hubCmd), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(srcDir, "commands", "import-mermaid.md"), hubCmd); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.LinkHubItem("p1", config.HubCommands, "import-mermaid.md"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultCcpConfig()
+	cfg.Sources = map[string]config.SourceConfig{
+		"cathrynlavery/diagram-design": {Installed: []string{"commands/import-mermaid.md"}},
+	}
+	if err := cfg.Save(paths.CcpDir); err != nil {
+		t.Fatal(err)
+	}
+
+	globalAgy := AgyConfigDir()
+	mustWrite(t, filepath.Join(globalAgy, "plugins", "myplugin", "plugin.json"), `{"name":"myplugin"}`)
+	p1, _ = mgr.Get("p1")
+	if _, err := AgySync(paths, p1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(globalAgy, "plugins", "diagram-design", "plugin.json")); err != nil {
+		t.Fatalf("p1 global diagram-design missing: %v", err)
+	}
+
+	usedRender, err := RenderAgySession(paths, p2, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pluginsDir := filepath.Join(usedRender, "config", "plugins")
+	if info, err := os.Lstat(filepath.Join(pluginsDir, "myplugin")); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("expected user plugin symlinked, got err=%v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(pluginsDir, "diagram-design")); !os.IsNotExist(err) {
+		t.Errorf("p1's ccp-managed source plugin leaked into p2 render: err=%v", err)
+	}
+}
+
 func TestRenderOpencodeSession_AndLaunch(t *testing.T) {
 	paths, _, _, p2 := setupRenderTestProfiles(t)
 	globalDir := OpencodeConfigDir()

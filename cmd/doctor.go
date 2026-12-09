@@ -1,13 +1,17 @@
 package cmd
 
 import (
+	"bytes"
+	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -31,24 +35,9 @@ var doctorCmd = &cobra.Command{
 	Short: "Diagnose and fix common issues",
 	Long: `Check for common ccp issues and optionally fix them.
 
-Checks:
-- Is ~/.claude a symlink?
-- Are there broken symlinks?
-- Are profile manifests valid?
-- Is the hub structure correct?
-- Are items installed from sources shadows (links into the clone), not copies?
-
 Use --fix to automatically repair issues that can be fixed.
-
---verify-omp additionally asks a live omp what its system prompt actually
-carries, which is the only ground truth about what omp loads: ccp's own checks
-predict omp's loader, and a wrong prediction makes an item silently absent. The
-probe starts omp in RPC mode, so it needs a configured model, touches omp's own
-state, and spends no model tokens.
-
---probe [harness] runs a non-model isolation check for agy, opencode, omp, and
-pi (or one named harness): it checks binary flags on PATH and renders the
-active profile into a temporary render directory.`,
+--verify-omp asks a live omp what its system prompt carries (starts omp in RPC mode; spends no model tokens).
+--probe [harness] checks isolation flags and temp rendering for agy, opencode, omp, and pi.`,
 	RunE: runDoctor,
 }
 
@@ -65,266 +54,6 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-
-	fmt.Println("=== CCP Doctor ===")
-	fmt.Println()
-
-	issues := 0
-	fixed := 0
-
-	// Check 1: Is ccp initialized?
-	fmt.Print("Checking initialization... ")
-	if !paths.IsInitialized() {
-		fmt.Println("FAIL")
-		fmt.Println("  → ccp is not initialized. Run 'ccp init' first.")
-		return nil
-	}
-	fmt.Println("OK")
-
-	// Check 2: Is ~/.claude a symlink?
-	fmt.Print("Checking ~/.claude symlink... ")
-	if target, problems := checkGlobalSymlink(paths); len(problems) > 0 {
-		fmt.Println("FAIL")
-		for _, p := range problems {
-			fmt.Printf("  → %s\n", p)
-		}
-		issues++
-	} else {
-		fmt.Printf("OK → %s\n", filepath.Base(target))
-	}
-
-	// Check 2b: accounts linked to a missing profile or with broken links
-	if accountProblems := checkAccounts(paths); len(accountProblems) > 0 {
-		fmt.Print("Checking accounts... ")
-		fmt.Println("FAIL")
-		for _, p := range accountProblems {
-			fmt.Printf("  → %s\n", p)
-		}
-		issues += len(accountProblems)
-	} else if accounts, _ := profile.ListAccounts(paths); len(accounts) > 0 {
-		fmt.Printf("Checking accounts... OK (%d)\n", len(accounts))
-	}
-	for _, n := range accountNotes(paths) {
-		fmt.Printf("  info: %s\n", n)
-	}
-	for _, n := range mcpNotes(paths, doctorFix) {
-		fmt.Printf("  info: %s\n", n)
-	}
-
-	// Check 3: Hub structure
-	fmt.Print("Checking hub structure... ")
-	missingHubDirs := []config.HubItemType{}
-	for _, itemType := range config.AllHubItemTypes() {
-		dir := paths.HubItemDir(itemType)
-		if _, err := os.Stat(dir); os.IsNotExist(err) {
-			missingHubDirs = append(missingHubDirs, itemType)
-		}
-	}
-	if len(missingHubDirs) > 0 {
-		if doctorFix {
-			// Fix: create missing hub directories
-			for _, itemType := range missingHubDirs {
-				dir := paths.HubItemDir(itemType)
-				if err := os.MkdirAll(dir, 0755); err != nil {
-					fmt.Printf("FAIL\n  → Could not create %s: %v\n", dir, err)
-					issues++
-				} else {
-					fixed++
-				}
-			}
-			fmt.Printf("FIXED (%d directories created)\n", len(missingHubDirs))
-		} else {
-			fmt.Printf("WARN (%d missing directories)\n", len(missingHubDirs))
-			fmt.Println("  → Run 'ccp doctor --fix' or 'ccp init --force' to fix")
-			issues += len(missingHubDirs)
-		}
-	} else {
-		fmt.Println("OK")
-	}
-
-	// Check 4: Profile manifests
-	fmt.Print("Checking profile manifests... ")
-	profileIssues := 0
-	entries, _ := os.ReadDir(paths.ProfilesDir)
-	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "shared" {
-			continue
-		}
-		profileDir := filepath.Join(paths.ProfilesDir, entry.Name())
-		manifestPath := profile.ManifestPath(profileDir)
-		if _, err := profile.LoadManifest(manifestPath); err != nil {
-			profileIssues++
-			fmt.Printf("\n  → Invalid manifest in profile '%s': %v", entry.Name(), err)
-		}
-	}
-	if profileIssues > 0 {
-		fmt.Println()
-		issues += profileIssues
-	} else {
-		fmt.Println("OK")
-	}
-
-	// Check 5: Broken symlinks and profile drift
-	fmt.Print("Checking for broken symlinks... ")
-	brokenLinks := findBrokenSymlinks(paths)
-	if len(brokenLinks) > 0 && doctorFix {
-		fixed += fixProfileDrift(paths, entries)
-		removed, err := pruneBrokenLinks(paths, brokenLinks)
-		fixed += removed
-		if err != nil {
-			fmt.Printf("\n  → %v\n", err)
-		}
-		// Report what is actually left, not what the fix attempted
-		if remaining := findBrokenSymlinks(paths); len(remaining) > 0 {
-			brokenLinks = remaining
-		} else {
-			fmt.Printf("FIXED (%d broken link(s) removed)\n", len(brokenLinks))
-			brokenLinks = nil
-		}
-	} else if len(brokenLinks) == 0 {
-		fmt.Println("OK")
-	}
-	if len(brokenLinks) > 0 {
-		fmt.Printf("WARN (%d broken)\n", len(brokenLinks))
-		for _, link := range brokenLinks[:min(5, len(brokenLinks))] {
-			fmt.Printf("  → %s\n", link)
-		}
-		if len(brokenLinks) > 5 {
-			fmt.Printf("  → ... and %d more\n", len(brokenLinks)-5)
-		}
-		if !doctorFix {
-			fmt.Println("  → Run 'ccp doctor --fix' to repair")
-		}
-		issues += len(brokenLinks)
-	}
-
-	// Check 6: items installed from sources are shadows, not copies
-	fmt.Print("Checking source items... ")
-	srcIssues, srcFixed := checkSourceItems(paths, doctorFix)
-	issues += srcIssues
-	fixed += srcFixed
-
-	// Check 7: omp links. Informational — only inspected once ccp has linked
-	// items there, so users who never ran 'ccp omp link' see nothing.
-	fmt.Print("Checking omp links... ")
-	ompManaged, managedErr := profile.OmpManaged(paths)
-	if managedErr != nil {
-		fmt.Println("SKIP")
-		fmt.Printf("  → %v\n", managedErr)
-	} else if len(ompManaged) == 0 {
-		// Nothing of ccp's there, so nothing to check — including a context-only
-		// setup, which OmpManaged covers.
-		fmt.Println("OK (nothing linked)")
-	} else {
-		broken, err := profile.OmpBroken(paths)
-		switch {
-		case err != nil:
-			fmt.Println("FAIL")
-			fmt.Printf("  → %v\n", err)
-			issues++
-		case len(broken) > 0 && doctorFix:
-			pruned, err := profile.OmpPruneBroken(paths)
-			if err != nil {
-				fmt.Println("FAIL")
-				fmt.Printf("  → %v\n", err)
-				issues++
-			} else {
-				fmt.Printf("FIXED (%d broken link(s) removed)\n", len(pruned))
-				fixed += len(pruned)
-			}
-		case len(broken) > 0:
-			fmt.Printf("WARN (%d broken)\n", len(broken))
-			fmt.Printf("  → hub items gone: %s\n", summarizeRefs(broken))
-			fmt.Println("  → Run 'ccp doctor --fix' to remove them, or 'ccp omp sync' to relink")
-			issues++
-		default:
-			reportOmpDrift(paths, len(ompManaged))
-		}
-	}
-
-	// Check 8: orphan Claude Keychain items (macOS only; informational WARN, never --fix)
-	if runtime.GOOS == "darwin" {
-		fmt.Print("Checking Claude Keychain logins... ")
-		orphans, err := findOrphanKeychainLogins(paths, runtime.GOOS, newDoctorKeychainInspector())
-		switch {
-		case err != nil:
-			fmt.Println("SKIP")
-			fmt.Printf("  → %v\n", err)
-		case len(orphans) == 0:
-			fmt.Println("OK")
-		default:
-			fmt.Printf("WARN (%d orphan)\n", len(orphans))
-			for _, svc := range orphans {
-				fmt.Printf("  → orphan Claude login %s; created by a CLAUDE_CONFIG_DIR ccp does not know; remove it with: security delete-generic-password -s '%s'\n", svc, svc)
-			}
-			issues += len(orphans)
-		}
-	}
-
-	// Opt-in check: what omp actually loads. Predictions about another program's
-	// loader fail silently — an item in no bucket is simply absent — so the only
-	// honest check is to read the prompt omp built for a session.
-	if doctorVerifyOmp {
-		fmt.Print("Checking what omp loads... ")
-		p, err := profile.NewManager(paths).GetActive()
-		switch {
-		case err != nil || p == nil:
-			fmt.Println("SKIP (no active profile)")
-		default:
-			report, err := profile.OmpVerifyProfile(paths, p)
-			switch {
-			case err != nil:
-				fmt.Println("SKIP")
-				fmt.Printf("  → %v\n", err)
-				fmt.Println("  → the probe needs omp with a configured model; it starts no session and spends no tokens")
-			default:
-				if !report.Verified() {
-					fmt.Printf("WARN (%d of %d carriers missing)\n", len(report.Missing), report.Carriers)
-					fmt.Printf("  → omp's system prompt does not carry: %s\n", summarizeRefs(report.Missing))
-					fmt.Println("  → those are the files ccp generates for omp: run 'ccp omp sync', then check for a competing RULES.md")
-					issues++
-				} else {
-					fmt.Printf("OK (%d of %d linked items named, %d chars of prompt)\n", report.Named, report.Items, report.Chars)
-				}
-				if len(report.Unnamed) > 0 {
-					fmt.Printf("  → not named in omp's answer: %s\n", summarizeRefs(report.Unnamed))
-					fmt.Println("  → links are in place: omp lists skills under its own ignoredSkills/includeSkills filters, and names agents through tool schemas")
-				}
-			}
-		}
-	}
-
-	// Check 7b: custom harness plugins (only shown when any exist or fail)
-	if plugins, err := profile.DiscoverHarnesses(paths); err != nil {
-		fmt.Println("Checking custom harnesses... FAIL")
-		fmt.Printf("  → %v\n", err)
-		issues++
-	} else {
-		var customCount int
-		var bad []string
-		for _, pl := range plugins {
-			if pl.Builtin {
-				if pl.OptedIn && pl.Err != nil {
-					bad = append(bad, fmt.Sprintf("%s: %v", pl.ID, pl.Err))
-				}
-				continue
-			}
-			customCount++
-			if pl.Err != nil {
-				bad = append(bad, fmt.Sprintf("%s: %v", pl.ID, pl.Err))
-			}
-		}
-		if len(bad) > 0 {
-			fmt.Printf("Checking custom harnesses... FAIL (%d invalid)\n", len(bad))
-			for _, b := range bad {
-				fmt.Printf("  → %s\n", b)
-			}
-			issues += len(bad)
-		} else if customCount > 0 {
-			fmt.Printf("Checking custom harnesses... OK (%d)\n", customCount)
-		}
-	}
-
 	probeTarget := doctorProbe
 	switch {
 	case probeTarget == "" && len(args) > 0:
@@ -334,97 +63,559 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	case probeTarget != "" && len(args) > 0:
 		return fmt.Errorf("unexpected argument(s): %s", strings.Join(args, " "))
 	}
-	if probeTarget != "" {
-		runDoctorProbe(paths, probeTarget, &issues)
+
+	fmt.Println("=== CCP Doctor ===")
+	fmt.Println()
+	fmt.Print("Checking initialization... ")
+	if !paths.IsInitialized() {
+		fmt.Println("FAIL")
+		fmt.Println("  → ccp is not initialized. Run 'ccp init' first.")
+		return nil
+	}
+	fmt.Println("OK")
+
+	if !doctorFix {
+		return runDoctorFast(paths, probeTarget)
 	}
 
-	// Summary
+	issues, fixed := 0, 0
+	accounts, accErr := profile.ListAccounts(paths)
+	entries, _ := os.ReadDir(paths.ProfilesDir)
+
+	issues += checkGlobalSymlinkWriter(os.Stdout, paths)
+	issues += checkAccountsWriter(os.Stdout, paths, accounts, accErr, true)
+	hi, hf, _ := checkHubStructureWriter(os.Stdout, paths, true)
+	issues, fixed = issues+hi, fixed+hf
+	issues += checkProfileManifestsWriter(os.Stdout, paths, entries)
+	li, lf, _ := checkBrokenSymlinksWriter(os.Stdout, paths, entries, true)
+	issues, fixed = issues+li, fixed+lf
+
+	fmt.Print("Checking source items... ")
+	si, sf := checkSourceItems(paths, true)
+	issues, fixed = issues+si, fixed+sf
+
+	oi, of := checkOmpLinksFixWriter(os.Stdout, paths)
+	issues, fixed = issues+oi, fixed+of
+	if runtime.GOOS == "darwin" {
+		issues += checkKeychainOrphansWriter(os.Stdout, paths)
+	}
+	if doctorVerifyOmp {
+		issues += checkVerifyOmpWriter(os.Stdout, paths)
+	}
+	issues += checkCustomHarnessesWriter(os.Stdout, paths)
+	checkHarnessShims(paths, &issues, &fixed)
+	if probeTarget != "" {
+		out, pi := runDoctorProbeCollect(paths, probeTarget, nil)
+		fmt.Print(out)
+		issues += pi
+	}
+
 	fmt.Println()
-	if issues == 0 && fixed == 0 {
+	switch {
+	case issues == 0 && fixed == 0:
 		fmt.Println("All checks passed!")
-	} else if doctorFix && fixed > 0 {
+	case fixed > 0:
 		fmt.Printf("Fixed %d issue(s)\n", fixed)
 		if issues > 0 {
 			fmt.Printf("%d issue(s) require manual intervention\n", issues)
 		}
-	} else {
+	default:
 		fmt.Printf("Found %d issue(s)\n", issues)
-		if !doctorFix && (len(missingHubDirs) > 0 || len(brokenLinks) > 0 || srcIssues > 0) {
-			fmt.Println("Run 'ccp doctor --fix' to attempt automatic repair")
-		}
 	}
-
 	return nil
 }
 
-func runDoctorProbe(paths *config.Paths, target string, issues *int) {
-	all := []string{profile.HarnessAgy, "opencode", "omp", "pi"}
-	var targets []string
-	if target == "all" {
-		targets = all
+type doctorSlot struct {
+	buf     bytes.Buffer
+	issues  int
+	hintFix bool
+}
+
+func runDoctorFast(paths *config.Paths, probeTarget string) error {
+	activeProfile, _ := profile.NewManager(paths).GetActive()
+	entries, _ := os.ReadDir(paths.ProfilesDir)
+	var (
+		slots [12]doctorSlot
+		wg    sync.WaitGroup
+	)
+	launch := func(fn func()) {
+		wg.Add(1)
+		go func() { defer wg.Done(); fn() }()
+	}
+
+	launch(func() { slots[0].issues += checkGlobalSymlinkWriter(&slots[0].buf, paths) })
+	launch(func() {
+		accounts, accErr := profile.ListAccounts(paths)
+		slots[1].issues += checkAccountsWriter(&slots[1].buf, paths, accounts, accErr, false)
+	})
+	launch(func() { slots[2].issues, _, slots[2].hintFix = checkHubStructureWriter(&slots[2].buf, paths, false) })
+	launch(func() { slots[3].issues += checkProfileManifestsWriter(&slots[3].buf, paths, entries) })
+	launch(func() {
+		slots[4].issues, _, slots[4].hintFix = checkBrokenSymlinksWriter(&slots[4].buf, paths, entries, false)
+	})
+	launch(func() {
+		s := &slots[5]
+		fmt.Fprint(&s.buf, "Checking source items... ")
+		srcIssues, _ := checkSourceItemsWriter(&s.buf, paths, false)
+		s.issues += srcIssues
+		s.hintFix = srcIssues > 0
+	})
+	launch(func() { slots[6].issues += checkOmpLinksFastWriter(&slots[6].buf, paths, activeProfile) })
+	if runtime.GOOS == "darwin" {
+		launch(func() { slots[7].issues += checkKeychainOrphansWriter(&slots[7].buf, paths) })
+	}
+	if doctorVerifyOmp {
+		launch(func() { slots[8].issues += checkVerifyOmpWriter(&slots[8].buf, paths) })
+	}
+	launch(func() { slots[9].issues += checkCustomHarnessesWriter(&slots[9].buf, paths) })
+	launch(func() { slots[10].issues, _ = checkHarnessShimsWriter(&slots[10].buf, paths, false) })
+	if probeTarget != "" {
+		launch(func() {
+			out, probeIssues := runDoctorProbeCollect(paths, probeTarget, activeProfile)
+			slots[11].buf.WriteString(out)
+			slots[11].issues += probeIssues
+		})
+	}
+	wg.Wait()
+
+	issues, hintFix := 0, false
+	for i := range slots {
+		if slots[i].buf.Len() > 0 {
+			fmt.Print(slots[i].buf.String())
+		}
+		issues += slots[i].issues
+		hintFix = hintFix || slots[i].hintFix
+	}
+	fmt.Println()
+	if issues == 0 {
+		fmt.Println("All checks passed!")
 	} else {
-		switch target {
-		case profile.HarnessAgy, "opencode", "omp", "pi":
-			targets = []string{target}
-		default:
-			fmt.Printf("Probing %s... FAIL (unknown harness; use agy, opencode, omp, pi, or all)\n", target)
-			*issues++
-			return
+		fmt.Printf("Found %d issue(s)\n", issues)
+		if hintFix {
+			fmt.Println("Run 'ccp doctor --fix' to attempt automatic repair")
 		}
 	}
+	return nil
+}
 
-	mgr := profile.NewManager(paths)
-	p, _ := mgr.GetActive()
-	if p == nil {
-		if profiles, err := mgr.List(); err == nil && len(profiles) > 0 {
-			p = profiles[0]
+func checkGlobalSymlinkWriter(w io.Writer, paths *config.Paths) int {
+	fmt.Fprint(w, "Checking ~/.claude symlink... ")
+	if target, problems := checkGlobalSymlink(paths); len(problems) > 0 {
+		fmt.Fprintln(w, "FAIL")
+		for _, p := range problems {
+			fmt.Fprintf(w, "  → %s\n", p)
 		}
-	}
-
-	probeRoot, err := os.MkdirTemp("", "ccp-doctor-probe-*")
-	if err != nil {
-		fmt.Printf("Probing harnesses... FAIL (%v)\n", err)
-		*issues++
-		return
-	}
-	defer os.RemoveAll(probeRoot)
-
-	for _, h := range targets {
-		fmt.Printf("Probing %s... ", h)
-		exe, err := exec.LookPath(h)
-		if err != nil {
-			if target == "all" {
-				fmt.Println("SKIP (not installed)")
-			} else {
-				fmt.Println("FAIL (not found on PATH)")
-				*issues++
-			}
-			continue
-		}
-		if err := probeHarnessBinary(h, exe, probeRoot); err != nil {
-			fmt.Printf("FAIL (%v)\n", err)
-			*issues++
-			continue
-		}
-		if p != nil {
-			if err := probeHarnessRender(paths, probeRoot, h, p); err != nil {
-				fmt.Printf("FAIL (render %s: %v)\n", p.Name, err)
-				*issues++
-				continue
-			}
-			fmt.Printf("OK (flags + temp render of '%s')\n", p.Name)
-		} else {
-			fmt.Println("OK (flags verified; no profile to render)")
-		}
+		return 1
+	} else {
+		fmt.Fprintf(w, "OK → %s\n", filepath.Base(target))
+		return 0
 	}
 }
 
-func probeHarnessBinary(h, exe, scratch string) error {
+func checkAccountsWriter(w io.Writer, paths *config.Paths, accounts []profile.Account, accErr error, fix bool) int {
+	issues := 0
+	if accountProblems := checkAccountsFrom(paths, accounts, accErr); len(accountProblems) > 0 {
+		fmt.Fprintln(w, "Checking accounts... FAIL")
+		for _, p := range accountProblems {
+			fmt.Fprintf(w, "  → %s\n", p)
+		}
+		issues += len(accountProblems)
+	} else if len(accounts) > 0 {
+		fmt.Fprintf(w, "Checking accounts... OK (%d)\n", len(accounts))
+	}
+	for _, n := range accountNotesFrom(paths, accounts) {
+		fmt.Fprintf(w, "  info: %s\n", n)
+	}
+	for _, n := range mcpNotesFrom(paths, accounts, fix) {
+		fmt.Fprintf(w, "  info: %s\n", n)
+	}
+	return issues
+}
+
+func checkHubStructureWriter(w io.Writer, paths *config.Paths, fix bool) (issues, fixed int, hintFix bool) {
+	fmt.Fprint(w, "Checking hub structure... ")
+	var missing []config.HubItemType
+	for _, itemType := range config.AllHubItemTypes() {
+		if _, err := os.Stat(paths.HubItemDir(itemType)); os.IsNotExist(err) {
+			missing = append(missing, itemType)
+		}
+	}
+	if len(missing) == 0 {
+		fmt.Fprintln(w, "OK")
+		return 0, 0, false
+	}
+	if !fix {
+		fmt.Fprintf(w, "WARN (%d missing directories)\n  → Run 'ccp doctor --fix' or 'ccp init --force' to fix\n", len(missing))
+		return len(missing), 0, true
+	}
+	for _, itemType := range missing {
+		dir := paths.HubItemDir(itemType)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Fprintf(w, "FAIL\n  → Could not create %s: %v\n", dir, err)
+			issues++
+		} else {
+			fixed++
+		}
+	}
+	fmt.Fprintf(w, "FIXED (%d directories created)\n", len(missing))
+	return issues, fixed, false
+}
+
+func checkProfileManifestsWriter(w io.Writer, paths *config.Paths, entries []os.DirEntry) int {
+	fmt.Fprint(w, "Checking profile manifests... ")
+	profileIssues := 0
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == "shared" {
+			continue
+		}
+		manifestPath := profile.ManifestPath(filepath.Join(paths.ProfilesDir, entry.Name()))
+		if _, err := profile.LoadManifest(manifestPath); err != nil {
+			profileIssues++
+			fmt.Fprintf(w, "\n  → Invalid manifest in profile '%s': %v", entry.Name(), err)
+		}
+	}
+	if profileIssues > 0 {
+		fmt.Fprintln(w)
+	} else {
+		fmt.Fprintln(w, "OK")
+	}
+	return profileIssues
+}
+
+func checkBrokenSymlinksWriter(w io.Writer, paths *config.Paths, entries []os.DirEntry, fix bool) (issues, fixed int, hintFix bool) {
+	fmt.Fprint(w, "Checking for broken symlinks... ")
+	brokenLinks := findBrokenSymlinksFrom(paths, entries)
+	if fix && len(brokenLinks) > 0 {
+		fixed += fixProfileDrift(paths, entries)
+		removed, err := pruneBrokenLinks(paths, brokenLinks)
+		fixed += removed
+		if err != nil {
+			fmt.Fprintf(w, "\n  → %v\n", err)
+		}
+		if remaining := findBrokenSymlinks(paths); len(remaining) > 0 {
+			brokenLinks = remaining
+		} else {
+			fmt.Fprintf(w, "FIXED (%d broken link(s) removed)\n", len(brokenLinks))
+			brokenLinks = nil
+		}
+	} else if len(brokenLinks) == 0 {
+		fmt.Fprintln(w, "OK")
+	}
+	if len(brokenLinks) > 0 {
+		fmt.Fprintf(w, "WARN (%d broken)\n", len(brokenLinks))
+		for _, link := range brokenLinks[:min(5, len(brokenLinks))] {
+			fmt.Fprintf(w, "  → %s\n", link)
+		}
+		if len(brokenLinks) > 5 {
+			fmt.Fprintf(w, "  → ... and %d more\n", len(brokenLinks)-5)
+		}
+		if !fix {
+			fmt.Fprintln(w, "  → Run 'ccp doctor --fix' to repair")
+			hintFix = true
+		}
+		issues += len(brokenLinks)
+	}
+	return issues, fixed, hintFix
+}
+
+func checkOmpLinksFixWriter(w io.Writer, paths *config.Paths) (issues, fixed int) {
+	fmt.Fprint(w, "Checking omp links... ")
+	ompManaged, managedErr := profile.OmpManaged(paths)
+	if managedErr != nil {
+		fmt.Fprintf(w, "SKIP\n  → %v\n", managedErr)
+		return 0, 0
+	}
+	if len(ompManaged) == 0 {
+		fmt.Fprintln(w, "OK (nothing linked)")
+		return 0, 0
+	}
+	broken, err := profile.OmpBroken(paths)
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "FAIL\n  → %v\n", err)
+		return 1, 0
+	case len(broken) > 0:
+		pruned, err := profile.OmpPruneBroken(paths)
+		if err != nil {
+			fmt.Fprintf(w, "FAIL\n  → %v\n", err)
+			return 1, 0
+		}
+		fmt.Fprintf(w, "FIXED (%d broken link(s) removed)\n", len(pruned))
+		return 0, len(pruned)
+	default:
+		p, _ := profile.NewManager(paths).GetActive()
+		if p == nil {
+			fmt.Fprintf(w, "OK (%d linked)\n", len(ompManaged))
+			return 0, 0
+		}
+		diff, err := profile.OmpStatus(paths, p.Manifest)
+		if err != nil {
+			fmt.Fprintf(w, "OK (%d linked, matches '%s')\n", len(ompManaged), p.Name)
+			return 0, 0
+		}
+		ctx, err := profile.OmpContextStatus(paths, p)
+		writeOmpSyncSummary(w, len(ompManaged), p, err == nil, diff, ctx)
+		return 0, 0
+	}
+}
+
+func writeOmpSyncSummary(w io.Writer, linked int, active *profile.Profile, hasCtx bool, diff profile.OmpDiff, ctx profile.OmpContextReport) {
+	if !diff.Empty() {
+		fmt.Fprintf(w, "OK (%d linked)\n  → out of sync with profile '%s' (%d missing, %d stale)\n  → Run 'ccp omp sync' to reconcile\n",
+			linked, active.Name, len(diff.Missing), len(diff.Stale))
+		return
+	}
+	fmt.Fprintf(w, "OK (%d linked, matches '%s')\n", linked, active.Name)
+	if !hasCtx {
+		return
+	}
+	for _, state := range ctx.Stale {
+		fmt.Fprintf(w, "  → context %s\n", state)
+	}
+	if ctx.OutOfDate() {
+		fmt.Fprintln(w, "  → Run 'ccp omp sync' to refresh omp's context files")
+	}
+	for _, state := range ctx.Occupied {
+		fmt.Fprintf(w, "  → %s is occupied by a file ccp did not create\n", state)
+	}
+}
+
+func checkOmpLinksFastWriter(w io.Writer, paths *config.Paths, active *profile.Profile) int {
+	fmt.Fprint(w, "Checking omp links... ")
+	sum, err := profile.OmpDoctorCheck(paths, active)
+	if err != nil {
+		fmt.Fprintf(w, "SKIP\n  → %v\n", err)
+		return 0
+	}
+	if sum.ManagedCount == 0 {
+		fmt.Fprintln(w, "OK (nothing linked)")
+		return 0
+	}
+	if len(sum.BrokenRefs) > 0 {
+		fmt.Fprintf(w, "WARN (%d broken)\n  → hub items gone: %s\n  → Run 'ccp doctor --fix' to remove them, or 'ccp omp sync' to relink\n",
+			len(sum.BrokenRefs), summarizeRefs(sum.BrokenRefs))
+		return 1
+	}
+	if active == nil || !sum.HasDiff {
+		fmt.Fprintf(w, "OK (%d linked)\n", sum.ManagedCount)
+		return 0
+	}
+	writeOmpSyncSummary(w, sum.ManagedCount, active, true, sum.Diff, sum.Ctx)
+	return 0
+}
+
+func checkKeychainOrphansWriter(w io.Writer, paths *config.Paths) int {
+	fmt.Fprint(w, "Checking Claude Keychain logins... ")
+	orphans, err := findOrphanKeychainLogins(paths, runtime.GOOS, newDoctorKeychainInspector())
+	switch {
+	case err != nil:
+		fmt.Fprintf(w, "SKIP\n  → %v\n", err)
+		return 0
+	case len(orphans) == 0:
+		fmt.Fprintln(w, "OK")
+		return 0
+	default:
+		fmt.Fprintf(w, "WARN (%d orphan)\n", len(orphans))
+		for _, svc := range orphans {
+			fmt.Fprintf(w, "  → orphan Claude login %s; created by a CLAUDE_CONFIG_DIR ccp does not know; remove it with: security delete-generic-password -s '%s'\n", svc, svc)
+		}
+		return len(orphans)
+	}
+}
+
+func checkVerifyOmpWriter(w io.Writer, paths *config.Paths) int {
+	fmt.Fprint(w, "Checking what omp loads... ")
+	p, err := profile.NewManager(paths).GetActive()
+	if err != nil || p == nil {
+		fmt.Fprintln(w, "SKIP (no active profile)")
+		return 0
+	}
+	report, err := profile.OmpVerifyProfile(paths, p)
+	if err != nil {
+		fmt.Fprintf(w, "SKIP\n  → %v\n  → the probe needs omp with a configured model; it starts no session and spends no tokens\n", err)
+		return 0
+	}
+	issues := 0
+	if !report.Verified() {
+		fmt.Fprintf(w, "WARN (%d of %d carriers missing)\n  → omp's system prompt does not carry: %s\n  → those are the files ccp generates for omp: run 'ccp omp sync', then check for a competing RULES.md\n",
+			len(report.Missing), report.Carriers, summarizeRefs(report.Missing))
+		issues++
+	} else {
+		fmt.Fprintf(w, "OK (%d of %d linked items named, %d chars of prompt)\n", report.Named, report.Items, report.Chars)
+	}
+	if len(report.Unnamed) > 0 {
+		fmt.Fprintf(w, "  → not named in omp's answer: %s\n  → links are in place: omp lists skills under its own ignoredSkills/includeSkills filters, and names agents through tool schemas\n",
+			summarizeRefs(report.Unnamed))
+	}
+	return issues
+}
+
+func checkCustomHarnessesWriter(w io.Writer, paths *config.Paths) int {
+	plugins, err := profile.DiscoverHarnesses(paths)
+	if err != nil {
+		fmt.Fprintf(w, "Checking custom harnesses... FAIL\n  → %v\n", err)
+		return 1
+	}
+	var customCount int
+	var bad []string
+	for _, pl := range plugins {
+		if pl.Builtin {
+			if pl.OptedIn && pl.Err != nil {
+				bad = append(bad, fmt.Sprintf("%s: %v", pl.ID, pl.Err))
+			}
+			continue
+		}
+		customCount++
+		if pl.Err != nil {
+			bad = append(bad, fmt.Sprintf("%s: %v", pl.ID, pl.Err))
+		}
+	}
+	if len(bad) > 0 {
+		fmt.Fprintf(w, "Checking custom harnesses... FAIL (%d invalid)\n", len(bad))
+		for _, b := range bad {
+			fmt.Fprintf(w, "  → %s\n", b)
+		}
+		return len(bad)
+	}
+	if customCount > 0 {
+		fmt.Fprintf(w, "Checking custom harnesses... OK (%d)\n", customCount)
+	}
+	return 0
+}
+
+func runDoctorProbeCollect(paths *config.Paths, target string, activeProfile *profile.Profile) (string, int) {
+	all := []string{profile.HarnessAgy, "opencode", "omp", "pi"}
+	var targets []string
+	switch target {
+	case "all":
+		targets = all
+	case profile.HarnessAgy, "opencode", "omp", "pi":
+		targets = []string{target}
+	default:
+		return fmt.Sprintf("Probing %s... FAIL (unknown harness; use agy, opencode, omp, pi, or all)\n", target), 1
+	}
+
+	p := activeProfile
+	if p == nil {
+		mgr := profile.NewManager(paths)
+		if p, _ = mgr.GetActive(); p == nil {
+			if profiles, err := mgr.List(); err == nil && len(profiles) > 0 {
+				p = profiles[0]
+			}
+		}
+	}
+	probeRoot, err := os.MkdirTemp("", "ccp-doctor-probe-*")
+	if err != nil {
+		return fmt.Sprintf("Probing harnesses... FAIL (%v)\n", err), 1
+	}
+	defer os.RemoveAll(probeRoot)
+
+	type probeSlot struct {
+		line   string
+		issues int
+	}
+	results := make([]probeSlot, len(targets))
+	var wg sync.WaitGroup
+	wg.Add(len(targets))
+	for i, h := range targets {
+		go func(idx int, harness string) {
+			defer wg.Done()
+			hRoot := filepath.Join(probeRoot, harness)
+			_ = os.MkdirAll(hRoot, 0755)
+			exe, err := exec.LookPath(resolveOutsideHarnessShims(harness, paths.HarnessBinDir()))
+			if err == nil && profile.SameDir(filepath.Dir(exe), paths.HarnessBinDir()) {
+				err = fmt.Errorf("only shim present in %s", paths.HarnessBinDir())
+			}
+			if err != nil {
+				if target == "all" {
+					results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... SKIP (not installed)\n", harness)}
+				} else {
+					results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... FAIL (not found on PATH)\n", harness), issues: 1}
+				}
+				return
+			}
+
+			var (
+				probeDetail string
+				binErr      error
+				renderErr   error
+				subWG       sync.WaitGroup
+			)
+			subWG.Add(1)
+			go func() { defer subWG.Done(); probeDetail, binErr = probeHarnessBinary(harness, exe, hRoot) }()
+			if p != nil {
+				subWG.Add(1)
+				go func() {
+					defer subWG.Done()
+					renderErr = probeHarnessRenderAt(paths, filepath.Join(hRoot, "render"), harness, p)
+				}()
+			}
+			subWG.Wait()
+
+			if binErr != nil {
+				results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... FAIL (%v)\n", harness, binErr), issues: 1}
+			} else if renderErr != nil {
+				results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... FAIL (render %s: %v)\n", harness, p.Name, renderErr), issues: 1}
+			} else if p != nil {
+				results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... OK (%s + temp render of '%s')\n", harness, probeDetail, p.Name)}
+			} else {
+				results[idx] = probeSlot{line: fmt.Sprintf("Probing %s... OK (%s verified; no profile to render)\n", harness, probeDetail)}
+			}
+		}(i, h)
+	}
+	wg.Wait()
+
+	var b strings.Builder
+	issues := 0
+	for _, r := range results {
+		b.WriteString(r.line)
+		issues += r.issues
+	}
+	return b.String(), issues
+}
+
+func checkHarnessShims(paths *config.Paths, issues, fixed *int) {
+	i, f := checkHarnessShimsWriter(os.Stdout, paths, doctorFix)
+	*issues += i
+	*fixed += f
+}
+
+func checkHarnessShimsWriter(w io.Writer, paths *config.Paths, fix bool) (issues, fixed int) {
+	dir := paths.HarnessBinDir()
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return 0, 0
+	}
+	var bad []string
+	for _, h := range profile.ShimmedHarnesses {
+		shim := filepath.Join(dir, h)
+		sInfo, statErr := os.Stat(shim)
+		switch {
+		case statErr != nil:
+			bad = append(bad, fmt.Sprintf("%s: missing", h))
+		case sInfo.Mode().Perm()&0111 == 0:
+			bad = append(bad, fmt.Sprintf("%s: not executable", h))
+		default:
+			if data, readErr := os.ReadFile(shim); readErr != nil || string(data) != harnessShimScript(h) {
+				bad = append(bad, fmt.Sprintf("%s: stale script", h))
+			}
+		}
+	}
+	if len(bad) == 0 {
+		fmt.Fprintf(w, "Checking harness shims... OK (%d)\n", len(profile.ShimmedHarnesses))
+		return 0, 0
+	}
+	if fix && ensureHarnessShims(paths) == nil {
+		fmt.Fprintf(w, "Checking harness shims... FIXED (%d refreshed)\n", len(bad))
+		return 0, 1
+	}
+	fmt.Fprintf(w, "Checking harness shims... FAIL (%s)\n", strings.Join(bad, ", "))
+	return len(bad), 0
+}
+
+func probeHarnessBinary(h, exe, scratch string) (string, error) {
 	runHelp := func(extraEnv []string, args ...string) (string, error) {
 		cmd := exec.Command(exe, args...)
-		if len(extraEnv) > 0 {
-			cmd.Env = profile.WithEnv(os.Environ(), extraEnv...)
-		}
+		cmd.Env = profile.WithEnv(os.Environ(), append([]string{"CCP_BYPASS=1"}, extraEnv...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return string(out), fmt.Errorf("%s %s failed: %w", h, strings.Join(args, " "), err)
@@ -433,146 +624,153 @@ func probeHarnessBinary(h, exe, scratch string) error {
 	}
 	switch h {
 	case profile.HarnessAgy:
-		acpOut, err := runHelp(nil, "acp", "--help")
-		if err != nil {
-			return err
+		var (
+			acpOut, mainOut string
+			acpErr, mainErr error
+			wg              sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() { defer wg.Done(); acpOut, acpErr = runHelp(nil, "acp", "--help") }()
+		go func() { defer wg.Done(); mainOut, mainErr = runHelp(nil, "--help") }()
+		wg.Wait()
+		if acpErr != nil {
+			return "", acpErr
 		}
 		if !strings.Contains(acpOut, "--gemini_dir") || !strings.Contains(acpOut, "--app_data_dir") {
-			return fmt.Errorf("agy acp --help missing --gemini_dir/--app_data_dir")
+			return "", fmt.Errorf("agy acp --help missing --gemini_dir/--app_data_dir")
 		}
-		mainOut, err := runHelp(nil, "--help")
-		if err != nil {
-			return err
+		if mainErr != nil {
+			return "", mainErr
 		}
 		if !strings.Contains(mainOut, "--settings") {
-			return fmt.Errorf("agy --help missing --settings")
+			return "", fmt.Errorf("agy --help missing --settings")
 		}
 	case "opencode":
-		xdg := filepath.Join(scratch, "xdg-config")
-		_ = os.MkdirAll(xdg, 0755)
-		out, err := runHelp([]string{"XDG_CONFIG_HOME=" + xdg}, "--help")
+		xdgCfg, xdgData := filepath.Join(scratch, "xdg-config"), filepath.Join(scratch, "xdg-data")
+		_ = os.MkdirAll(xdgCfg, 0755)
+		_ = os.MkdirAll(xdgData, 0755)
+		ocEnv := []string{"XDG_CONFIG_HOME=" + xdgCfg, "XDG_DATA_HOME=" + xdgData}
+		out, err := runHelp(ocEnv, "--help")
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !strings.Contains(out, "--standalone") {
-			return fmt.Errorf("opencode --help missing --standalone")
+			return "", fmt.Errorf("opencode --help missing --standalone")
+		}
+		if strings.Contains(out, "SUBCOMMANDS") {
+			if err := profile.VerifyOpencodeHelpContract(out, func(sub string) error {
+				_, err := runHelp(ocEnv, "--standalone", sub, "--help")
+				return err
+			}); err != nil {
+				return "", err
+			}
+			return "flags + contract", nil
 		}
 	case "omp":
-		out, err := runHelp(nil, "--help")
-		if err != nil {
-			return err
+		var (
+			out              string
+			helpErr, leakErr error
+			wg               sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() { defer wg.Done(); out, helpErr = runHelp(nil, "--help") }()
+		go func() { defer wg.Done(); leakErr = profile.ProbeOmpNoLeak(exe, scratch) }()
+		wg.Wait()
+		if helpErr != nil {
+			return "", helpErr
 		}
 		if !strings.Contains(out, "--config") {
-			return fmt.Errorf("omp --help missing --config")
+			return "", fmt.Errorf("omp --help missing --config")
+		}
+		if strings.Contains(out, "FLAGS") && strings.Contains(out, "--mode") {
+			if err := profile.VerifyOmpHelpContract(out); err != nil {
+				return "", err
+			}
+			if leakErr != nil {
+				return "", leakErr
+			}
+			return "flags + contract + no-leak", nil
 		}
 	case "pi":
 		piTmp := filepath.Join(scratch, "pi-bin-probe")
 		_ = os.MkdirAll(piTmp, 0755)
 		out, err := runHelp(nil, "--agent-dir", piTmp, "--session-dir", piTmp, "--help")
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !strings.Contains(out, "--agent-dir") || !strings.Contains(out, "--session-dir") {
-			return fmt.Errorf("pi --help missing --agent-dir/--session-dir")
+			return "", fmt.Errorf("pi --help missing --agent-dir/--session-dir")
+		}
+		if strings.Contains(out, "Options:") || strings.Contains(out, "Commands:") {
+			if err := profile.VerifyPiHelpContract(out); err != nil {
+				return "", err
+			}
+			return "flags + contract", nil
 		}
 	}
-	return nil
+	return "flags", nil
 }
 
-func probeHarnessRender(paths *config.Paths, probeRoot, h string, p *profile.Profile) error {
-	targetRoot := filepath.Join(probeRoot, h)
+func probeHarnessRenderAt(paths *config.Paths, targetRoot, h string, p *profile.Profile) error {
+	var renderFn func(*config.Paths, *profile.Profile, string, string) (string, error)
+	checkFile := ""
 	switch h {
 	case profile.HarnessAgy:
-		root, err := profile.RenderAgySessionAt(paths, p, "", targetRoot)
-		if err != nil {
-			return err
-		}
-		if _, err := os.Stat(filepath.Join(root, "config")); err != nil {
-			return err
-		}
+		renderFn, checkFile = profile.RenderAgySessionAt, "config"
 	case "opencode":
-		root, err := profile.RenderOpencodeSessionAt(paths, p, "", targetRoot)
-		if err != nil {
-			return err
-		}
-		if _, err := os.Stat(filepath.Join(root, "opencode.json")); err != nil {
-			return err
-		}
+		renderFn, checkFile = profile.RenderOpencodeSessionAt, "opencode.json"
 	case "omp":
-		root, err := profile.RenderOmpSessionAt(paths, p, "", targetRoot)
-		if err != nil {
-			return err
-		}
-		if _, err := os.Stat(filepath.Join(root, "overlay.yml")); err != nil {
-			return err
-		}
+		renderFn, checkFile = profile.RenderOmpSessionAt, "overlay.yml"
 	case "pi":
-		root, err := profile.RenderPiSessionAt(paths, p, "", targetRoot)
-		if err != nil {
-			return err
-		}
-		if _, err := os.Stat(root); err != nil {
-			return err
-		}
+		renderFn = profile.RenderPiSessionAt
+	default:
+		return nil
 	}
-	return nil
+	root, err := renderFn(paths, p, "", targetRoot)
+	if err != nil {
+		return err
+	}
+	target := root
+	if checkFile != "" {
+		target = filepath.Join(root, checkFile)
+	}
+	_, err = os.Stat(target)
+	return err
 }
 
-// reportOmpDrift prints omp's link count, noting when omp no longer matches the
-// active profile. Drift is informational: omp links are optional.
-func reportOmpDrift(paths *config.Paths, linked int) {
-	p, _ := profile.NewManager(paths).GetActive()
-	if p == nil {
-		fmt.Printf("OK (%d linked)\n", linked)
-		return
-	}
-
-	diff, err := profile.OmpStatus(paths, p.Manifest)
-	if err != nil {
-		fmt.Printf("OK (%d linked, matches '%s')\n", linked, p.Name)
-		return
-	}
-	if !diff.Empty() {
-		fmt.Printf("OK (%d linked)\n", linked)
-		fmt.Printf("  → out of sync with profile '%s' (%d missing, %d stale)\n", p.Name, len(diff.Missing), len(diff.Stale))
-		fmt.Println("  → Run 'ccp omp sync' to reconcile")
-		return
-	}
-
-	context, err := profile.OmpContextStatus(paths, p)
-	if err != nil {
-		fmt.Printf("OK (%d linked, matches '%s')\n", linked, p.Name)
-		return
-	}
-
-	fmt.Printf("OK (%d linked, matches '%s')\n", linked, p.Name)
-	for _, state := range context.Stale {
-		fmt.Printf("  → context %s\n", state)
-	}
-	if context.OutOfDate() {
-		fmt.Println("  → Run 'ccp omp sync' to refresh omp's context files")
-	}
-	for _, state := range context.Occupied {
-		fmt.Printf("  → %s is occupied by a file ccp did not create\n", state)
-	}
-}
-
-// findBrokenSymlinks returns dangling hub item symlinks across all profiles.
 func findBrokenSymlinks(paths *config.Paths) []string {
-	var broken []string
 	entries, _ := os.ReadDir(paths.ProfilesDir)
+	return findBrokenSymlinksFrom(paths, entries)
+}
+
+func findBrokenSymlinksFrom(paths *config.Paths, entries []os.DirEntry) []string {
+	var dirs []string
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == "shared" {
-			continue
+		if entry.IsDir() && entry.Name() != "shared" {
+			dirs = append(dirs, filepath.Join(paths.ProfilesDir, entry.Name()))
 		}
-		broken = append(broken, brokenHubLinks(filepath.Join(paths.ProfilesDir, entry.Name()))...)
+	}
+	if len(dirs) <= 1 {
+		var broken []string
+		for _, d := range dirs {
+			broken = append(broken, brokenHubLinks(d)...)
+		}
+		return broken
+	}
+	perProfile := make([][]string, len(dirs))
+	var wg sync.WaitGroup
+	wg.Add(len(dirs))
+	for i, d := range dirs {
+		go func(idx int, dir string) { defer wg.Done(); perProfile[idx] = brokenHubLinks(dir) }(i, d)
+	}
+	wg.Wait()
+	var broken []string
+	for _, list := range perProfile {
+		broken = append(broken, list...)
 	}
 	return broken
 }
 
-// brokenHubLinks returns dangling symlinks directly inside a profile's hub item
-// directories. Only those are ccp's: everything else — inside a profile-local
-// item, or in debug/, projects/, plugins/ — belongs to the user or Claude Code.
 func brokenHubLinks(profileDir string) []string {
 	var broken []string
 	for _, itemType := range config.AllHubItemTypes() {
@@ -591,12 +789,9 @@ func brokenHubLinks(profileDir string) []string {
 	return broken
 }
 
-// fixProfileDrift reconciles every profile with its manifest and returns the
-// number of actions taken.
 func fixProfileDrift(paths *config.Paths, entries []os.DirEntry) int {
 	fixed := 0
-	mgr := profile.NewManager(paths)
-	detector := profile.NewDetector(paths)
+	mgr, detector := profile.NewManager(paths), profile.NewDetector(paths)
 	for _, entry := range entries {
 		if !entry.IsDir() || entry.Name() == "shared" {
 			continue
@@ -609,20 +804,14 @@ func fixProfileDrift(paths *config.Paths, entries []os.DirEntry) int {
 		if err != nil || !report.HasDrift() {
 			continue
 		}
-		result, err := detector.Fix(p, report, profile.FixOptions{Force: true})
-		if err == nil {
+		if result, err := detector.Fix(p, report, profile.FixOptions{Force: true}); err == nil {
 			fixed += len(result.Actions)
 		}
 	}
 	return fixed
 }
 
-// pruneBrokenLinks removes dangling hub item symlinks that drift repair left
-// behind, and drops their entries from the profile manifest: the hub item they
-// pointed at is gone, so there is nothing to relink.
 func pruneBrokenLinks(paths *config.Paths, links []string) (int, error) {
-	// Every link dangles when the hub itself is unreachable (an unmounted or
-	// missing dotfiles checkout): pruning then would empty the manifests.
 	if _, err := os.Stat(paths.HubDir); err != nil {
 		return 0, fmt.Errorf("hub not reachable (%v); not removing links", err)
 	}
@@ -630,7 +819,7 @@ func pruneBrokenLinks(paths *config.Paths, links []string) (int, error) {
 	removed := 0
 	for _, link := range links {
 		if _, err := os.Lstat(link); os.IsNotExist(err) {
-			continue // drift repair already removed it
+			continue
 		}
 		rel, err := filepath.Rel(paths.ProfilesDir, link)
 		if err != nil {
@@ -644,7 +833,6 @@ func pruneBrokenLinks(paths *config.Paths, links []string) (int, error) {
 			return removed, fmt.Errorf("could not remove %s: %w", link, err)
 		}
 		removed++
-
 		p, err := mgr.Get(parts[0])
 		if err != nil || p == nil {
 			continue
@@ -659,7 +847,6 @@ func pruneBrokenLinks(paths *config.Paths, links []string) (int, error) {
 			return removed, fmt.Errorf("could not update %s manifest: %w", p.Name, err)
 		}
 		if itemType == config.HubHooks || itemType == config.HubBundles {
-			// Drop the pruned hook's entry from settings.json too
 			if err := profile.SyncHooks(paths, p.Path, p.Manifest); err != nil {
 				fmt.Fprintf(os.Stderr, "\n  → %s: settings.json hooks not updated: %v", p.Name, err)
 			}
@@ -668,23 +855,21 @@ func pruneBrokenLinks(paths *config.Paths, links []string) (int, error) {
 	return removed, nil
 }
 
-// checkSourceItems reports items installed from sources that are still copies
-// in the hub (installs before shadows), and with fix replaces each unchanged
-// copy with a shadow link. A copy that differs from its source may hold a local
-// edit: it is reported and never touched. It also sweeps what an interrupted
-// migration or clone left behind.
 func checkSourceItems(paths *config.Paths, fix bool) (issues, fixed int) {
+	return checkSourceItemsWriter(os.Stdout, paths, fix)
+}
+
+func checkSourceItemsWriter(w io.Writer, paths *config.Paths, fix bool) (issues, fixed int) {
 	registry, err := source.LoadRegistry(paths.RegistryPath())
 	if err != nil {
-		fmt.Println("SKIP")
-		fmt.Printf("  → %v\n", err)
+		fmt.Fprintf(w, "SKIP\n  → %v\n", err)
 		return 0, 0
 	}
 	installer := source.NewInstaller(paths, registry)
 
 	leftovers, err := source.SweepLeftovers(paths.HubDir, fix)
 	if err != nil {
-		fmt.Printf("\n  → %v", err)
+		fmt.Fprintf(w, "\n  → %v", err)
 		issues++
 	}
 	if fix {
@@ -692,81 +877,102 @@ func checkSourceItems(paths *config.Paths, fix bool) (issues, fixed int) {
 		leftovers = nil
 	}
 
-	var same, differs, unresolved, missing, foreign []string
+	type checkItem struct {
+		entryID, item, ref string
+		state              source.ItemState
+	}
 	sources := registry.ListSources()
 	sort.Slice(sources, func(a, b int) bool { return sources[a].ID < sources[b].ID })
+	var allItems []checkItem
 	for _, entry := range sources {
 		for _, item := range entry.Source.Installed {
-			ref := item + " (" + entry.ID + ")"
-			switch installer.State(entry.ID, item) {
-			case source.ItemCopySame:
-				if fix {
-					if err := installer.Reshadow(entry.ID, item); err != nil {
-						fmt.Printf("\n  → %s: %v", ref, err)
-						issues++
-						continue
-					}
-					fixed++
+			allItems = append(allItems, checkItem{entryID: entry.ID, item: item, ref: item + " (" + entry.ID + ")"})
+		}
+	}
+	if !fix && len(allItems) > 1 {
+		var wg sync.WaitGroup
+		jobs := make(chan int, len(allItems))
+		for i := range allItems {
+			jobs <- i
+		}
+		close(jobs)
+		workers := min(8, len(allItems))
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					allItems[idx].state = installer.State(allItems[idx].entryID, allItems[idx].item)
+				}
+			}()
+		}
+		wg.Wait()
+	} else {
+		for i := range allItems {
+			allItems[i].state = installer.State(allItems[i].entryID, allItems[i].item)
+		}
+	}
+
+	var same, differs, unresolved, missing, foreign []string
+	for _, it := range allItems {
+		switch it.state {
+		case source.ItemCopySame:
+			if fix {
+				if err := installer.Reshadow(it.entryID, it.item); err != nil {
+					fmt.Fprintf(w, "\n  → %s: %v", it.ref, err)
+					issues++
 					continue
 				}
-				same = append(same, ref)
-			case source.ItemCopyDiffers:
-				differs = append(differs, ref)
-			case source.ItemUnresolved:
-				unresolved = append(unresolved, ref)
-			case source.ItemMissing:
-				missing = append(missing, ref)
-			case source.ItemForeignLink:
-				foreign = append(foreign, ref)
+				fixed++
+				continue
 			}
+			same = append(same, it.ref)
+		case source.ItemCopyDiffers:
+			differs = append(differs, it.ref)
+		case source.ItemUnresolved:
+			unresolved = append(unresolved, it.ref)
+		case source.ItemMissing:
+			missing = append(missing, it.ref)
+		case source.ItemForeignLink:
+			foreign = append(foreign, it.ref)
 		}
 	}
 
 	issues += len(same) + len(differs) + len(unresolved) + len(missing) + len(foreign) + len(leftovers)
 	switch {
 	case issues == 0 && fixed > 0:
-		fmt.Printf("FIXED (%d)\n", fixed)
+		fmt.Fprintf(w, "FIXED (%d)\n", fixed)
 		return issues, fixed
 	case issues == 0:
-		fmt.Println("OK")
+		fmt.Fprintln(w, "OK")
 		return issues, fixed
 	}
-
 	if fixed > 0 {
-		fmt.Printf("WARN (%d fixed, %d left)\n", fixed, issues)
+		fmt.Fprintf(w, "WARN (%d fixed, %d left)\n", fixed, issues)
 	} else {
-		fmt.Printf("WARN (%d)\n", issues)
+		fmt.Fprintf(w, "WARN (%d)\n", issues)
 	}
 	if len(leftovers) > 0 {
-		fmt.Printf("  → left by an interrupted migration or clone: %s\n", strings.Join(leftovers, ", "))
-		fmt.Println("    run 'ccp doctor --fix' to remove the redundant ones and restore the rest")
+		fmt.Fprintf(w, "  → left by an interrupted migration or clone: %s\n    run 'ccp doctor --fix' to remove the redundant ones and restore the rest\n", strings.Join(leftovers, ", "))
 	}
 	if len(same) > 0 {
-		fmt.Printf("  → %d unchanged copies of source items: run 'ccp doctor --fix' to make them shadow links\n", len(same))
+		fmt.Fprintf(w, "  → %d unchanged copies of source items: run 'ccp doctor --fix' to make them shadow links\n", len(same))
 	}
 	if len(differs) > 0 {
-		fmt.Printf("  → copies that differ from their source (a local edit or an older version; left alone): %s\n", strings.Join(differs, ", "))
-		fmt.Println("    keep one as a local item: 'ccp install <source> <item> --clone'")
-		fmt.Println("    take the source version: 'ccp hub remove <item>', then 'ccp install' recreates it as a shadow")
+		fmt.Fprintf(w, "  → copies that differ from their source (a local edit or an older version; left alone): %s\n    keep one as a local item: 'ccp install <source> <item> --clone'\n    take the source version: 'ccp hub remove <item>', then 'ccp install' recreates it as a shadow\n", strings.Join(differs, ", "))
 	}
 	if len(foreign) > 0 {
-		fmt.Printf("  → links to somewhere outside sources/ (yours; left alone): %s\n", strings.Join(foreign, ", "))
-		fmt.Println("    keep one as a local item: 'ccp install <source> <item> --clone'")
+		fmt.Fprintf(w, "  → links to somewhere outside sources/ (yours; left alone): %s\n    keep one as a local item: 'ccp install <source> <item> --clone'\n", strings.Join(foreign, ", "))
 	}
 	if len(unresolved) > 0 {
-		fmt.Printf("  → copies whose source path cannot be found (removed upstream?): %s\n", strings.Join(unresolved, ", "))
-		fmt.Println("    keep one as a local item: 'ccp install <source> <item> --clone'")
+		fmt.Fprintf(w, "  → copies whose source path cannot be found (removed upstream?): %s\n    keep one as a local item: 'ccp install <source> <item> --clone'\n", strings.Join(unresolved, ", "))
 	}
 	if len(missing) > 0 {
-		fmt.Printf("  → missing from the hub: %s\n", strings.Join(missing, ", "))
-		fmt.Println("    run 'ccp install' to recreate them")
+		fmt.Fprintf(w, "  → missing from the hub: %s\n    run 'ccp install' to recreate them\n", strings.Join(missing, ", "))
 	}
 	return issues, fixed
 }
 
-// checkGlobalSymlink checks ~/.claude (always the global path: inside an
-// account or a CLAUDE_CONFIG_DIR session the config folder is a real one) and
-// returns its target, or what is wrong with it.
 func checkGlobalSymlink(paths *config.Paths) (target string, problems []string) {
 	global := *paths
 	global.ClaudeDir = paths.GlobalClaudeDir
@@ -777,7 +983,6 @@ func checkGlobalSymlink(paths *config.Paths) (target string, problems []string) 
 	if err != nil {
 		return "", []string{fmt.Sprintf("Cannot read symlink: %v", err)}
 	}
-	// Resolve relative symlink targets against the symlink's parent dir
 	resolved := target
 	if !filepath.IsAbs(resolved) {
 		resolved = filepath.Join(filepath.Dir(global.ClaudeDir), resolved)
@@ -788,16 +993,15 @@ func checkGlobalSymlink(paths *config.Paths) (target string, problems []string) 
 	return target, nil
 }
 
-// checkAccounts reports accounts whose binding is unreadable, whose profile is
-// gone, or that hold broken links.
-// accountNotes returns informational lines about accounts: agy accounts
-// whose default profile no longer exists (they run on the current profile),
-// and agy accounts whose last start did not refresh their own login file.
 func accountNotes(paths *config.Paths) []string {
 	accounts, err := profile.ListAccounts(paths)
 	if err != nil {
 		return nil
 	}
+	return accountNotesFrom(paths, accounts)
+}
+
+func accountNotesFrom(paths *config.Paths, accounts []profile.Account) []string {
 	mgr := profile.NewManager(paths)
 	var notes []string
 	for _, a := range accounts {
@@ -813,16 +1017,8 @@ func accountNotes(paths *config.Paths) []string {
 	return notes
 }
 
-// agyLoginGap is how much older than its last ccp start an agy account's
-// login file may be before doctor reports it. agy refreshes an hourly token
-// when it starts on the account's own login, so a larger gap means the last
-// start did not use that login.
 const agyLoginGap = 2 * time.Hour
 
-// agyStaleLoginNote reports an agy account whose login file was not refreshed
-// by its last start. It compares two modification times and never reads the
-// login file. Before ccp set AGY_CLI_FORCE_FILE_TOKEN_STORAGE, agy 1.5.16+ ran
-// such accounts on the shared Keychain login.
 func agyStaleLoginNote(a profile.Account) string {
 	tokenPath, err := profile.AgyTokenPath(a.Name)
 	if err != nil {
@@ -833,30 +1029,27 @@ func agyStaleLoginNote(a profile.Account) string {
 		return ""
 	}
 	used, err := os.Stat(filepath.Join(a.Dir, accountusage.LastUsedFile))
-	if err != nil {
-		return ""
-	}
-	if used.ModTime().Sub(token.ModTime()) <= agyLoginGap {
+	if err != nil || used.ModTime().Sub(token.ModTime()) <= agyLoginGap {
 		return ""
 	}
 	return fmt.Sprintf("agy account %s: its login file was last refreshed %s, long before its last start (%s), so that start may have run on another login (agy 1.5.16+ used the Keychain login when only SSH_CLIENT was set); start it once with 'ccp run --account %s' and check the account agy shows",
 		a.Name, token.ModTime().Format("2006-01-02 15:04"), used.ModTime().Format("2006-01-02 15:04"), a.Name)
 }
 
-// mcpNotes reports, per profile with Claude accounts, MCP servers that stay on
-// one account: with no profile MCP file, that every 'claude mcp add' stays on
-// the account it ran on (with fix, the file is created from the profile's own
-// servers); with one, the servers an account has that the file lacks. It
-// never writes Claude Code's state.
 func mcpNotes(paths *config.Paths, fix bool) []string {
 	accounts, err := profile.ListAccounts(paths)
 	if err != nil {
 		return nil
 	}
+	return mcpNotesFrom(paths, accounts, fix)
+}
+
+func mcpNotesFrom(paths *config.Paths, accounts []profile.Account, fix bool) []string {
 	byProfile := map[string][]profile.Account{}
 	var order []string
+	mgr := profile.NewManager(paths)
 	for _, a := range accounts {
-		if a.Err != nil || a.Harness != profile.HarnessClaude || !profile.NewManager(paths).Exists(a.Profile) {
+		if a.Err != nil || a.Harness != profile.HarnessClaude || !mgr.Exists(a.Profile) {
 			continue
 		}
 		if _, seen := byProfile[a.Profile]; !seen {
@@ -880,8 +1073,7 @@ func mcpNotes(paths *config.Paths, fix bool) []string {
 			notes = append(notes, fmt.Sprintf("created %s (0600) with %d MCP servers of profile %s: %s; every 'ccp run' on %s now passes it", file, len(names), p, strings.Join(names, ", "), p))
 		}
 		for _, a := range byProfile[p] {
-			only, err := profile.AccountOnlyMCP(paths, p, a.Dir)
-			if err != nil {
+			if only, err := profile.AccountOnlyMCP(paths, p, a.Dir); err != nil {
 				notes = append(notes, fmt.Sprintf("account %s: cannot compare MCP servers: %v", a.Name, err))
 			} else if len(only) > 0 {
 				notes = append(notes, fmt.Sprintf("MCP servers only on account %s: %s; add them to %s to share them", a.Name, strings.Join(only, ", "), file))
@@ -893,6 +1085,10 @@ func mcpNotes(paths *config.Paths, fix bool) []string {
 
 func checkAccounts(paths *config.Paths) []string {
 	accounts, err := profile.ListAccounts(paths)
+	return checkAccountsFrom(paths, accounts, err)
+}
+
+func checkAccountsFrom(paths *config.Paths, accounts []profile.Account, err error) []string {
 	if err != nil {
 		return []string{fmt.Sprintf("cannot list accounts: %v", err)}
 	}
@@ -910,14 +1106,11 @@ func checkAccounts(paths *config.Paths) []string {
 			problems = append(problems, fmt.Sprintf("account %s: %v; run '%s'", a.Name, a.Err, relinkCmd))
 			continue
 		case !mgr.Exists(a.Profile):
-			// An agy account runs on any profile; a missing default is a
-			// note (accountNotes), not a problem.
 			if a.Harness != profile.HarnessAgy {
 				problems = append(problems, fmt.Sprintf("account %s is linked to missing profile '%s'; run 'ccp env <profile> --account %s --relink'", a.Name, a.Profile, a.Name))
 			}
 			continue
-		}
-		if a.Harness == profile.HarnessAgy {
+		case a.Harness == profile.HarnessAgy:
 			continue
 		}
 		entries, err := os.ReadDir(a.Dir)
@@ -927,11 +1120,10 @@ func checkAccounts(paths *config.Paths) []string {
 		}
 		var broken []string
 		for _, e := range entries {
-			if e.Type()&os.ModeSymlink == 0 {
-				continue
-			}
-			if _, err := os.Stat(filepath.Join(a.Dir, e.Name())); err != nil {
-				broken = append(broken, e.Name())
+			if e.Type()&os.ModeSymlink != 0 {
+				if _, err := os.Stat(filepath.Join(a.Dir, e.Name())); err != nil {
+					broken = append(broken, e.Name())
+				}
 			}
 		}
 		if len(broken) > 0 {
@@ -943,9 +1135,6 @@ func checkAccounts(paths *config.Paths) []string {
 
 const claudeKeychainPrefix = "Claude Code-credentials-"
 
-// findOrphanKeychainLogins returns macOS Keychain items named
-// "Claude Code-credentials-<8 hex>" whose hash matches none of ccp's profile
-// dirs, account dirs, ~/.claude, or their symlink-resolved targets.
 func findOrphanKeychainLogins(paths *config.Paths, goos string, inspector migration.KeychainInspector) ([]string, error) {
 	if goos != "darwin" || inspector == nil {
 		return nil, nil
@@ -961,10 +1150,9 @@ func findOrphanKeychainLogins(paths *config.Paths, goos string, inspector migrat
 		if !ok || !isEightHex(suffix) {
 			continue
 		}
-		if _, found := known[strings.ToLower(suffix)]; found {
-			continue
+		if _, found := known[strings.ToLower(suffix)]; !found {
+			orphans = append(orphans, svc)
 		}
-		orphans = append(orphans, svc)
 	}
 	return orphans, nil
 }
@@ -992,32 +1180,23 @@ func knownConfigDirHashes(paths *config.Paths) map[string]struct{} {
 			hashes[migration.ConfigDirHash(filepath.Clean(real))] = struct{}{}
 		}
 	}
-
 	addDir(paths.GlobalClaudeDir)
-
-	if entries, err := os.ReadDir(paths.ProfilesDir); err == nil {
-		for _, e := range entries {
-			if e.Name() == "shared" {
-				continue
-			}
-			pDir := filepath.Join(paths.ProfilesDir, e.Name())
-			if info, err := os.Stat(pDir); err == nil && info.IsDir() {
-				addDir(pDir)
-			}
-		}
-	}
-
-	if entries, err := os.ReadDir(paths.AccountsDir()); err == nil {
-		for _, e := range entries {
-			aDir := filepath.Join(paths.AccountsDir(), e.Name())
-			if info, err := os.Stat(aDir); err == nil && info.IsDir() {
-				addDir(aDir)
+	for _, base := range []struct {
+		dir        string
+		skipShared bool
+	}{{paths.ProfilesDir, true}, {paths.AccountsDir(), false}} {
+		if entries, err := os.ReadDir(base.dir); err == nil {
+			for _, e := range entries {
+				if base.skipShared && e.Name() == "shared" {
+					continue
+				}
+				sub := filepath.Join(base.dir, e.Name())
+				if info, err := os.Stat(sub); err == nil && info.IsDir() {
+					addDir(sub)
+				}
 			}
 		}
 	}
-
-	// Token-run folders (state/token-runs/<account>/<profile>): Claude Code
-	// may keep MCP server sign-ins under their path.
 	if accts, err := os.ReadDir(paths.TokenRunsDir()); err == nil {
 		for _, e := range accts {
 			if dirs, err := profile.TokenRunDirs(paths, e.Name()); err == nil {
@@ -1027,7 +1206,6 @@ func knownConfigDirHashes(paths *config.Paths) map[string]struct{} {
 			}
 		}
 	}
-
 	return hashes
 }
 
@@ -1035,11 +1213,6 @@ func isEightHex(s string) bool {
 	if len(s) != 8 {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
-			return false
-		}
-	}
-	return true
+	_, err := hex.DecodeString(s)
+	return err == nil
 }

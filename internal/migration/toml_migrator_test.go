@@ -160,7 +160,6 @@ plans = "isolated"
 	}
 }
 
-
 func TestTOMLMigrator_SkipsAlreadyMigrated(t *testing.T) {
 	tmpDir := t.TempDir()
 

@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
 
@@ -49,14 +48,9 @@ func runSession(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		profileName = args[0]
 	}
-
-	paths, err := config.ResolvePaths()
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
-	}
-
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
 	}
 
 	accountSet := cmd.Flags().Changed("account")

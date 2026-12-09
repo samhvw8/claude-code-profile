@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -45,12 +44,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 
 	if !paths.IsInitialized() {
 		if statusJSON {
-			output := map[string]any{
-				"initialized": false,
-			}
-			enc := json.NewEncoder(os.Stdout)
-			enc.SetIndent("", "  ")
-			return enc.Encode(output)
+			return encodeJSONStdout(map[string]any{"initialized": false})
 		}
 		fmt.Println("Status: NOT INITIALIZED")
 		fmt.Println()
@@ -130,9 +124,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 			output["issues"] = issues
 		}
 
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
-		return enc.Encode(output)
+		return encodeJSONStdout(output)
 	}
 
 	// Text output

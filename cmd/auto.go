@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
 
@@ -41,49 +40,34 @@ type projectConfig struct {
 	Profile string `yaml:"profile"`
 }
 
-func runAuto(cmd *cobra.Command, args []string) error {
-	paths, err := config.ResolvePaths()
+func runAuto(_ *cobra.Command, _ []string) error {
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
 	}
-
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
-	}
-
-	// Search for .ccp.yaml in current dir and parents
 	configPath, err := findProjectConfig()
 	if err != nil {
 		return fmt.Errorf("no .ccp.yaml found in current directory or parents")
 	}
-
-	// Parse config
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		return fmt.Errorf("failed to read %s: %w", configPath, err)
 	}
-
 	var cfg projectConfig
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return fmt.Errorf("failed to parse %s: %w", configPath, err)
 	}
-
 	if cfg.Profile == "" {
 		return fmt.Errorf("no profile specified in %s", configPath)
 	}
-
-	// Verify profile exists
-	mgr := profile.NewManager(paths)
-	if !mgr.Exists(cfg.Profile) {
+	if !profile.NewManager(paths).Exists(cfg.Profile) {
 		return fmt.Errorf("profile not found: %s (from %s)", cfg.Profile, configPath)
 	}
-
 	if autoPath {
 		fmt.Println(paths.ProfileDir(cfg.Profile))
 	} else {
 		fmt.Println(cfg.Profile)
 	}
-
 	return nil
 }
 
@@ -92,27 +76,17 @@ func findProjectConfig() (string, error) {
 	if err != nil {
 		return "", err
 	}
-
 	for {
-		configPath := filepath.Join(dir, ".ccp.yaml")
-		if _, err := os.Stat(configPath); err == nil {
-			return configPath, nil
+		for _, name := range []string{".ccp.yaml", ".ccp.yml"} {
+			p := filepath.Join(dir, name)
+			if _, err := os.Stat(p); err == nil {
+				return p, nil
+			}
 		}
-
-		// Also check .ccp.yml
-		configPath = filepath.Join(dir, ".ccp.yml")
-		if _, err := os.Stat(configPath); err == nil {
-			return configPath, nil
-		}
-
-		// Move to parent
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			// Reached root
-			break
+			return "", fmt.Errorf("not found")
 		}
 		dir = parent
 	}
-
-	return "", fmt.Errorf("not found")
 }

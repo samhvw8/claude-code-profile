@@ -12,17 +12,11 @@ import (
 	"github.com/samhvw8/claude-code-profile/internal/symlink"
 )
 
-// ProjectFile is a project's own ccp.toml: the sources whose items are linked
-// into the project's .claude/. Its ccp.lock sits beside it (config.CcpLockPath).
-// The clones themselves stay in ~/.ccp/sources, shared with the global hub.
-const ProjectFile = "ccp.toml"
-
-// projectMarker is the first line of a project ccp.toml that ccp wrote. A
-// ccp.toml without it belongs to something else and is never read or written.
-const projectMarker = "# Sources linked into this project's .claude/ by 'ccp project install --link'."
-
-const projectHeader = projectMarker + "\n" +
-	"# Machine-local: the links point into ~/.ccp/sources. ccp.lock beside this file holds the commits.\n\n"
+const (
+	ProjectFile   = "ccp.toml"
+	projectMarker = "# Sources linked into this project's .claude/ by 'ccp project install --link'."
+	projectHeader = projectMarker + "\n# Machine-local: the links point into ~/.ccp/sources. ccp.lock beside this file holds the commits.\n\n"
+)
 
 type projectSource struct {
 	Registry  string   `toml:"registry,omitempty"`
@@ -36,11 +30,7 @@ type projectConfig struct {
 	Sources map[string]projectSource `toml:"sources"`
 }
 
-// LoadProjectRegistry reads <root>/ccp.toml and <root>/ccp.lock into a
-// Registry whose Save writes them back. A missing file is an empty registry.
-// The file is edited by hand, so every entry is checked: a source id must name
-// a directory directly under ~/.ccp/sources, a ref or url cannot pass for a git
-// option, and an installed entry must be a plain type/name.
+// LoadProjectRegistry reads <root>/ccp.toml and <root>/ccp.lock into a Registry.
 func LoadProjectRegistry(root string, paths *config.Paths) (*Registry, error) {
 	r := NewRegistry(paths.CcpDir)
 	r.projectRoot = root
@@ -80,21 +70,14 @@ func LoadProjectRegistry(root string, paths *config.Paths) (*Registry, error) {
 		}
 		locked := lock.Sources[id]
 		r.Sources[id] = Source{
-			Registry:  ps.Registry,
-			Provider:  ps.Provider,
-			URL:       ps.URL,
-			Path:      paths.SourceDir(id),
-			Ref:       ps.Ref,
-			Commit:    locked.Commit,
-			Checksum:  locked.Checksum,
-			Installed: ps.Installed,
+			Registry: ps.Registry, Provider: ps.Provider, URL: ps.URL,
+			Path: paths.SourceDir(id), Ref: ps.Ref,
+			Commit: locked.Commit, Checksum: locked.Checksum, Installed: ps.Installed,
 		}
 	}
 	return r, nil
 }
 
-// ValidSourceID reports whether id names a clone directly under the sources
-// directory (no ".", "..", or empty name after "/" becomes "--").
 func ValidSourceID(paths *config.Paths, id string) bool {
 	if id == "" || strings.ContainsAny(id, "\\\x00") {
 		return false
@@ -104,19 +87,9 @@ func ValidSourceID(paths *config.Paths, id string) bool {
 	return base != "." && base != ".." && filepath.Dir(dir) == paths.SourcesDir()
 }
 
-// IsProject reports whether the registry is a project's ccp.toml.
-func (r *Registry) IsProject() bool {
-	return r.projectRoot != ""
-}
+func (r *Registry) IsProject() bool          { return r.projectRoot != "" }
+func (r *Registry) ProjectFileForeign() bool { return r.projectForeign }
 
-// ProjectFileForeign reports that the project root holds a ccp.toml that ccp
-// did not write (no marker line). It is loaded as empty and never saved.
-func (r *Registry) ProjectFileForeign() bool {
-	return r.projectForeign
-}
-
-// saveProject writes the project's ccp.toml and ccp.lock. With no sources left
-// it removes both.
 func (r *Registry) saveProject() error {
 	if r.projectForeign {
 		return fmt.Errorf("%s was not written by ccp (its first line is not %q): refusing to overwrite it",
@@ -126,11 +99,8 @@ func (r *Registry) saveProject() error {
 	lock := &config.CcpLock{Sources: make(map[string]config.LockedSource)}
 	for id, src := range r.Sources {
 		pc.Sources[id] = projectSource{
-			Registry:  src.Registry,
-			Provider:  src.Provider,
-			URL:       src.URL,
-			Ref:       src.Ref,
-			Installed: src.Installed,
+			Registry: src.Registry, Provider: src.Provider, URL: src.URL,
+			Ref: src.Ref, Installed: src.Installed,
 		}
 		if src.Commit != "" || src.Checksum != "" {
 			lock.Sources[id] = config.LockedSource{Commit: src.Commit, Checksum: src.Checksum}
@@ -153,10 +123,7 @@ func (r *Registry) saveProject() error {
 	return os.WriteFile(path, append([]byte(projectHeader), data...), 0644)
 }
 
-// LinkToDir links items of a source into targetDir (a project's .claude/) as
-// absolute symlinks into the source clone, so they follow the clone. The link
-// is absolute because a project lives outside ~/.ccp and moves on its own.
-// It replaces only an earlier ccp link, never a real file or directory.
+// LinkToDir links items of a source into targetDir as absolute symlinks into the source clone.
 func (i *Installer) LinkToDir(sourceID string, items []string, targetDir string, allowedTypes map[string]bool) ([]string, error) {
 	src, err := i.registry.GetSource(sourceID)
 	if err != nil {
@@ -165,7 +132,6 @@ func (i *Installer) LinkToDir(sourceID string, items []string, targetDir string,
 	if _, err := os.Stat(src.Path); err != nil {
 		return nil, &SourceError{Op: "link", Source: sourceID, Err: fmt.Errorf("source not downloaded: %s", src.Path)}
 	}
-
 	var linked []string
 	for _, item := range items {
 		srcPath, dstItem, err := i.resolveItemPaths(src.Path, item)
@@ -190,8 +156,7 @@ func (i *Installer) LinkToDir(sourceID string, items []string, targetDir string,
 	return linked, nil
 }
 
-// LinkInstalled recreates the link of an installed item (a hub name, as
-// ccp.toml lists it) in targetDir.
+// LinkInstalled recreates the link of an installed item in targetDir.
 func (i *Installer) LinkInstalled(sourceID, dstItem, targetDir string) error {
 	src, err := i.registry.GetSource(sourceID)
 	if err != nil {
@@ -222,9 +187,6 @@ func (i *Installer) linkProject(srcPath, dstPath string) error {
 	return os.Symlink(symlink.RealPath(srcPath), dstPath)
 }
 
-// projectLedger lists the project roots that link items on this machine, so
-// 'ccp source remove' can tell whether a clone is still linked. It lives in
-// ~/.ccp/state, which is machine-local, like the links themselves.
 type projectLedger struct {
 	Projects []string `toml:"projects"`
 }
@@ -269,9 +231,7 @@ func RecordProject(paths *config.Paths, root string) error {
 	return os.WriteFile(projectLedgerPath(paths), data, 0644)
 }
 
-// ProjectsUsing lists the recorded projects whose ccp.toml still lists
-// sourceID. A project that is gone, or no longer lists it, does not count; one
-// whose ccp.toml cannot be read counts, so a clone is never deleted on a guess.
+// ProjectsUsing lists recorded projects whose ccp.toml still references sourceID.
 func ProjectsUsing(paths *config.Paths, sourceID string) ([]string, error) {
 	l, err := loadProjectLedger(paths)
 	if err != nil {
@@ -279,8 +239,7 @@ func ProjectsUsing(paths *config.Paths, sourceID string) ([]string, error) {
 	}
 	var using []string
 	for _, root := range l.Projects {
-		project, err := LoadProjectRegistry(root, paths)
-		if err != nil || project.HasSource(sourceID) {
+		if project, err := LoadProjectRegistry(root, paths); err != nil || project.HasSource(sourceID) {
 			using = append(using, root)
 		}
 	}

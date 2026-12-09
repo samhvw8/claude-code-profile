@@ -14,22 +14,16 @@ import (
 
 const SettingsFragmentFile = "settings-fragment.json"
 
-// GenerateSettings creates a complete settings map from the manifest.
-// Pipeline: base template → deep merge fragment → overlay hooks.
+// GenerateSettings creates a complete settings map: base template → deep merge fragment → hooks.
 func GenerateSettings(manifest *Manifest, paths *config.Paths, profileDir string) (map[string]any, error) {
 	settings := make(map[string]any)
-
-	// Load settings template (base)
 	if manifest.SettingsTemplate != "" {
-		tmplMgr := hub.NewTemplateManager(paths.HubDir)
-		tmpl, err := tmplMgr.Load(manifest.SettingsTemplate)
+		tmpl, err := hub.NewTemplateManager(paths.HubDir).Load(manifest.SettingsTemplate)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load template %s: %w", manifest.SettingsTemplate, err)
 		}
 		maps.Copy(settings, tmpl.Settings)
 	}
-
-	// Load and merge per-profile fragment
 	fragment, err := loadFragment(profileDir)
 	if err != nil {
 		return nil, err
@@ -37,8 +31,6 @@ func GenerateSettings(manifest *Manifest, paths *config.Paths, profileDir string
 	if fragment != nil {
 		settings = deepMerge(settings, fragment)
 	}
-
-	// Collect hub hooks and merge with any existing hooks from fragment
 	hubHooks, err := GenerateSettingsHooks(paths, profileDir, manifest)
 	if err != nil {
 		return nil, err
@@ -46,25 +38,21 @@ func GenerateSettings(manifest *Manifest, paths *config.Paths, profileDir string
 	if len(hubHooks) > 0 {
 		mergeHubHooks(settings, hubHooks)
 	}
-
 	return settings, nil
 }
 
-// FragmentExists returns true if a settings fragment file exists in the profile directory.
+// FragmentExists reports whether settings-fragment.json exists in the profile directory.
 func FragmentExists(profileDir string) bool {
 	_, err := os.Stat(filepath.Join(profileDir, SettingsFragmentFile))
 	return err == nil
 }
 
-// mergeHubHooks merges hub-generated hooks into settings.
-// Fragment hooks take priority per hook type; hub hooks fill gaps.
 func mergeHubHooks(settings map[string]any, hubHooks map[config.HookType][]config.SettingsHookEntry) {
 	existing, hasExisting := settings["hooks"].(map[string]any)
 	if !hasExisting {
 		settings["hooks"] = hubHooks
 		return
 	}
-
 	for hookType, entries := range hubHooks {
 		key := string(hookType)
 		if _, exists := existing[key]; exists {
@@ -75,24 +63,20 @@ func mergeHubHooks(settings map[string]any, hubHooks map[config.HookType][]confi
 			continue
 		}
 		var arr any
-		json.Unmarshal(data, &arr)
+		_ = json.Unmarshal(data, &arr)
 		existing[key] = arr
 	}
 	settings["hooks"] = existing
 }
 
-// loadFragment reads settings-fragment.json from the profile directory.
-// Returns nil if the file doesn't exist.
 func loadFragment(profileDir string) (map[string]any, error) {
-	path := filepath.Join(profileDir, SettingsFragmentFile)
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(filepath.Join(profileDir, SettingsFragmentFile))
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("failed to read settings fragment: %w", err)
 	}
-
 	var fragment map[string]any
 	if err := json.Unmarshal(data, &fragment); err != nil {
 		return nil, fmt.Errorf("failed to parse settings fragment: %w", err)
@@ -101,89 +85,55 @@ func loadFragment(profileDir string) (map[string]any, error) {
 }
 
 // DiffSettings returns keys in current that differ from base.
-// Objects are compared recursively; arrays and scalars use reflect.DeepEqual.
 func DiffSettings(base, current map[string]any) map[string]any {
-	diff := make(map[string]any)
-	for k, cv := range current {
-		bv, exists := base[k]
-		if !exists {
-			diff[k] = cv
-			continue
-		}
-		cm, cok := cv.(map[string]any)
-		bm, bok := bv.(map[string]any)
-		if cok && bok {
-			sub := DiffSettings(bm, cm)
-			if len(sub) > 0 {
-				diff[k] = sub
-			}
-			continue
-		}
-		if !reflect.DeepEqual(bv, cv) {
-			diff[k] = cv
-		}
-	}
-	return diff
+	return diffSettingsMap(base, current, false)
 }
 
-// PreviewFragment computes the diff without writing to disk.
+// PreviewFragment computes the fragment diff without writing to disk.
 func PreviewFragment(paths *config.Paths, profileDir string, manifest *Manifest) (map[string]any, error) {
 	return computeFragment(paths, profileDir, manifest)
 }
 
-// UpdateFragment computes the diff between current settings.json and the base
-// template, strips hooks, and saves the result as settings-fragment.json.
+// UpdateFragment computes and writes settings-fragment.json (removing it when empty).
 func UpdateFragment(paths *config.Paths, profileDir string, manifest *Manifest) (map[string]any, error) {
 	fragment, err := computeFragment(paths, profileDir, manifest)
 	if err != nil {
 		return nil, err
 	}
-
 	fragmentPath := filepath.Join(profileDir, SettingsFragmentFile)
 	if len(fragment) == 0 {
-		os.Remove(fragmentPath)
+		_ = os.Remove(fragmentPath)
 		return fragment, nil
 	}
-
 	if err := writeJSONFile(fragmentPath, fragment); err != nil {
 		return nil, fmt.Errorf("failed to write fragment: %w", err)
 	}
-
 	return fragment, nil
 }
 
 func computeFragment(paths *config.Paths, profileDir string, manifest *Manifest) (map[string]any, error) {
-	settingsPath := filepath.Join(profileDir, "settings.json")
-	currentData, err := os.ReadFile(settingsPath)
+	currentData, err := os.ReadFile(filepath.Join(profileDir, "settings.json"))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read settings.json: %w", err)
 	}
-
 	var current map[string]any
 	if err := json.Unmarshal(currentData, &current); err != nil {
 		return nil, fmt.Errorf("failed to parse settings.json: %w", err)
 	}
-
 	delete(current, "hooks")
 
 	base := make(map[string]any)
 	if manifest.SettingsTemplate != "" {
-		tmplMgr := hub.NewTemplateManager(paths.HubDir)
-		tmpl, err := tmplMgr.Load(manifest.SettingsTemplate)
+		tmpl, err := hub.NewTemplateManager(paths.HubDir).Load(manifest.SettingsTemplate)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load template %s: %w", manifest.SettingsTemplate, err)
 		}
 		base = tmpl.Settings
 	}
-
-	return fragmentDiff(base, current), nil
+	return diffSettingsMap(base, current, true), nil
 }
 
-// fragmentDiff is DiffSettings plus removals: a key the template has but
-// settings.json does not becomes null, which deepMerge reads as "delete".
-// Without it a removed template key (say, a plugin dropped from
-// enabledPlugins) could never be captured, and every regeneration restored it.
-func fragmentDiff(base, current map[string]any) map[string]any {
+func diffSettingsMap(base, current map[string]any, markRemovals bool) map[string]any {
 	diff := make(map[string]any)
 	for k, cv := range current {
 		bv, exists := base[k]
@@ -194,7 +144,7 @@ func fragmentDiff(base, current map[string]any) map[string]any {
 		cm, cok := cv.(map[string]any)
 		bm, bok := bv.(map[string]any)
 		if cok && bok {
-			if sub := fragmentDiff(bm, cm); len(sub) > 0 {
+			if sub := diffSettingsMap(bm, cm, markRemovals); len(sub) > 0 {
 				diff[k] = sub
 			}
 			continue
@@ -203,18 +153,16 @@ func fragmentDiff(base, current map[string]any) map[string]any {
 			diff[k] = cv
 		}
 	}
-	for k := range base {
-		if _, ok := current[k]; !ok && k != "hooks" {
-			diff[k] = nil
+	if markRemovals {
+		for k := range base {
+			if _, ok := current[k]; !ok && k != "hooks" {
+				diff[k] = nil
+			}
 		}
 	}
 	return diff
 }
 
-// deepMerge merges src into dst recursively.
-// Objects merge recursively; arrays and scalars in src replace dst. A null in
-// src removes the key from dst (how a fragment records a removed template key)
-// and is never copied: ccp does not write nulls into settings.json.
 func deepMerge(dst, src map[string]any) map[string]any {
 	result := make(map[string]any, len(dst))
 	maps.Copy(result, dst)

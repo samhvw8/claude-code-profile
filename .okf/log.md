@@ -1,6 +1,13 @@
 # Update Log
 
+## 2026-12-09
+* 10:58 **Update**: Split agy command sync into per-source plugins under plugins/<source>/ while keeping hooks, MCP, local commands, and output-style in plugins/ccp/
+
+## 2026-12-08
+* 09:47 **Update**: Eliminate CLI flag drift with live contract/leak probes and symlink-parent resolution
+
 ## 2026-12-07
+* 23:30 **Update**: Add per-project per-harness profile overrides via mise.local.toml and shared ~/.ccp/bin/harnesses shims
 * 23:04 **Update**: Release v0.66.0: per-session harness isolation, output style switching, and doctor --probe
 * 22:40 **Update**: Council review round 1 and loopback fixes for multi-profile harness isolation and output style switching
 * 21:14 **Update**: Implemented per-session multi-profile rendering and launch isolation for agy, opencode, omp, and pi, plus output style switching (ccp profile style, ccp run --style, agy /output-style skill) and ccp doctor --probe

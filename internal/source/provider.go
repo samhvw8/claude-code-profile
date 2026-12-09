@@ -1,43 +1,36 @@
 package source
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+)
 
-// Provider defines how to fetch and update sources
 type Provider interface {
-	// Type returns the provider identifier (e.g., "git", "http")
 	Type() string
-
-	// Fetch downloads/clones the source to destPath
 	Fetch(ctx context.Context, url string, destPath string, opts FetchOptions) error
-
-	// Update refreshes an existing source at sourcePath
 	Update(ctx context.Context, sourcePath string, opts UpdateOptions) (*UpdateResult, error)
-
-	// CanHandle returns true if this provider can handle the given URL
 	CanHandle(url string) bool
 }
 
-// UpdateResult contains information about an update
 type UpdateResult struct {
-	Updated   bool   // true if changes were pulled
-	OldCommit string // previous commit (for git)
-	NewCommit string // new commit (for git)
+	Updated   bool
+	OldCommit string
+	NewCommit string
 }
 
-// providers is the registry of available providers
-var providers = make(map[string]Provider)
+var (
+	providers         = make(map[string]Provider)
+	registryProviders = make(map[string]RegistryProvider)
+)
 
-// RegisterProvider adds a provider to the registry
-func RegisterProvider(p Provider) {
-	providers[p.Type()] = p
-}
+func RegisterProvider(p Provider)                   { providers[p.Type()] = p }
+func GetProvider(t string) Provider                 { return providers[t] }
+func RegisterRegistryProvider(r RegistryProvider)   { registryProviders[r.Name()] = r }
+func GetRegistryProvider(n string) RegistryProvider { return registryProviders[n] }
+func DefaultRegistry() RegistryProvider             { return registryProviders["skills.sh"] }
 
-// GetProvider returns a provider by type
-func GetProvider(providerType string) Provider {
-	return providers[providerType]
-}
-
-// DetectProvider auto-selects provider based on URL
 func DetectProvider(url string) Provider {
 	for _, p := range providers {
 		if p.CanHandle(url) {
@@ -47,11 +40,59 @@ func DetectProvider(url string) Provider {
 	return nil
 }
 
-// AllProviders returns all registered providers
-func AllProviders() []Provider {
-	result := make([]Provider, 0, len(providers))
-	for _, p := range providers {
-		result = append(result, p)
+type RegistryProvider interface {
+	Name() string
+	Search(ctx context.Context, query string, opts SearchOptions) ([]PackageInfo, error)
+	Get(ctx context.Context, packageID string) (*PackageDetails, error)
+	CanHandle(identifier string) bool
+}
+
+type SearchOptions struct {
+	Limit  int
+	Types  []string
+	SortBy string
+}
+
+func DetectRegistry(identifier string) RegistryProvider {
+	for _, r := range registryProviders {
+		if r.CanHandle(identifier) {
+			return r
+		}
 	}
-	return result
+	return nil
+}
+
+type ManualRegistry struct{}
+
+func init() { RegisterRegistryProvider(&ManualRegistry{}) }
+
+func (r *ManualRegistry) Name() string          { return "manual" }
+func (r *ManualRegistry) CanHandle(string) bool { return false }
+func (r *ManualRegistry) Search(context.Context, string, SearchOptions) ([]PackageInfo, error) {
+	return nil, fmt.Errorf("manual registry does not support search")
+}
+func (r *ManualRegistry) Get(context.Context, string) (*PackageDetails, error) {
+	return nil, fmt.Errorf("manual registry does not support get")
+}
+
+func fetchJSON(ctx context.Context, client *http.Client, rawURL string, headers map[string]string, op, sourceID string, dst any) error {
+	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
+	if err != nil {
+		return err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return &SourceError{Op: op, Source: sourceID, Err: err}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return &SourceError{Op: op, Source: sourceID, Err: ErrSourceNotFound}
+	}
+	if resp.StatusCode != http.StatusOK {
+		return &SourceError{Op: op, Source: sourceID, Err: fmt.Errorf("status %d", resp.StatusCode)}
+	}
+	return json.NewDecoder(resp.Body).Decode(dst)
 }

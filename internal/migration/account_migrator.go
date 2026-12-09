@@ -14,10 +14,7 @@ import (
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
 
-// AccountMigrator moves each profile's Claude Code login into the account
-// folder of the same name (profile "default" -> account "default"). It is
-// opt-in (ccp migrate --accounts): moving the default login logs out plain
-// "claude".
+// AccountMigrator moves each profile's Claude Code login into the account folder of the same name.
 type AccountMigrator struct {
 	paths *config.Paths
 	goos  string
@@ -25,29 +22,23 @@ type AccountMigrator struct {
 	procs ProcessLister
 }
 
-// NewAccountMigrator returns a migrator for this machine's credential store.
 func NewAccountMigrator(paths *config.Paths) (*AccountMigrator, error) {
 	m := &AccountMigrator{paths: paths, goos: runtime.GOOS}
 	switch runtime.GOOS {
 	case "darwin":
-		m.store = NewKeychainStore()
-		m.procs = NewProcessLister()
+		m.store, m.procs = NewKeychainStore(), NewProcessLister()
 	case "linux":
-		m.store = FileStore{}
-		m.procs = NewProcessLister()
+		m.store, m.procs = FileStore{}, NewProcessLister()
 	default:
 		return nil, fmt.Errorf("moving logins is not supported on %s", runtime.GOOS)
 	}
 	return m, nil
 }
 
-// NewAccountMigratorWith returns a migrator over the given credential store
-// and process lister, naming logins the way Claude Code does on goos.
 func NewAccountMigratorWith(paths *config.Paths, goos string, store CredentialStore, procs ProcessLister) *AccountMigrator {
 	return &AccountMigrator{paths: paths, goos: goos, store: store, procs: procs}
 }
 
-// Account migration outcomes.
 const (
 	AccountMoved     = "moved"
 	AccountWouldMove = "would move"
@@ -56,22 +47,19 @@ const (
 	AccountFailed    = "failed"
 )
 
-// AccountMigrationResult is the outcome for one profile.
 type AccountMigrationResult struct {
 	Profile  string
 	Status   string
 	Reason   string
-	Global   bool // the login moved (or would move) was the default ~/.claude one
+	Global   bool
 	Warnings []string
 }
 
 type loginSource struct {
-	key       string // Keychain service or credentials file
-	stateFile string // .claude.json holding oauthAccount
-	global    bool
+	key, stateFile string
+	global         bool
 }
 
-// Migrate moves every profile's login, or only plans it when dryRun is set.
 func (m *AccountMigrator) Migrate(dryRun bool) ([]AccountMigrationResult, error) {
 	profiles, err := profile.NewManager(m.paths).List()
 	if err != nil {
@@ -98,8 +86,6 @@ func (m *AccountMigrator) Migrate(dryRun bool) ([]AccountMigrationResult, error)
 	return results, nil
 }
 
-// migrateOne moves one profile's login. Every check runs before the first
-// write, so a skipped or refused profile is left exactly as it was.
 func (m *AccountMigrator) migrateOne(name string, dryRun bool, listProcs func() ([]ClaudeProcess, error)) (AccountMigrationResult, error) {
 	r := AccountMigrationResult{Profile: name}
 	done := func(status, reason string) (AccountMigrationResult, error) {
@@ -115,8 +101,6 @@ func (m *AccountMigrator) migrateOne(name string, dryRun bool, listProcs func() 
 	}
 	dir = filepath.Clean(dir)
 
-	// The binding is checked first, so a dry run reports what the real run
-	// would and agy accounts never touch Claude's credential store.
 	recorded := ""
 	switch bound, harness, err := profile.AccountInfo(dir); {
 	case err == nil && harness == profile.HarnessAgy:
@@ -137,8 +121,6 @@ func (m *AccountMigrator) migrateOne(name string, dryRun bool, listProcs func() 
 	if err != nil {
 		return done(AccountFailed, err.Error())
 	}
-	// A credential with only MCP server tokens (from a session run in the
-	// account before the move) is not a login: the move keeps those tokens.
 	targetFound = targetFound && HasLogin(targetSecret)
 
 	logins, err := m.logins(name)
@@ -157,8 +139,6 @@ func (m *AccountMigrator) migrateOne(name string, dryRun bool, listProcs func() 
 	resume := false
 	switch {
 	case targetFound && recorded != "":
-		// Only the login an earlier run moved may be finished; any other is a
-		// different login (one the user kept, or logged into since).
 		for _, l := range logins {
 			if l.key == recorded {
 				src = l
@@ -180,8 +160,6 @@ func (m *AccountMigrator) migrateOne(name string, dryRun bool, listProcs func() 
 		}
 		resume = true
 	case targetFound:
-		// A target holding the same secret as the source is a move that stopped
-		// between writing the target and recording it: finish it.
 		if len(logins) == 0 {
 			return done(AccountSkipped, "already migrated")
 		}
@@ -207,8 +185,6 @@ func (m *AccountMigrator) migrateOne(name string, dryRun bool, listProcs func() 
 	}
 	r.Global = src.global
 
-	// Claude Code 2.1 reads a non-empty .config.json instead of .claude.json;
-	// moving oauthAccount between .claude.json files would miss it.
 	if cfg := filepath.Join(filepath.Dir(src.stateFile), ".config.json"); profile.NonEmptyConfigJSON(cfg) {
 		return done(AccountRefused, fmt.Sprintf("%s holds Claude Code state that Claude reads instead of %s, which ccp does not handle; merge it into %s or remove it, then rerun", cfg, src.stateFile, src.stateFile))
 	}
@@ -250,7 +226,6 @@ func (m *AccountMigrator) migrateOne(name string, dryRun bool, listProcs func() 
 	return done(AccountMoved, plan)
 }
 
-// credentialKey is where Claude Code keeps the login for a config folder.
 func (m *AccountMigrator) credentialKey(dir string, global bool) string {
 	if m.goos == "darwin" {
 		return KeychainServiceFor(dir, global)
@@ -268,9 +243,6 @@ func (m *AccountMigrator) describe(key string) string {
 	return key
 }
 
-// logins lists the profile's logins that exist: the default ~/.claude one
-// (when ~/.claude resolves to the profile) first, then the one keyed by the
-// profile path. The first is the one a fresh move takes.
 func (m *AccountMigrator) logins(name string) ([]*loginSource, error) {
 	profileDir, err := filepath.Abs(m.paths.ProfileDir(name))
 	if err != nil {
@@ -278,33 +250,23 @@ func (m *AccountMigrator) logins(name string) ([]*loginSource, error) {
 	}
 	profileDir = filepath.Clean(profileDir)
 	var out []*loginSource
+	check := func(key, stateFile string, global bool) error {
+		if _, _, found, err := m.store.Get(key); err != nil {
+			return err
+		} else if found {
+			out = append(out, &loginSource{key: key, stateFile: stateFile, global: global})
+		}
+		return nil
+	}
 	global := m.isGlobal(profileDir)
 	if global {
-		l := &loginSource{
-			key:       m.credentialKey(profileDir, true),
-			stateFile: filepath.Join(filepath.Dir(m.paths.GlobalClaudeDir), ".claude.json"),
-			global:    true,
-		}
-		_, _, found, err := m.store.Get(l.key)
-		if err != nil {
+		if err := check(m.credentialKey(profileDir, true), filepath.Join(filepath.Dir(m.paths.GlobalClaudeDir), ".claude.json"), true); err != nil {
 			return nil, err
-		}
-		if found {
-			out = append(out, l)
 		}
 	}
-	// Off macOS both keys name the same file when ~/.claude is the profile.
 	if !global || m.goos == "darwin" {
-		l := &loginSource{
-			key:       m.credentialKey(profileDir, false),
-			stateFile: filepath.Join(profileDir, ".claude.json"),
-		}
-		_, _, found, err := m.store.Get(l.key)
-		if err != nil {
+		if err := check(m.credentialKey(profileDir, false), filepath.Join(profileDir, ".claude.json"), false); err != nil {
 			return nil, err
-		}
-		if found {
-			out = append(out, l)
 		}
 	}
 	return out, nil
@@ -319,27 +281,14 @@ func (m *AccountMigrator) isGlobal(profileDir string) bool {
 	return err == nil && global == real
 }
 
-// usingSource returns the PIDs of Claude Code processes that use the source
-// login's folder or the target account folder (a session there, even one
-// sitting at /login, would write its own login under the move). A process whose environment cannot be read counts as using
-// it: refusing is safer than moving a login under a running session.
 func (m *AccountMigrator) usingSource(procs []ClaudeProcess, name string, src *loginSource, accountDir string) []string {
 	profileDir := m.paths.ProfileDir(name)
-	resolvesToProfile := func(dir string) bool { return profile.SameDir(dir, profileDir) }
 	var pids []string
 	for _, p := range procs {
-		match := false
-		switch {
-		case !p.EnvKnown:
-			match = true
-		case src.global:
-			match = p.ConfigDir == "" || profile.SameDir(p.ConfigDir, m.paths.GlobalClaudeDir) || resolvesToProfile(p.ConfigDir)
-		default:
-			match = p.ConfigDir != "" && resolvesToProfile(p.ConfigDir)
-		}
-		if p.EnvKnown && p.ConfigDir != "" && profile.SameDir(p.ConfigDir, accountDir) {
-			match = true
-		}
+		match := !p.EnvKnown ||
+			(src.global && (p.ConfigDir == "" || profile.SameDir(p.ConfigDir, m.paths.GlobalClaudeDir) || profile.SameDir(p.ConfigDir, profileDir))) ||
+			(!src.global && p.ConfigDir != "" && profile.SameDir(p.ConfigDir, profileDir)) ||
+			(p.EnvKnown && p.ConfigDir != "" && profile.SameDir(p.ConfigDir, accountDir))
 		if match {
 			pids = append(pids, fmt.Sprint(p.PID))
 		}
@@ -347,9 +296,6 @@ func (m *AccountMigrator) usingSource(procs []ClaudeProcess, name string, src *l
 	return pids
 }
 
-// move copies the login to target, verifies it, carries oauthAccount into the
-// account's .claude.json, and only then deletes the source. A failure before
-// the source is deleted rolls the target back.
 func (m *AccountMigrator) move(src *loginSource, target, dir string, resume bool) (warnings []string, err error) {
 	secret, acct, found, err := m.store.Get(src.key)
 	if err != nil {
@@ -358,15 +304,12 @@ func (m *AccountMigrator) move(src *loginSource, target, dir string, resume bool
 	if !found {
 		return nil, fmt.Errorf("login %s disappeared", m.describe(src.key))
 	}
-
 	prevTarget, prevAcct, prevTargetFound, err := m.store.Get(target)
 	if err != nil {
 		return nil, err
 	}
 	want := secret
 	if !resume && prevTargetFound {
-		// The account holds only MCP server tokens (migrateOne refuses a
-		// login there): keep them next to the moved login.
 		if want, err = mergeLogin(prevTarget, secret); err != nil {
 			return nil, fmt.Errorf("%s holds data ccp cannot merge: %w", m.describe(target), err)
 		}
@@ -401,8 +344,6 @@ func (m *AccountMigrator) move(src *loginSource, target, dir string, resume bool
 				errs = append(errs, fmt.Errorf("could not restore %s: %w", targetState, err))
 			}
 		}
-		// A resumed move found oauthAccount already in the account (written by
-		// the interrupted run); with the credential gone it must go too.
 		if resume {
 			if err := setJSONKey(targetState, "oauthAccount", nil, 0); err != nil {
 				errs = append(errs, fmt.Errorf("could not clear oauthAccount in %s: %w", targetState, err))
@@ -441,8 +382,6 @@ func (m *AccountMigrator) move(src *loginSource, target, dir string, resume bool
 		warnings = append(warnings, fmt.Sprintf("no oauthAccount in %s; Claude Code fills it in on first run", src.stateFile))
 	}
 
-	// Recorded before the source goes, so a crash after the delete still
-	// tells the next run which login was moved (and which to leave alone).
 	if err := profile.SetAccountMigratedFrom(dir, src.key); err != nil {
 		return nil, rollback(fmt.Errorf("recording the moved login: %w", err))
 	}
@@ -462,8 +401,6 @@ func (m *AccountMigrator) move(src *loginSource, target, dir string, resume bool
 	return warnings, nil
 }
 
-// readJSONKey returns one top-level key of a JSON object file; a missing file
-// has no keys.
 func readJSONKey(path, key string) (json.RawMessage, bool, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -480,9 +417,6 @@ func readJSONKey(path, key string) (json.RawMessage, bool, error) {
 	return v, ok, nil
 }
 
-// setJSONKey sets (value != nil) or removes (value == nil) a top-level key of
-// a JSON object file, atomically. The file keeps its mode; a new file gets
-// newMode. A missing file is created only when setting.
 func setJSONKey(path, key string, value json.RawMessage, newMode os.FileMode) error {
 	obj := map[string]json.RawMessage{}
 	mode := newMode
@@ -492,7 +426,7 @@ func setJSONKey(path, key string, value json.RawMessage, newMode os.FileMode) er
 		if err := json.Unmarshal(data, &obj); err != nil {
 			return fmt.Errorf("%s is not a JSON object: %w", path, err)
 		}
-		if obj == nil { // a top-level null
+		if obj == nil {
 			obj = map[string]json.RawMessage{}
 		}
 		if info, err := os.Stat(path); err == nil && newMode == 0 {

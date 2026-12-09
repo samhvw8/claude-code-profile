@@ -26,43 +26,23 @@ import (
 //go:embed harnesses/*.toml
 var builtinHarnessesFS embed.FS
 
-// Custom harness plugins extend ccp's profile mirroring without an embedded
-// scripting runtime or rebuilding Go. A harness plugin is either:
-//
-//   - a declarative TOML manifest (~/.ccp/harnesses/<id>.toml), or
-//   - an executable (~/.ccp/harnesses/<id> or ccp-harness-<id> on PATH) that
-//     reads a HarnessInput JSON snapshot on stdin and writes a HarnessPlan JSON
-//     on stdout.
-//
-// Both produce the same HarnessPlan. ccp validates every path and executes the
-// plan itself through the shared atomic copy ledger, symlink guards and
-// output-style carrier ledger.
-
 const (
-	// HarnessKindTOML marks a declarative TOML manifest plugin.
-	HarnessKindTOML = "toml"
-	// HarnessKindExec marks an executable stdin/stdout JSON plugin.
-	HarnessKindExec = "exec"
-
-	// HarnessAPIVersion is the current JSON protocol version for exec plugins.
-	HarnessAPIVersion = 1
-
+	HarnessKindTOML      = "toml"
+	HarnessKindExec      = "exec"
+	HarnessAPIVersion    = 1
 	harnessExecPrefix    = "ccp-harness-"
 	harnessExecTimeout   = 10 * time.Second
 	harnessExecWaitDelay = 2 * time.Second
-	harnessMaxOutput     = 16 << 20 // 16 MiB cap on plugin stdout
-	harnessMaxStderr     = 4 << 10  // 4 KiB cap on captured stderr for error messages
+	harnessMaxOutput     = 16 << 20
+	harnessMaxStderr     = 4 << 10
 )
 
 var (
-	harnessIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
-	// reservedHarnessIDs are built-in harnesses with dedicated commands.
+	harnessIDRe        = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	reservedHarnessIDs = []string{"claude", "omp", "opencode", "pi", "agy"}
 	envExprRe          = regexp.MustCompile(`\$\{env:([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}`)
 )
 
-// ValidateHarnessID checks that id is a valid custom harness identifier and
-// does not collide with a built-in harness.
 func ValidateHarnessID(id string) error {
 	if !harnessIDRe.MatchString(id) {
 		return fmt.Errorf("invalid harness id %q: use 1-32 lowercase letters, digits, or '-' starting with a letter", id)
@@ -73,9 +53,6 @@ func ValidateHarnessID(id string) error {
 	return nil
 }
 
-// ExpandHarnessPath expands ~, ~/..., ${env:NAME}, and ${env:NAME:-default}
-// into an absolute, clean path. Relative paths and unset variables without a
-// default are rejected.
 func ExpandHarnessPath(tmpl string) (string, error) {
 	s := strings.TrimSpace(tmpl)
 	if s == "" {
@@ -124,19 +101,17 @@ func ExpandHarnessPath(tmpl string) (string, error) {
 	return filepath.Clean(s), nil
 }
 
-// HarnessPlugin describes one discovered harness plugin (built-in or custom).
 type HarnessPlugin struct {
 	ID      string `json:"id"`
 	Name    string `json:"name,omitempty"`
-	Kind    string `json:"kind"` // "toml" or "exec"
+	Kind    string `json:"kind"`
 	Builtin bool   `json:"builtin,omitempty"`
-	Path    string `json:"path"` // absolute path to .toml file or executable, or "builtin:..."
+	Path    string `json:"path"`
 	Root    string `json:"root,omitempty"`
 	OptedIn bool   `json:"opted_in"`
 	Err     error  `json:"-"`
 }
 
-// HarnessManifest is the declarative TOML schema for Option A plugins.
 type HarnessManifest struct {
 	ID          string              `toml:"id"`
 	Name        string              `toml:"name"`
@@ -149,32 +124,27 @@ type HarnessManifest struct {
 	OutputStyle *HarnessStyleSpec   `toml:"output_style"`
 }
 
-// HarnessContextSpec links CLAUDE.md (default) or merges CLAUDE.md + rules.
 type HarnessContextSpec struct {
-	Mode string `toml:"mode"` // "" or "link" (default), or "merge"
-	Link string `toml:"link"` // relative path under root for mode = "link", e.g. "AGENTS.md"
-	File string `toml:"file"` // relative path under root for mode = "merge", e.g. "AGENTS.md"
+	Mode string `toml:"mode"`
+	Link string `toml:"link"`
+	File string `toml:"file"`
 }
 
-// HarnessItemSpec mirrors one hub item type as links or copies.
 type HarnessItemSpec struct {
-	Mode string `toml:"mode"` // "link" (skills) or "link"|"copy" (commands, agents)
-	Dir  string `toml:"dir"`  // relative directory under root
+	Mode string `toml:"mode"`
+	Dir  string `toml:"dir"`
 }
 
-// HarnessRulesSpec mirrors rules as links, copies, or one merged markdown file.
 type HarnessRulesSpec struct {
-	Mode string `toml:"mode"` // "link", "copy", or "merge"
-	Dir  string `toml:"dir"`  // required for "link" or "copy"
-	File string `toml:"file"` // required for "merge", e.g. "RULES.md"
+	Mode string `toml:"mode"`
+	Dir  string `toml:"dir"`
+	File string `toml:"file"`
 }
 
-// HarnessStyleSpec carries the active output style through ccp's carrier ledger.
 type HarnessStyleSpec struct {
-	File string `toml:"file"` // relative path under root, e.g. "STYLE.md"
+	File string `toml:"file"`
 }
 
-// HarnessInput is the read-only JSON snapshot piped to an exec plugin's stdin.
 type HarnessInput struct {
 	APIVersion         int                 `json:"api_version"`
 	Harness            string              `json:"harness"`
@@ -192,7 +162,6 @@ type HarnessInput struct {
 	Hooks              []string            `json:"hooks,omitempty"`
 }
 
-// HarnessFileInput describes one markdown file in the profile.
 type HarnessFileInput struct {
 	Name    string `json:"name,omitempty"`
 	Path    string `json:"path"`
@@ -200,22 +169,18 @@ type HarnessFileInput struct {
 	Content string `json:"content"`
 }
 
-// HarnessSkillInput describes one skill directory in the profile.
 type HarnessSkillInput struct {
 	Name    string `json:"name"`
-	Path    string `json:"path"`     // path inside profile
-	HubPath string `json:"hub_path"` // resolved path inside ~/.ccp/hub
+	Path    string `json:"path"`
+	HubPath string `json:"hub_path"`
 }
 
-// HarnessStyleInput describes the active output style of the profile.
 type HarnessStyleInput struct {
 	Name    string `json:"name"`
 	Path    string `json:"path"`
 	Content string `json:"content"`
 }
 
-// HarnessPlan is the declarative sync plan produced by both TOML manifests and
-// executable plugins. ccp validates every path before applying it.
 type HarnessPlan struct {
 	APIVersion int               `json:"api_version"`
 	Root       string            `json:"root"`
@@ -227,27 +192,15 @@ type HarnessPlan struct {
 	keepCopies []string
 }
 
-// HarnessResult reports what a custom harness sync or remove did.
 type HarnessResult struct {
-	Root     string
-	Written  []string
-	Linked   []string
-	Removed  []string
-	Edited   []string
-	Occupied []string
-	Skipped  []string
-	Notes    []string
-	Style    []string
+	Root                                                              string
+	Written, Linked, Removed, Edited, Occupied, Skipped, Notes, Style []string
 }
 
-// HasChanges reports whether anything changed or needs attention.
 func (r HarnessResult) HasChanges() bool {
-	return len(r.Written)+len(r.Linked)+len(r.Removed)+len(r.Edited)+
-		len(r.Occupied)+len(r.Skipped)+len(r.Notes)+len(r.Style) > 0
+	return len(r.Written)+len(r.Linked)+len(r.Removed)+len(r.Edited)+len(r.Occupied)+len(r.Skipped)+len(r.Notes)+len(r.Style) > 0
 }
 
-// harnessState persists ccp's ownership ledger for one custom harness in
-// ~/.ccp/state/harnesses/<id>.json. Its existence is the opt-in marker.
 type harnessState struct {
 	Root    string            `json:"root,omitempty"`
 	Profile string            `json:"profile,omitempty"`
@@ -255,14 +208,26 @@ type harnessState struct {
 	Links   []string          `json:"links,omitempty"`
 }
 
-// HarnessSyncedProfile returns the profile name last synced into harness id,
-// or "" when never synced or predating the profile field.
 func HarnessSyncedProfile(paths *config.Paths, id string) string {
 	st, err := loadHarnessState(paths, harnessStatePath(paths, id))
 	if err != nil {
 		return ""
 	}
 	return st.Profile
+}
+
+func harnessSyncedProfileFast(paths *config.Paths, id string) string {
+	data, err := os.ReadFile(harnessStatePath(paths, id))
+	if err != nil {
+		return ""
+	}
+	var hdr struct {
+		Profile string `json:"profile"`
+	}
+	if json.Unmarshal(data, &hdr) != nil {
+		return ""
+	}
+	return hdr.Profile
 }
 
 func harnessStatePath(paths *config.Paths, id string) string {
@@ -276,7 +241,6 @@ func harnessCarrierGroup(id string) string {
 	return "harness:" + id + ":"
 }
 
-// HarnessOptedIn reports whether ccp has synced to custom harness id before.
 func HarnessOptedIn(paths *config.Paths, id string) bool {
 	_, err := os.Stat(harnessStatePath(paths, id))
 	return err == nil
@@ -335,6 +299,24 @@ func builtinOptedIn(paths *config.Paths, id string) bool {
 	return HarnessOptedIn(paths, id)
 }
 
+func loadBuiltinHarness(paths *config.Paths, id string, data []byte) (HarnessPlugin, *HarnessManifest, error) {
+	source := "builtin:harnesses/" + id + ".toml"
+	p := HarnessPlugin{ID: id, Kind: HarnessKindTOML, Builtin: true, Path: source, OptedIn: builtinOptedIn(paths, id)}
+	m, err := parseHarnessManifest(data, source, id)
+	if err != nil {
+		p.Err = err
+		return p, nil, err
+	}
+	p.Name = m.Name
+	root, err := ExpandHarnessPath(m.Root)
+	if err != nil {
+		p.Err = err
+		return p, m, err
+	}
+	p.Root = root
+	return p, m, nil
+}
+
 func discoverBuiltinHarnesses(paths *config.Paths) ([]HarnessPlugin, error) {
 	entries, err := builtinHarnessesFS.ReadDir("harnesses")
 	if err != nil {
@@ -342,70 +324,31 @@ func discoverBuiltinHarnesses(paths *config.Paths) ([]HarnessPlugin, error) {
 	}
 	var out []HarnessPlugin
 	for _, e := range entries {
-		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".toml") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".toml") {
 			continue
 		}
-		id := strings.TrimSuffix(name, ".toml")
-		relPath := "harnesses/" + name
-		data, err := builtinHarnessesFS.ReadFile(relPath)
+		data, err := builtinHarnessesFS.ReadFile("harnesses/" + e.Name())
 		if err != nil {
 			return nil, err
 		}
-		p := HarnessPlugin{
-			ID:      id,
-			Kind:    HarnessKindTOML,
-			Builtin: true,
-			Path:    "builtin:" + relPath,
-			OptedIn: builtinOptedIn(paths, id),
-		}
-		m, mErr := parseHarnessManifest(data, p.Path, id)
-		if mErr != nil {
-			p.Err = mErr
-		} else {
-			p.Name = m.Name
-			if root, rErr := ExpandHarnessPath(m.Root); rErr == nil {
-				p.Root = root
-			} else {
-				p.Err = rErr
-			}
-		}
+		p, _, _ := loadBuiltinHarness(paths, strings.TrimSuffix(e.Name(), ".toml"), data)
 		out = append(out, p)
 	}
 	return out, nil
 }
 
-// FindBuiltinHarness returns the embedded built-in manifest and plugin entry for id.
 func FindBuiltinHarness(paths *config.Paths, id string) (HarnessPlugin, *HarnessManifest, error) {
-	relPath := "harnesses/" + id + ".toml"
-	data, err := builtinHarnessesFS.ReadFile(relPath)
+	data, err := builtinHarnessesFS.ReadFile("harnesses/" + id + ".toml")
 	if err != nil {
 		return HarnessPlugin{}, nil, fmt.Errorf("built-in harness %q not found: %w", id, err)
 	}
-	source := "builtin:" + relPath
-	m, err := parseHarnessManifest(data, source, id)
+	p, m, err := loadBuiltinHarness(paths, id, data)
 	if err != nil {
 		return HarnessPlugin{}, nil, err
 	}
-	root, err := ExpandHarnessPath(m.Root)
-	if err != nil {
-		return HarnessPlugin{}, nil, err
-	}
-	return HarnessPlugin{
-		ID:      id,
-		Name:    m.Name,
-		Kind:    HarnessKindTOML,
-		Builtin: true,
-		Path:    source,
-		Root:    root,
-		OptedIn: builtinOptedIn(paths, id),
-	}, m, nil
+	return p, m, nil
 }
 
-// DiscoverHarnesses returns embedded built-in manifests plus custom harness
-// plugins in ~/.ccp/harnesses/ and on absolute PATH directories (ccp-harness-<id>).
-// User files with a reserved/built-in ID never shadow the built-in entry and are
-// reported as separate error entries.
 func DiscoverHarnesses(paths *config.Paths) ([]HarnessPlugin, error) {
 	builtins, err := discoverBuiltinHarnesses(paths)
 	if err != nil {
@@ -418,8 +361,29 @@ func DiscoverHarnesses(paths *config.Paths) ([]HarnessPlugin, error) {
 		byID[b.ID] = b
 	}
 	var shadowErrors []HarnessPlugin
+	addLocal := func(p HarnessPlugin, validateTOML bool) {
+		if err := ValidateHarnessID(p.ID); err != nil {
+			p.Err = err
+			if builtinIDs[p.ID] {
+				shadowErrors = append(shadowErrors, p)
+				return
+			}
+		} else if existing, dup := byID[p.ID]; dup {
+			existing.Err = fmt.Errorf("ambiguous harness %q: both %s and %s exist", p.ID, existing.Path, p.Path)
+			byID[p.ID] = existing
+			return
+		} else if validateTOML {
+			if m, mErr := loadHarnessManifest(p.Path, p.ID); mErr != nil {
+				p.Err = mErr
+			} else if root, rErr := ExpandHarnessPath(m.Root); rErr != nil {
+				p.Name, p.Err = m.Name, rErr
+			} else {
+				p.Name, p.Root = m.Name, root
+			}
+		}
+		byID[p.ID] = p
+	}
 
-	// 1. Scan ~/.ccp/harnesses/
 	entries, err := os.ReadDir(paths.HarnessesDir())
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -436,62 +400,12 @@ func DiscoverHarnesses(paths *config.Paths) ([]HarnessPlugin, error) {
 		}
 		if strings.HasSuffix(name, ".toml") {
 			id := strings.TrimSuffix(name, ".toml")
-			p := HarnessPlugin{
-				ID:      id,
-				Kind:    HarnessKindTOML,
-				Path:    fullPath,
-				OptedIn: HarnessOptedIn(paths, id),
-			}
-			if err := ValidateHarnessID(id); err != nil {
-				p.Err = err
-				if builtinIDs[id] {
-					shadowErrors = append(shadowErrors, p)
-					continue
-				}
-			} else if existing, dup := byID[id]; dup {
-				existing.Err = fmt.Errorf("ambiguous harness %q: both %s and %s exist", id, existing.Path, fullPath)
-				byID[id] = existing
-				continue
-			} else if m, mErr := loadHarnessManifest(fullPath, id); mErr != nil {
-				p.Err = mErr
-			} else {
-				p.Name = m.Name
-				if root, rErr := ExpandHarnessPath(m.Root); rErr == nil {
-					p.Root = root
-				} else {
-					p.Err = rErr
-				}
-			}
-			byID[id] = p
-			continue
+			addLocal(HarnessPlugin{ID: id, Kind: HarnessKindTOML, Path: fullPath, OptedIn: HarnessOptedIn(paths, id)}, true)
+		} else if info.Mode()&0o111 != 0 {
+			addLocal(HarnessPlugin{ID: name, Kind: HarnessKindExec, Path: fullPath, OptedIn: HarnessOptedIn(paths, name)}, false)
 		}
-		// Non-.toml file: treat as exec plugin if executable.
-		if info.Mode()&0111 == 0 {
-			continue
-		}
-		id := name
-		p := HarnessPlugin{
-			ID:      id,
-			Kind:    HarnessKindExec,
-			Path:    fullPath,
-			OptedIn: HarnessOptedIn(paths, id),
-		}
-		if err := ValidateHarnessID(id); err != nil {
-			p.Err = err
-			if builtinIDs[id] {
-				shadowErrors = append(shadowErrors, p)
-				continue
-			}
-		} else if existing, dup := byID[id]; dup {
-			existing.Err = fmt.Errorf("ambiguous harness %q: both %s and %s exist", id, existing.Path, fullPath)
-			byID[id] = existing
-			continue
-		}
-		byID[id] = p
 	}
 
-	// 2. Scan absolute PATH directories for ccp-harness-<id> executables
-	// (lower precedence than ~/.ccp/harnesses; relative PATH entries like "." are skipped).
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if dir == "" || !filepath.IsAbs(dir) {
 			continue
@@ -501,27 +415,16 @@ func DiscoverHarnesses(paths *config.Paths) ([]HarnessPlugin, error) {
 			continue
 		}
 		for _, e := range dirEntries {
-			name := e.Name()
-			id, ok := strings.CutPrefix(name, harnessExecPrefix)
-			if !ok || id == "" {
+			id, ok := strings.CutPrefix(e.Name(), harnessExecPrefix)
+			if !ok || id == "" || ValidateHarnessID(id) != nil {
 				continue
 			}
 			if _, exists := byID[id]; exists {
 				continue
 			}
-			if ValidateHarnessID(id) != nil {
-				continue
-			}
-			fullPath := filepath.Join(dir, name)
-			info, err := os.Stat(fullPath)
-			if err != nil || info.IsDir() || info.Mode()&0111 == 0 {
-				continue
-			}
-			byID[id] = HarnessPlugin{
-				ID:      id,
-				Kind:    HarnessKindExec,
-				Path:    fullPath,
-				OptedIn: HarnessOptedIn(paths, id),
+			fullPath := filepath.Join(dir, e.Name())
+			if info, err := os.Stat(fullPath); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				byID[id] = HarnessPlugin{ID: id, Kind: HarnessKindExec, Path: fullPath, OptedIn: HarnessOptedIn(paths, id)}
 			}
 		}
 	}
@@ -543,7 +446,6 @@ func DiscoverHarnesses(paths *config.Paths) ([]HarnessPlugin, error) {
 	return out, nil
 }
 
-// FindHarness returns the discovered custom plugin for id.
 func FindHarness(paths *config.Paths, id string) (HarnessPlugin, error) {
 	if err := ValidateHarnessID(id); err != nil {
 		return HarnessPlugin{}, err
@@ -554,10 +456,7 @@ func FindHarness(paths *config.Paths, id string) (HarnessPlugin, error) {
 	}
 	for _, p := range plugins {
 		if p.ID == id && !p.Builtin {
-			if p.Err != nil {
-				return p, p.Err
-			}
-			return p, nil
+			return p, p.Err
 		}
 	}
 	return HarnessPlugin{}, fmt.Errorf("harness %q not found in %s or on PATH (%s%s)", id, paths.HarnessesDir(), harnessExecPrefix, id)
@@ -592,17 +491,16 @@ func parseHarnessManifest(data []byte, source, expectedID string) (*HarnessManif
 }
 
 func validateManifestSpec(m *HarnessManifest) error {
+	type manifestTarget struct{ section, path string }
+	var targets []manifestTarget
+	addTarget := func(section, raw string) {
+		targets = append(targets, manifestTarget{section, filepath.ToSlash(filepath.Clean(raw))})
+	}
 	checkItem := func(label string, spec *HarnessItemSpec, allowCopy bool) error {
 		if spec == nil {
 			return nil
 		}
-		switch spec.Mode {
-		case "link":
-		case "copy":
-			if !allowCopy {
-				return fmt.Errorf("[%s].mode must be \"link\", got %q", label, spec.Mode)
-			}
-		default:
+		if spec.Mode != "link" && !(allowCopy && spec.Mode == "copy") {
 			if allowCopy {
 				return fmt.Errorf("[%s].mode must be \"link\" or \"copy\", got %q", label, spec.Mode)
 			}
@@ -611,98 +509,74 @@ func validateManifestSpec(m *HarnessManifest) error {
 		if err := validateRelHarnessPath(spec.Dir); err != nil {
 			return fmt.Errorf("[%s].dir: %w", label, err)
 		}
+		addTarget("["+label+"].dir", spec.Dir)
 		return nil
 	}
-	if m.Context != nil {
-		switch m.Context.Mode {
+	checkModeTarget := func(section, mode, link, file string) error {
+		linkKey := map[bool]string{true: "link", false: "dir"}[section == "context"]
+		switch mode {
 		case "", "link":
-			if m.Context.File != "" {
-				return fmt.Errorf("[context].file is only valid when mode = \"merge\"")
+			if section == "rules" && mode == "" {
+				return fmt.Errorf("[rules].mode must be \"link\", \"copy\", or \"merge\", got %q", mode)
 			}
-			if err := validateRelHarnessPath(m.Context.Link); err != nil {
-				return fmt.Errorf("[context].link: %w", err)
+			if file != "" {
+				return fmt.Errorf("[%s].file is only valid when mode = \"merge\"", section)
 			}
-		case "merge":
-			if m.Context.Link != "" {
-				return fmt.Errorf("[context].link is not valid when mode = \"merge\"")
+			if err := validateRelHarnessPath(link); err != nil {
+				return err
 			}
-			if err := validateRelHarnessPath(m.Context.File); err != nil {
-				return fmt.Errorf("[context].file: %w", err)
+			addTarget(fmt.Sprintf("[%s].%s", section, linkKey), link)
+			return nil
+		case "copy":
+			if section != "rules" {
+				return fmt.Errorf("[context].mode must be \"link\" or \"merge\", got %q", mode)
 			}
-		default:
-			return fmt.Errorf("[context].mode must be \"link\" or \"merge\", got %q", m.Context.Mode)
-		}
-	}
-	if err := checkItem("skills", m.Skills, false); err != nil {
-		return err
-	}
-	if err := checkItem("commands", m.Commands, true); err != nil {
-		return err
-	}
-	if err := checkItem("agents", m.Agents, true); err != nil {
-		return err
-	}
-	if m.Rules != nil {
-		switch m.Rules.Mode {
-		case "link", "copy":
-			if m.Rules.File != "" {
+			if file != "" {
 				return fmt.Errorf("[rules].file is only valid when mode = \"merge\"")
 			}
-			if err := validateRelHarnessPath(m.Rules.Dir); err != nil {
-				return fmt.Errorf("[rules].dir: %w", err)
+			if err := validateRelHarnessPath(link); err != nil {
+				return err
 			}
+			addTarget("[rules].dir", link)
+			return nil
 		case "merge":
-			if m.Rules.Dir != "" {
-				return fmt.Errorf("[rules].dir is not valid when mode = \"merge\"")
+			if link != "" {
+				return fmt.Errorf("[%s].%s is not valid when mode = \"merge\"", section, linkKey)
 			}
-			if err := validateRelHarnessPath(m.Rules.File); err != nil {
-				return fmt.Errorf("[rules].file: %w", err)
+			if err := validateRelHarnessPath(file); err != nil {
+				return err
 			}
-		default:
-			return fmt.Errorf("[rules].mode must be \"link\", \"copy\", or \"merge\", got %q", m.Rules.Mode)
+			addTarget("["+section+"].file", file)
+			return nil
+		}
+		if section == "context" {
+			return fmt.Errorf("[context].mode must be \"link\" or \"merge\", got %q", mode)
+		}
+		return fmt.Errorf("[rules].mode must be \"link\", \"copy\", or \"merge\", got %q", mode)
+	}
+	if m.Context != nil {
+		if err := checkModeTarget("context", m.Context.Mode, m.Context.Link, m.Context.File); err != nil {
+			return fmt.Errorf("[context]: %w", err)
+		}
+	}
+	for _, spec := range []struct {
+		label     string
+		item      *HarnessItemSpec
+		allowCopy bool
+	}{{"skills", m.Skills, false}, {"commands", m.Commands, true}, {"agents", m.Agents, true}} {
+		if err := checkItem(spec.label, spec.item, spec.allowCopy); err != nil {
+			return err
+		}
+	}
+	if m.Rules != nil {
+		if err := checkModeTarget("rules", m.Rules.Mode, m.Rules.Dir, m.Rules.File); err != nil {
+			return fmt.Errorf("[rules]: %w", err)
 		}
 	}
 	if m.OutputStyle != nil {
 		if err := validateRelHarnessPath(m.OutputStyle.File); err != nil {
 			return fmt.Errorf("[output_style].file: %w", err)
 		}
-	}
-
-	type manifestTarget struct {
-		section string
-		path    string
-	}
-	var targets []manifestTarget
-	addTarget := func(section, raw string) {
-		targets = append(targets, manifestTarget{
-			section: section,
-			path:    filepath.ToSlash(filepath.Clean(raw)),
-		})
-	}
-	if m.Context != nil {
-		if m.Context.Mode == "merge" {
-			addTarget("[context].file", m.Context.File)
-		} else {
-			addTarget("[context].link", m.Context.Link)
-		}
-	}
-	if m.Skills != nil {
-		addTarget("[skills].dir", m.Skills.Dir)
-	}
-	if m.Commands != nil {
-		addTarget("[commands].dir", m.Commands.Dir)
-	}
-	if m.Agents != nil {
-		addTarget("[agents].dir", m.Agents.Dir)
-	}
-	if m.Rules != nil {
-		if m.Rules.Mode == "merge" {
-			addTarget("[rules].file", m.Rules.File)
-		} else {
-			addTarget("[rules].dir", m.Rules.Dir)
-		}
-	}
-	if m.OutputStyle != nil {
 		addTarget("[output_style].file", m.OutputStyle.File)
 	}
 	for i := 0; i < len(targets); i++ {
@@ -733,8 +607,6 @@ func validateRelHarnessPath(rel string) error {
 	return nil
 }
 
-// harnessDesiredLinks resolves every hub item of itemType linked by manifest
-// (including bundle members), returning linkName -> absolute hub path.
 func harnessDesiredLinks(paths *config.Paths, manifest *Manifest, itemType config.HubItemType) map[string]string {
 	out := BundleMemberLinks(paths, manifest, itemType)
 	for _, name := range manifest.GetHubItems(itemType) {
@@ -747,16 +619,12 @@ func harnessDesiredLinks(paths *config.Paths, manifest *Manifest, itemType confi
 	return out
 }
 
-// HarnessBuildPlan produces and validates a HarnessPlan for plugin and profile
-// without modifying the filesystem.
 func HarnessBuildPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile) (HarnessPlan, error) {
 	if plugin.Err != nil {
 		return HarnessPlan{}, plugin.Err
 	}
-	var (
-		plan HarnessPlan
-		err  error
-	)
+	var plan HarnessPlan
+	var err error
 	switch {
 	case plugin.Builtin:
 		_, m, mErr := FindBuiltinHarness(paths, plugin.ID)
@@ -765,7 +633,11 @@ func HarnessBuildPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile) (Ha
 		}
 		plan, err = buildManifestHarnessPlan(paths, plugin.ID, m, p)
 	case plugin.Kind == HarnessKindTOML:
-		plan, err = buildTOMLHarnessPlan(paths, plugin, p)
+		m, mErr := loadHarnessManifest(plugin.Path, plugin.ID)
+		if mErr != nil {
+			return HarnessPlan{}, mErr
+		}
+		plan, err = buildManifestHarnessPlan(paths, plugin.ID, m, p)
 	case plugin.Kind == HarnessKindExec:
 		plan, err = buildExecHarnessPlan(paths, plugin, p)
 	default:
@@ -780,26 +652,22 @@ func HarnessBuildPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile) (Ha
 	return plan, nil
 }
 
-func buildTOMLHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile) (HarnessPlan, error) {
-	m, err := loadHarnessManifest(plugin.Path, plugin.ID)
-	if err != nil {
-		return HarnessPlan{}, err
-	}
-	return buildManifestHarnessPlan(paths, plugin.ID, m, p)
-}
-
 func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest, p *Profile) (HarnessPlan, error) {
 	root, err := ExpandHarnessPath(m.Root)
 	if err != nil {
 		return HarnessPlan{}, err
 	}
-	plan := HarnessPlan{
-		APIVersion: HarnessAPIVersion,
-		Root:       root,
-		Links:      map[string]string{},
-		Copies:     map[string]string{},
+	plan := HarnessPlan{APIVersion: HarnessAPIVersion, Root: root, Links: map[string]string{}, Copies: map[string]string{}}
+	applyMerge := func(file string, fn func(*config.Paths, *Profile, string) (string, []string, bool)) {
+		targetRel := filepath.ToSlash(filepath.Clean(file))
+		merged, skipped, hadReadErr := fn(paths, p, id)
+		plan.Skipped = append(plan.Skipped, skipped...)
+		if hadReadErr {
+			plan.keepCopies = append(plan.keepCopies, targetRel)
+		} else if merged != "" {
+			plan.Copies[targetRel] = merged
+		}
 	}
-
 	if m.Context != nil {
 		switch m.Context.Mode {
 		case "", "link":
@@ -808,17 +676,9 @@ func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest
 				plan.Links[filepath.ToSlash(filepath.Clean(m.Context.Link))] = absClean(claudeMD)
 			}
 		case "merge":
-			targetRel := filepath.ToSlash(filepath.Clean(m.Context.File))
-			merged, skipped, hadReadErr := buildMergedContext(paths, p, id)
-			plan.Skipped = append(plan.Skipped, skipped...)
-			if hadReadErr {
-				plan.keepCopies = append(plan.keepCopies, targetRel)
-			} else if merged != "" {
-				plan.Copies[targetRel] = merged
-			}
+			applyMerge(m.Context.File, buildMergedContext)
 		}
 	}
-
 	addItemSpec := func(itemType config.HubItemType, spec *HarnessItemSpec) {
 		if spec == nil {
 			return
@@ -827,7 +687,7 @@ func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest
 		switch spec.Mode {
 		case "link":
 			desired := harnessDesiredLinks(paths, p.Manifest, itemType)
-			for _, name := range sortedNames(desired) {
+			for _, name := range sortedKeys(desired) {
 				target := absClean(desired[name])
 				if _, err := os.Stat(target); err != nil {
 					plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: target missing or unreadable", itemType, name))
@@ -839,52 +699,43 @@ func buildManifestHarnessPlan(paths *config.Paths, id string, m *HarnessManifest
 				plan.Links[dir+"/"+name] = target
 			}
 		case "copy":
+			copyFile := func(name, path string, isRule bool) {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: %v", itemType, name, err))
+					plan.keepCopies = append(plan.keepCopies, dir+"/"+name)
+					return
+				}
+				if isRule {
+					if !ruleMatchesHarness(data, id) {
+						return
+					}
+					data = stripHarnessFrontmatter(data)
+				}
+				plan.Copies[dir+"/"+name] = string(data)
+			}
 			if itemType == config.HubRules {
 				for _, rule := range profileRules(paths, p) {
-					data, err := os.ReadFile(rule.Path)
-					if err != nil {
-						plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: %v", itemType, rule.Name, err))
-						plan.keepCopies = append(plan.keepCopies, dir+"/"+rule.Name)
-						continue
-					}
-					if !ruleMatchesHarness(data, id) {
-						continue
-					}
-					plan.Copies[dir+"/"+rule.Name] = string(stripHarnessFrontmatter(data))
+					copyFile(rule.Name, rule.Path, true)
 				}
 				return
 			}
 			for _, name := range agyProfileFiles(p, itemType) {
-				data, err := os.ReadFile(filepath.Join(p.Path, string(itemType), name))
-				if err != nil {
-					plan.Skipped = append(plan.Skipped, fmt.Sprintf("%s/%s: %v", itemType, name, err))
-					plan.keepCopies = append(plan.keepCopies, dir+"/"+name)
-					continue
-				}
-				plan.Copies[dir+"/"+name] = string(data)
+				copyFile(name, filepath.Join(p.Path, string(itemType), name), false)
 			}
 		}
 	}
 	addItemSpec(config.HubSkills, m.Skills)
 	addItemSpec(config.HubCommands, m.Commands)
 	addItemSpec(config.HubAgents, m.Agents)
-
 	if m.Rules != nil {
 		switch m.Rules.Mode {
 		case "link", "copy":
 			addItemSpec(config.HubRules, &HarnessItemSpec{Mode: m.Rules.Mode, Dir: m.Rules.Dir})
 		case "merge":
-			targetRel := filepath.ToSlash(filepath.Clean(m.Rules.File))
-			merged, skipped, hadReadErr := buildMergedRules(paths, p, id)
-			plan.Skipped = append(plan.Skipped, skipped...)
-			if hadReadErr {
-				plan.keepCopies = append(plan.keepCopies, targetRel)
-			} else if merged != "" {
-				plan.Copies[targetRel] = merged
-			}
+			applyMerge(m.Rules.File, buildMergedRules)
 		}
 	}
-
 	if m.OutputStyle != nil {
 		plan.StyleFile = filepath.ToSlash(filepath.Clean(m.OutputStyle.File))
 	}
@@ -896,12 +747,9 @@ func buildMergedRulesBody(paths *config.Paths, p *Profile, harnessID string) (st
 	if len(rules) == 0 {
 		return "", nil, false
 	}
-	var (
-		b          strings.Builder
-		skipped    []string
-		written    int
-		hadReadErr bool
-	)
+	var b strings.Builder
+	var skipped []string
+	written, hadReadErr := 0, false
 	for _, rule := range rules {
 		data, err := os.ReadFile(rule.Path)
 		if err != nil {
@@ -915,8 +763,7 @@ func buildMergedRulesBody(paths *config.Paths, p *Profile, harnessID string) (st
 		if written > 0 {
 			b.WriteString("\n---\n\n")
 		}
-		b.WriteString(strings.TrimSpace(string(stripHarnessFrontmatter(data))))
-		b.WriteString("\n")
+		b.WriteString(strings.TrimSpace(string(stripHarnessFrontmatter(data))) + "\n")
 		written++
 	}
 	return b.String(), skipped, hadReadErr
@@ -932,11 +779,9 @@ func buildMergedRules(paths *config.Paths, p *Profile, harnessID string) (string
 
 func buildMergedContext(paths *config.Paths, p *Profile, harnessID string) (string, []string, bool) {
 	var skipped []string
-	var claudeBody string
-	var hadReadErr bool
+	claudeBody, hadReadErr := "", false
 	claudeMD := filepath.Join(p.Path, "CLAUDE.md")
-	data, err := os.ReadFile(claudeMD)
-	if err != nil {
+	if data, err := os.ReadFile(claudeMD); err != nil {
 		if _, lerr := os.Lstat(claudeMD); lerr == nil || !os.IsNotExist(err) {
 			skipped = append(skipped, fmt.Sprintf("CLAUDE.md: %v", err))
 			hadReadErr = true
@@ -944,16 +789,13 @@ func buildMergedContext(paths *config.Paths, p *Profile, harnessID string) (stri
 	} else {
 		claudeBody = strings.TrimSpace(string(data))
 	}
-
 	rulesBody, ruleSkipped, ruleReadErr := buildMergedRulesBody(paths, p, harnessID)
 	skipped = append(skipped, ruleSkipped...)
 	hadReadErr = hadReadErr || ruleReadErr
 	rulesBody = strings.TrimSpace(rulesBody)
-
 	if claudeBody == "" && rulesBody == "" {
 		return "", skipped, hadReadErr
 	}
-
 	var b strings.Builder
 	fmt.Fprintf(&b, "<!-- generated by ccp from profile %s (CLAUDE.md + rules) -->\n\n", p.Name)
 	if claudeBody != "" {
@@ -972,41 +814,27 @@ func buildMergedContext(paths *config.Paths, p *Profile, harnessID string) (stri
 func buildHarnessInput(paths *config.Paths, harnessID string, p *Profile) HarnessInput {
 	home, _ := os.UserHomeDir()
 	in := HarnessInput{
-		APIVersion: HarnessAPIVersion,
-		Harness:    harnessID,
-		Profile:    p.Name,
-		ProfileDir: absClean(p.Path),
-		CcpDir:     absClean(paths.CcpDir),
-		Home:       home,
+		APIVersion: HarnessAPIVersion, Harness: harnessID, Profile: p.Name,
+		ProfileDir: absClean(p.Path), CcpDir: absClean(paths.CcpDir), Home: home,
 	}
 	if desiredHooks := harnessDesiredLinks(paths, p.Manifest, config.HubHooks); len(desiredHooks) > 0 {
-		in.Hooks = sortedNames(desiredHooks)
+		in.Hooks = sortedKeys(desiredHooks)
 	}
-
 	claudeMD := filepath.Join(p.Path, "CLAUDE.md")
 	if data, err := os.ReadFile(claudeMD); err == nil {
 		in.ClaudeMD = &HarnessFileInput{Name: "CLAUDE.md", Path: absClean(claudeMD), Content: string(data)}
 	}
-
 	sel := ActiveOutputStyle(p)
 	in.OutputStyleUnknown = sel.Unknown
 	if sel.Style != nil {
-		in.OutputStyle = &HarnessStyleInput{
-			Name:    sel.Style.Name,
-			Path:    absClean(filepath.Join(p.Path, sel.Style.Ref)),
-			Content: sel.Style.Body,
-		}
+		in.OutputStyle = &HarnessStyleInput{Name: sel.Style.Name, Path: absClean(filepath.Join(p.Path, sel.Style.Ref)), Content: sel.Style.Body}
 	}
-
 	desiredSkills := harnessDesiredLinks(paths, p.Manifest, config.HubSkills)
-	for _, name := range sortedNames(desiredSkills) {
+	for _, name := range sortedKeys(desiredSkills) {
 		in.Skills = append(in.Skills, HarnessSkillInput{
-			Name:    name,
-			Path:    absClean(filepath.Join(p.Path, string(config.HubSkills), name)),
-			HubPath: absClean(desiredSkills[name]),
+			Name: name, Path: absClean(filepath.Join(p.Path, string(config.HubSkills), name)), HubPath: absClean(desiredSkills[name]),
 		})
 	}
-
 	readFiles := func(itemType config.HubItemType) []HarnessFileInput {
 		desired := harnessDesiredLinks(paths, p.Manifest, itemType)
 		var out []HarnessFileInput
@@ -1016,11 +844,7 @@ func buildHarnessInput(paths *config.Paths, harnessID string, p *Profile) Harnes
 			if err != nil {
 				continue
 			}
-			item := HarnessFileInput{
-				Name:    name,
-				Path:    absClean(fp),
-				Content: string(data),
-			}
+			item := HarnessFileInput{Name: name, Path: absClean(fp), Content: string(data)}
 			if hubPath, ok := desired[name]; ok {
 				item.HubPath = absClean(hubPath)
 			}
@@ -1032,17 +856,10 @@ func buildHarnessInput(paths *config.Paths, harnessID string, p *Profile) Harnes
 	desiredRules := harnessDesiredLinks(paths, p.Manifest, config.HubRules)
 	for _, rule := range profileRules(paths, p) {
 		data, err := os.ReadFile(rule.Path)
-		if err != nil {
+		if err != nil || !ruleMatchesHarness(data, harnessID) {
 			continue
 		}
-		if !ruleMatchesHarness(data, harnessID) {
-			continue
-		}
-		item := HarnessFileInput{
-			Name:    rule.Name,
-			Path:    absClean(rule.Path),
-			Content: string(stripHarnessFrontmatter(data)),
-		}
+		item := HarnessFileInput{Name: rule.Name, Path: absClean(rule.Path), Content: string(stripHarnessFrontmatter(data))}
 		if hubPath, ok := desiredRules[rule.Name]; ok {
 			item.HubPath = absClean(hubPath)
 		}
@@ -1053,36 +870,30 @@ func buildHarnessInput(paths *config.Paths, harnessID string, p *Profile) Harnes
 }
 
 func buildExecHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile) (HarnessPlan, error) {
-	input := buildHarnessInput(paths, plugin.ID, p)
-	payload, err := json.Marshal(input)
+	payload, err := json.Marshal(buildHarnessInput(paths, plugin.ID, p))
 	if err != nil {
 		return HarnessPlan{}, err
 	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), harnessExecTimeout)
 	defer cancel()
-
 	cmd := exec.CommandContext(ctx, plugin.Path)
 	cmd.WaitDelay = harnessExecWaitDelay
 	cmd.Stdin = bytes.NewReader(payload)
-	var stdout bytes.Buffer
-	stderr := &truncatingBuffer{max: harnessMaxStderr}
-	cmd.Stdout = &limitedBuffer{buf: &stdout, max: harnessMaxOutput}
-	cmd.Stderr = stderr
-
+	var stdout cappedBuffer
+	stdout.max = harnessMaxOutput
+	stderr := &cappedBuffer{max: harnessMaxStderr, truncate: true}
+	cmd.Stdout, cmd.Stderr = &stdout, stderr
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return HarnessPlan{}, fmt.Errorf("harness plugin %q timed out after %s", plugin.ID, harnessExecTimeout)
 		}
-		msg := sanitizeStderr(stderr.String())
-		if msg != "" {
+		if msg := sanitizeStderr(stderr.buf.String()); msg != "" {
 			return HarnessPlan{}, fmt.Errorf("harness plugin %q failed: %v (%s)", plugin.ID, err, msg)
 		}
 		return HarnessPlan{}, fmt.Errorf("harness plugin %q failed: %w", plugin.ID, err)
 	}
-
 	var plan HarnessPlan
-	dec := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(stdout.Bytes())))
+	dec := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(stdout.buf.Bytes())))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&plan); err != nil {
 		return HarnessPlan{}, fmt.Errorf("harness plugin %q returned invalid JSON: %w", plugin.ID, err)
@@ -1104,42 +915,28 @@ func buildExecHarnessPlan(paths *config.Paths, plugin HarnessPlugin, p *Profile)
 	return plan, nil
 }
 
-type limitedBuffer struct {
-	buf *bytes.Buffer
-	max int
+type cappedBuffer struct {
+	buf      bytes.Buffer
+	max      int
+	truncate bool
 }
 
-func (l *limitedBuffer) Write(p []byte) (int, error) {
-	if l.buf.Len()+len(p) > l.max {
-		return 0, fmt.Errorf("output exceeded %d bytes", l.max)
-	}
-	return l.buf.Write(p)
-}
-
-// truncatingBuffer retains up to max bytes and silently discards the rest so
-// verbose stderr never aborts a successful plugin run.
-type truncatingBuffer struct {
-	buf bytes.Buffer
-	max int
-}
-
-func (t *truncatingBuffer) Write(p []byte) (int, error) {
-	if rem := t.max - t.buf.Len(); rem > 0 {
-		if len(p) > rem {
-			t.buf.Write(p[:rem])
-		} else {
-			t.buf.Write(p)
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	rem := c.max - c.buf.Len()
+	if len(p) > rem {
+		if !c.truncate {
+			return 0, fmt.Errorf("output exceeded %d bytes", c.max)
 		}
+		if rem > 0 {
+			c.buf.Write(p[:rem])
+		}
+		return len(p), nil
 	}
-	return len(p), nil
+	return c.buf.Write(p)
 }
-
-func (t *truncatingBuffer) String() string { return t.buf.String() }
 
 func sanitizeStderr(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n"))
 	if s == "" {
 		return ""
 	}
@@ -1160,10 +957,6 @@ func sanitizeStderr(s string) string {
 	return out
 }
 
-// ValidateHarnessPlan enforces path safety on a plan before execution:
-//   - root is absolute, clean, and not a dangerous directory (/, $HOME, ~/.ccp, ~/.claude)
-//   - every relative path stays inside root with no duplicate or ancestor/descendant collisions
-//   - every link target resolves strictly inside paths.CcpDir (after EvalSymlinks)
 func ValidateHarnessPlan(paths *config.Paths, plan *HarnessPlan) error {
 	return validateHarnessPlan(paths, plan, true)
 }
@@ -1176,7 +969,16 @@ func validateHarnessPlan(paths *config.Paths, plan *HarnessPlan, strictTargets b
 	if err := validateHarnessRoot(paths, plan.Root); err != nil {
 		return err
 	}
-
+	realCcp, _ := filepath.EvalSymlinks(paths.CcpDir)
+	realParentCache := map[string]string{}
+	resolveParent := func(dir string) string {
+		if r, ok := realParentCache[dir]; ok {
+			return r
+		}
+		r, _ := filepath.EvalSymlinks(dir)
+		realParentCache[dir] = r
+		return r
+	}
 	normLinks := make(map[string]string, len(plan.Links))
 	for _, rel := range sortedKeys(plan.Links) {
 		target := plan.Links[rel]
@@ -1191,9 +993,18 @@ func validateHarnessPlan(paths *config.Paths, plan *HarnessPlan, strictTargets b
 			return fmt.Errorf("link %q target %q must be an absolute path", rel, target)
 		}
 		cleanTarget := filepath.Clean(target)
-		targetOK := targetInsideCcp(paths, cleanTarget)
-		if !strictTargets {
-			targetOK = targetParentInsideCcp(paths, cleanTarget)
+		var targetOK bool
+		if realCcp != "" {
+			if linfo, lerr := os.Lstat(cleanTarget); lerr == nil && linfo.Mode()&os.ModeSymlink == 0 {
+				if rp := resolveParent(filepath.Dir(cleanTarget)); rp != "" {
+					targetOK = isStrictlyUnderDir(filepath.Join(rp, filepath.Base(cleanTarget)), realCcp)
+				}
+			} else {
+				targetOK = targetInsideCcpWithReal(realCcp, cleanTarget)
+				if !strictTargets && !targetOK {
+					targetOK = targetParentInsideCcpWithReal(realCcp, cleanTarget)
+				}
+			}
 		}
 		if !targetOK {
 			return fmt.Errorf("link %q target %q must resolve strictly inside %s", rel, target, paths.CcpDir)
@@ -1204,7 +1015,6 @@ func validateHarnessPlan(paths *config.Paths, plan *HarnessPlan, strictTargets b
 
 	normCopies := make(map[string]string, len(plan.Copies))
 	for _, rel := range sortedKeys(plan.Copies) {
-		content := plan.Copies[rel]
 		if err := validateRelHarnessPath(rel); err != nil {
 			return fmt.Errorf("copy %q: %w", rel, err)
 		}
@@ -1215,7 +1025,7 @@ func validateHarnessPlan(paths *config.Paths, plan *HarnessPlan, strictTargets b
 		if _, conflict := plan.Links[cleanRel]; conflict {
 			return fmt.Errorf("path %q appears in both links and copies", cleanRel)
 		}
-		normCopies[cleanRel] = content
+		normCopies[cleanRel] = plan.Copies[rel]
 	}
 	plan.Copies = normCopies
 
@@ -1232,7 +1042,6 @@ func validateHarnessPlan(paths *config.Paths, plan *HarnessPlan, strictTargets b
 		}
 	}
 
-	// Reject ancestor/descendant overlaps across all planned paths (e.g. "a" and "a/b").
 	pathSet := make(map[string]bool, len(plan.Links)+len(plan.Copies)+1)
 	for rel := range plan.Links {
 		pathSet[rel] = true
@@ -1243,7 +1052,7 @@ func validateHarnessPlan(paths *config.Paths, plan *HarnessPlan, strictTargets b
 	if plan.StyleFile != "" {
 		pathSet[plan.StyleFile] = true
 	}
-	for _, rel := range mapKeysSorted(pathSet) {
+	for _, rel := range sortedKeys(pathSet) {
 		for dir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel))); dir != "." && dir != ""; dir = filepath.ToSlash(filepath.Dir(filepath.FromSlash(dir))) {
 			if pathSet[dir] {
 				return fmt.Errorf("conflicting nested paths %q and %q in harness plan", dir, rel)
@@ -1256,7 +1065,6 @@ func validateHarnessPlan(paths *config.Paths, plan *HarnessPlan, strictTargets b
 func validateHarnessRoot(paths *config.Paths, root string) error {
 	clean := filepath.Clean(root)
 	resolved := resolveDeepestPath(clean)
-
 	checkPair := func(candidate string) error {
 		if candidate == string(filepath.Separator) || filepath.Dir(candidate) == candidate {
 			return fmt.Errorf("harness root %q cannot be the filesystem root", root)
@@ -1268,15 +1076,13 @@ func validateHarnessRoot(paths *config.Paths, root string) error {
 				}
 			}
 		}
-		for _, c := range pathVariants(paths.CcpDir) {
-			if SamePath(candidate, c) || isStrictlyUnderDir(candidate, c) {
-				return fmt.Errorf("harness root %q cannot be inside %s", root, paths.CcpDir)
+		for _, bad := range []string{paths.CcpDir, paths.GlobalClaudeDir} {
+			if bad == "" {
+				continue
 			}
-		}
-		if paths.GlobalClaudeDir != "" {
-			for _, g := range pathVariants(paths.GlobalClaudeDir) {
-				if SamePath(candidate, g) || isStrictlyUnderDir(candidate, g) {
-					return fmt.Errorf("harness root %q cannot be inside %s", root, paths.GlobalClaudeDir)
+			for _, v := range pathVariants(bad) {
+				if SamePath(candidate, v) || isStrictlyUnderDir(candidate, v) {
+					return fmt.Errorf("harness root %q cannot be inside %s", root, bad)
 				}
 			}
 		}
@@ -1286,77 +1092,43 @@ func validateHarnessRoot(paths *config.Paths, root string) error {
 		return err
 	}
 	if resolved != clean {
-		if err := checkPair(resolved); err != nil {
-			return err
-		}
+		return checkPair(resolved)
 	}
 	return nil
 }
 
-// resolveDeepestPath resolves symlinks along the deepest existing ancestor of p
-// and re-appends the remaining non-existent suffix.
-func resolveDeepestPath(p string) string {
-	cur := filepath.Clean(p)
-	var tail []string
-	for {
-		if real, err := filepath.EvalSymlinks(cur); err == nil {
-			parts := append([]string{real}, tail...)
-			return filepath.Clean(filepath.Join(parts...))
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return filepath.Clean(p)
-		}
-		tail = append([]string{filepath.Base(cur)}, tail...)
-		cur = parent
-	}
-}
-
 func pathVariants(p string) []string {
 	clean := filepath.Clean(p)
-	resolved := resolveDeepestPath(clean)
-	if resolved != clean {
+	if resolved := resolveDeepestPath(clean); resolved != clean {
 		return []string{clean, resolved}
 	}
 	return []string{clean}
 }
 
-// targetInsideCcp reports whether target resolves strictly inside paths.CcpDir
-// after evaluating symlinks. A symlink inside ~/.ccp that escapes to /etc or
-// target == paths.CcpDir itself is rejected.
 func targetInsideCcp(paths *config.Paths, target string) bool {
-	realCcp, errC := filepath.EvalSymlinks(paths.CcpDir)
-	realTarget, errT := filepath.EvalSymlinks(target)
-	if errC != nil || errT != nil {
-		return false
-	}
-	return isStrictlyUnderDir(realTarget, realCcp)
+	realCcp, err := filepath.EvalSymlinks(paths.CcpDir)
+	return err == nil && targetInsideCcpWithReal(realCcp, target)
 }
 
-// targetParentInsideCcp accepts targets inside ~/.ccp whose leaf may itself be
-// a symlink managed by stow/dotfiles (e.g. ~/.ccp/profiles/default/CLAUDE.md ->
-// ~/.dotfiles/...), as long as the target exists and its parent dir resolves
-// inside ~/.ccp. Used only for ccp-constructed manifest plans, never exec plugins.
-func targetParentInsideCcp(paths *config.Paths, target string) bool {
-	if targetInsideCcp(paths, target) {
-		return true
+func targetInsideCcpWithReal(realCcp, target string) bool {
+	if realCcp == "" {
+		return false
+	}
+	realTarget, err := filepath.EvalSymlinks(target)
+	return err == nil && isStrictlyUnderDir(realTarget, realCcp)
+}
+
+func targetParentInsideCcpWithReal(realCcp, target string) bool {
+	if realCcp == "" {
+		return false
 	}
 	if _, err := os.Stat(target); err != nil {
 		return false
 	}
-	realCcp, errC := filepath.EvalSymlinks(paths.CcpDir)
-	realParent, errP := filepath.EvalSymlinks(filepath.Dir(target))
-	return errC == nil && errP == nil && underDir(realParent, realCcp)
+	realParent, err := filepath.EvalSymlinks(filepath.Dir(target))
+	return err == nil && underDir(realParent, realCcp)
 }
 
-func isStrictlyUnderDir(path, base string) bool {
-	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(path))
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
-}
-
-// isProfileCcpLink reports whether linkPath is a symlink pointing into paths.ProfilesDir
-// (comparing both resolved target and resolved parent so dotfiles-managed leaf
-// symlinks inside profiles/ still match).
 func isProfileCcpLink(symMgr *symlink.Manager, linkPath string, paths *config.Paths) bool {
 	info, err := symMgr.Info(linkPath)
 	if err != nil || !info.Exists || !info.IsSymlink {
@@ -1369,37 +1141,31 @@ func isProfileCcpLink(symMgr *symlink.Manager, linkPath string, paths *config.Pa
 	if !filepath.IsAbs(raw) {
 		raw = filepath.Join(resolveDeepestPath(filepath.Dir(linkPath)), raw)
 	}
-	target := resolveDeepestPath(raw)
-	resolvedParentTarget := filepath.Join(resolveDeepestPath(filepath.Dir(raw)), filepath.Base(raw))
 	realProfiles := resolveDeepestPath(paths.ProfilesDir)
-	return isStrictlyUnderDir(target, realProfiles) || isStrictlyUnderDir(resolvedParentTarget, realProfiles)
+	return isStrictlyUnderDir(resolveDeepestPath(raw), realProfiles) ||
+		isStrictlyUnderDir(filepath.Join(resolveDeepestPath(filepath.Dir(raw)), filepath.Base(raw)), realProfiles)
 }
 
-// parentDirProblem walks every intermediate parent directory of rel under root
-// and returns a non-empty reason if any ancestor is a symlink or non-directory.
-func parentDirProblem(root, rel string) string {
-	dir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel)))
-	if dir == "." || dir == "" {
-		return ""
+func harnessSyncPlugin(paths *config.Paths, id string, p *Profile, builtin bool) (HarnessResult, error) {
+	var (
+		plugin HarnessPlugin
+		err    error
+	)
+	if builtin {
+		plugin, _, err = FindBuiltinHarness(paths, id)
+	} else {
+		plugin, err = FindHarness(paths, id)
 	}
-	parts := strings.Split(dir, "/")
-	cur := root
-	acc := ""
-	for _, part := range parts {
-		cur = filepath.Join(cur, part)
-		if acc == "" {
-			acc = part
-		} else {
-			acc += "/" + part
-		}
-		if problem := agyDirProblem(cur, acc); problem != "" {
-			return problem
-		}
+	if err != nil {
+		return HarnessResult{}, err
 	}
-	return ""
+	plan, err := HarnessBuildPlan(paths, plugin, p)
+	if err != nil {
+		return HarnessResult{}, err
+	}
+	return applyHarnessPlan(paths, id, p, plan)
 }
 
-// HarnessCheck validates plugin id against profile p without touching disk.
 func HarnessCheck(paths *config.Paths, id string, p *Profile) (HarnessPlan, error) {
 	if plugin, _, err := FindBuiltinHarness(paths, id); err == nil {
 		return HarnessBuildPlan(paths, plugin, p)
@@ -1411,45 +1177,25 @@ func HarnessCheck(paths *config.Paths, id string, p *Profile) (HarnessPlan, erro
 	return HarnessBuildPlan(paths, plugin, p)
 }
 
-// HarnessSync runs custom plugin id for profile p and applies its plan safely.
 func HarnessSync(paths *config.Paths, id string, p *Profile) (HarnessResult, error) {
-	plugin, err := FindHarness(paths, id)
-	if err != nil {
-		return HarnessResult{}, err
-	}
-	plan, err := HarnessBuildPlan(paths, plugin, p)
-	if err != nil {
-		return HarnessResult{}, err
-	}
-	return applyHarnessPlan(paths, id, p, plan)
+	return harnessSyncPlugin(paths, id, p, false)
 }
 
-// HarnessSyncBuiltin runs embedded built-in manifest id for profile p.
 func HarnessSyncBuiltin(paths *config.Paths, id string, p *Profile) (HarnessResult, error) {
-	plugin, _, err := FindBuiltinHarness(paths, id)
-	if err != nil {
-		return HarnessResult{}, err
-	}
-	plan, err := HarnessBuildPlan(paths, plugin, p)
-	if err != nil {
-		return HarnessResult{}, err
-	}
-	return applyHarnessPlan(paths, id, p, plan)
+	return harnessSyncPlugin(paths, id, p, true)
 }
 
 func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPlan) (result HarnessResult, retErr error) {
 	result = HarnessResult{
 		Root:    plan.Root,
-		Skipped: append([]string(nil), plan.Skipped...),
-		Notes:   append([]string(nil), plan.Notes...),
+		Skipped: slices.Clone(plan.Skipped),
+		Notes:   slices.Clone(plan.Notes),
 	}
-
 	statePath := harnessStatePath(paths, id)
 	st, err := loadHarnessState(paths, statePath)
 	if err != nil {
 		return result, err
 	}
-
 	dirty := false
 	defer func() {
 		if dirty {
@@ -1458,11 +1204,6 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 			}
 		}
 	}()
-
-	// If the harness root changed since the previous sync, retire old copies
-	// and links from the old root first so nothing is stranded there. If any
-	// entries in the old root were frozen (symlinked parent), abort the root
-	// change rather than leaking old-root entries into the new root.
 	oldRoot := st.Root
 	if oldRoot != "" && !SamePath(oldRoot, plan.Root) {
 		oldRes, err := cleanHarnessRoot(paths, oldRoot, st)
@@ -1477,14 +1218,8 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 			return result, fmt.Errorf("cannot move harness %q from %s to %s: refused entries remain in %s (resolve symlinked directories first)", id, oldRoot, plan.Root, oldRoot)
 		}
 	}
-	st.Root = plan.Root
-	st.Profile = p.Name
-	dirty = true
+	st.Root, st.Profile, dirty = plan.Root, p.Name, true
 
-	// 1. Prune stale ccp-owned links FIRST (checking each stale link's own
-	// parent dirs) so switching from a directory link ("skills") to child paths
-	// ("skills/alpha") or from link -> copy removes the old symlink before
-	// parentDirProblem evaluates the new plan.
 	symMgr := symlink.New()
 	seenNotes := map[string]bool{}
 	addNote := func(note string) {
@@ -1507,8 +1242,7 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 		linkPath := filepath.Join(plan.Root, filepath.FromSlash(rel))
 		if _, _, ok := resolveCcpLink(symMgr, linkPath, paths.CcpDir); ok {
 			if err := os.Remove(linkPath); err != nil && !os.IsNotExist(err) {
-				st.Links = append(keptLinks, st.Links[i:]...)
-				dirty = true
+				st.Links, dirty = append(keptLinks, st.Links[i:]...), true
 				return result, err
 			}
 			if _, upgrading := plan.Copies[rel]; !upgrading && plan.StyleFile != rel {
@@ -1519,7 +1253,6 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 	}
 	st.Links = keptLinks
 
-	// Check every parent directory component of the new plan and remaining state.
 	refusedProblems := map[string]string{}
 	checkRel := func(rel string) {
 		if problem := parentDirProblem(plan.Root, rel); problem != "" {
@@ -1527,14 +1260,10 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 			addNote(problem)
 		}
 	}
-	for rel := range plan.Copies {
-		checkRel(rel)
-	}
-	for rel := range plan.Links {
-		checkRel(rel)
-	}
-	for rel := range st.Files {
-		checkRel(rel)
+	for _, m := range []map[string]string{plan.Copies, plan.Links, st.Files} {
+		for rel := range m {
+			checkRel(rel)
+		}
 	}
 	for _, rel := range st.Links {
 		checkRel(rel)
@@ -1548,31 +1277,20 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 	}
 	frozen := func(rel string) bool { return refusedProblems[rel] != "" || keepCopies[rel] }
 
-	// 2. Retire any old output-style carrier no longer at plan.StyleFile BEFORE
-	// syncCopies/ompReplaceLink so moving a path from style_file -> copy/link
-	// does not hit Occupied. Check symlinked parents against both oldRoot and
-	// plan.Root. If plan.StyleFile is frozen, keep its path so we never delete
-	// through the symlink.
-	group := harnessCarrierGroup(id)
-	keepStylePath := ""
+	group, keepStylePath := harnessCarrierGroup(id), ""
 	if plan.StyleFile != "" {
 		keepStylePath = filepath.Join(plan.Root, filepath.FromSlash(plan.StyleFile))
 	}
 	if err := retireOtherHarnessStyleCarriers(paths, group, []string{oldRoot, plan.Root}, keepStylePath, &result); err != nil {
 		return result, err
 	}
-
-	// 3. Apply copies via shared hash-ledger syncCopies. Replace an existing
-	// symlink at a planned copy path ONLY when it points into paths.ProfilesDir
-	// (e.g. upgrading pi's AGENTS.md -> profile CLAUDE.md symlink to a merged file).
 	for _, rel := range sortedKeys(plan.Copies) {
-		if frozen(rel) {
-			continue
-		}
-		copyPath := filepath.Join(plan.Root, filepath.FromSlash(rel))
-		if isProfileCcpLink(symMgr, copyPath, paths) {
-			if err := os.Remove(copyPath); err != nil {
-				return result, err
+		if !frozen(rel) {
+			copyPath := filepath.Join(plan.Root, filepath.FromSlash(rel))
+			if isProfileCcpLink(symMgr, copyPath, paths) {
+				if err := os.Remove(copyPath); err != nil {
+					return result, err
+				}
 			}
 		}
 	}
@@ -1580,21 +1298,11 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 	for rel, content := range plan.Copies {
 		desiredCopies[rel] = []byte(content)
 	}
-	cs := &copyState{Files: st.Files}
-	copies, err := syncCopies(plan.Root, cs, desiredCopies, frozen)
-	st.Files = cs.Files
-	dirty = true
-	result.Written = append(result.Written, copies.Written...)
-	result.Removed = append(result.Removed, copies.Removed...)
-	result.Edited = append(result.Edited, copies.Edited...)
-	result.Occupied = append(result.Occupied, copies.Occupied...)
-	if err != nil {
+	if err := applyCopySync(plan.Root, st, desiredCopies, frozen, &result); err != nil {
 		return result, err
 	}
+	dirty = true
 
-	// 4. Create/update desired links. Seed nextLinks with all still-tracked
-	// links (both frozen and already-wanted) so an error on one link never drops
-	// existing links from state.
 	nextLinks := map[string]bool{}
 	for _, rel := range st.Links {
 		nextLinks[rel] = true
@@ -1603,14 +1311,12 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 		if frozen(rel) {
 			continue
 		}
-		target := plan.Links[rel]
-		linkPath := filepath.Join(plan.Root, filepath.FromSlash(rel))
-		linked, err := ompReplaceLink(symMgr, linkPath, target, paths.CcpDir)
+		linked, err := ompReplaceLink(symMgr, filepath.Join(plan.Root, filepath.FromSlash(rel)), plan.Links[rel], paths.CcpDir)
 		switch {
 		case errors.Is(err, errOmpPathOccupied):
 			result.Occupied = append(result.Occupied, rel)
 		case err != nil:
-			st.Links = mapKeysSorted(nextLinks)
+			st.Links = sortedKeys(nextLinks)
 			return result, fmt.Errorf("link %s: %w", rel, err)
 		default:
 			nextLinks[rel] = true
@@ -1619,9 +1325,7 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 			}
 		}
 	}
-	st.Links = mapKeysSorted(nextLinks)
-
-	// 5. Sync active output-style carrier when configured and parent dir is safe.
+	st.Links = sortedKeys(nextLinks)
 	if plan.StyleFile != "" && !frozen(plan.StyleFile) {
 		lines, _, err := syncStyleCarriers(paths, p, group, keepStylePath)
 		result.Style = lines
@@ -1629,17 +1333,7 @@ func applyHarnessPlan(paths *config.Paths, id string, p *Profile, plan HarnessPl
 			return result, err
 		}
 	}
-
 	return result, nil
-}
-
-func mapKeysSorted(m map[string]bool) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }
 
 func retireOtherHarnessStyleCarriers(paths *config.Paths, group string, roots []string, keepPath string, result *HarnessResult) error {
@@ -1664,10 +1358,20 @@ func retireOtherHarnessStyleCarriers(paths *config.Paths, group string, roots []
 	return err
 }
 
+func applyCopySync(root string, st *harnessState, desired map[string][]byte, frozen func(string) bool, res *HarnessResult) error {
+	cs := &copyState{Files: st.Files}
+	copies, err := syncCopies(root, cs, desired, frozen)
+	st.Files = cs.Files
+	res.Written = append(res.Written, copies.Written...)
+	res.Removed = append(res.Removed, copies.Removed...)
+	res.Edited = append(res.Edited, copies.Edited...)
+	res.Occupied = append(res.Occupied, copies.Occupied...)
+	return err
+}
+
 func cleanHarnessRoot(paths *config.Paths, root string, st *harnessState) (HarnessResult, error) {
 	var res HarnessResult
-	refused := map[string]bool{}
-	seenNotes := map[string]bool{}
+	refused, seenNotes := map[string]bool{}, map[string]bool{}
 	checkRel := func(rel string) {
 		if problem := parentDirProblem(root, rel); problem != "" {
 			refused[rel] = true
@@ -1684,16 +1388,9 @@ func cleanHarnessRoot(paths *config.Paths, root string, st *harnessState) (Harne
 		checkRel(rel)
 	}
 	frozen := func(rel string) bool { return refused[rel] }
-
-	cs := &copyState{Files: st.Files}
-	copies, err := syncCopies(root, cs, nil, frozen)
-	st.Files = cs.Files
-	res.Removed = append(res.Removed, copies.Removed...)
-	res.Edited = append(res.Edited, copies.Edited...)
-	if err != nil {
+	if err := applyCopySync(root, st, nil, frozen, &res); err != nil {
 		return res, err
 	}
-
 	symMgr := symlink.New()
 	var remaining []string
 	for i, rel := range st.Links {
@@ -1714,8 +1411,6 @@ func cleanHarnessRoot(paths *config.Paths, root string, st *harnessState) (Harne
 	return res, nil
 }
 
-// HarnessRemove removes ccp-owned copies, links, style carriers and state for
-// custom harness id (opting it out without deleting the plugin file itself).
 func HarnessRemove(paths *config.Paths, id string) (HarnessResult, error) {
 	if err := ValidateHarnessID(id); err != nil {
 		return HarnessResult{}, err
@@ -1741,8 +1436,6 @@ func harnessRemoveByID(paths *config.Paths, id string) (HarnessResult, error) {
 			return result, err
 		}
 	}
-
-	// Remove or forget any output-style carriers belonging to this harness.
 	roots := []string{st.Root}
 	if st.Root == "" && id == "pi" {
 		if piDir := PiAgentDir(); piDir != "" {
@@ -1753,85 +1446,72 @@ func harnessRemoveByID(paths *config.Paths, id string) (HarnessResult, error) {
 		_ = saveHarnessState(statePath, st)
 		return result, err
 	}
-
-	// Keep state if refused entries remain so a later remove or reset still tracks them.
 	if len(st.Files) > 0 || len(st.Links) > 0 {
 		if err := saveHarnessState(statePath, st); err != nil {
 			return result, err
 		}
 		return result, fmt.Errorf("harness %q still has refused entries under %s; resolve symlinked directories and rerun remove", id, st.Root)
 	}
-
 	if err := os.Remove(statePath); err != nil && !os.IsNotExist(err) {
 		return result, err
 	}
 	return result, nil
 }
 
-// HarnessFollowResult is the outcome of following the active profile for one
-// opted-in custom harness.
 type HarnessFollowResult struct {
 	ID     string
 	Result HarnessResult
 	Err    error
 }
 
-// HarnessFollowAll re-syncs every opted-in custom harness for profile p.
 func HarnessFollowAll(paths *config.Paths, p *Profile) []HarnessFollowResult {
 	return HarnessFollowExcept(paths, p, nil)
 }
 
-// HarnessFollowExcept re-syncs opted-in custom harnesses for profile p,
-// skipping any harness ID in skip.
-func HarnessFollowExcept(paths *config.Paths, p *Profile, skip []string) []HarnessFollowResult {
+func harnessStateIDs(paths *config.Paths, includePi bool) []string {
 	entries, err := os.ReadDir(paths.HarnessStateDir())
 	if err != nil {
 		return nil
 	}
-	var out []HarnessFollowResult
+	var ids []string
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
 		id := strings.TrimSuffix(e.Name(), ".json")
-		if ValidateHarnessID(id) != nil || slices.Contains(skip, id) {
+		if !(includePi && id == "pi") && ValidateHarnessID(id) != nil {
 			continue
 		}
-		res, err := HarnessSync(paths, id, p)
-		out = append(out, HarnessFollowResult{ID: id, Result: res, Err: err})
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func forEachHarnessState(paths *config.Paths, includePi bool, fn func(id string, st *harnessState)) {
+	for _, id := range harnessStateIDs(paths, includePi) {
+		if st, err := loadHarnessState(paths, harnessStatePath(paths, id)); err == nil && st.Root != "" {
+			fn(id, st)
+		}
+	}
+}
+
+func HarnessFollowExcept(paths *config.Paths, p *Profile, skip []string) []HarnessFollowResult {
+	var out []HarnessFollowResult
+	for _, id := range harnessStateIDs(paths, false) {
+		if !slices.Contains(skip, id) {
+			res, err := HarnessSync(paths, id, p)
+			out = append(out, HarnessFollowResult{ID: id, Result: res, Err: err})
+		}
 	}
 	return out
 }
 
-// HarnessLink records a ccp-owned symlink and its readlink target captured
-// before 'ccp reset' deletes ~/.ccp, so reset can verify the link has not
-// changed (TOCTOU) before removing it.
-type HarnessLink struct {
-	Path   string
-	Target string
-}
+type HarnessLink struct{ Path, Target string }
 
-// HarnessManagedLinks returns every ccp-owned symlink across all opted-in
-// custom harnesses and built-in harnesses using harness state (for 'ccp reset').
 func HarnessManagedLinks(paths *config.Paths) map[string][]HarnessLink {
-	entries, err := os.ReadDir(paths.HarnessStateDir())
-	if err != nil {
-		return nil
-	}
 	symMgr := symlink.New()
 	out := map[string][]HarnessLink{}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		id := strings.TrimSuffix(e.Name(), ".json")
-		if id != "pi" && ValidateHarnessID(id) != nil {
-			continue
-		}
-		st, err := loadHarnessState(paths, filepath.Join(paths.HarnessStateDir(), e.Name()))
-		if err != nil || st.Root == "" {
-			continue
-		}
+	forEachHarnessState(paths, true, func(_ string, st *harnessState) {
 		for _, rel := range st.Links {
 			if parentDirProblem(st.Root, rel) != "" {
 				continue
@@ -1843,12 +1523,10 @@ func HarnessManagedLinks(paths *config.Paths) map[string][]HarnessLink {
 				}
 			}
 		}
-	}
+	})
 	return out
 }
 
-// HarnessLinkUnchanged reports whether linkPath is still a symlink with the
-// exact target recorded earlier (works after ~/.ccp has been deleted).
 func HarnessLinkUnchanged(link HarnessLink) bool {
 	info, err := os.Lstat(link.Path)
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -1870,81 +1548,38 @@ func piManagedLinkSet(paths *config.Paths) map[string]bool {
 	}
 	out := make(map[string]bool, len(st.Links))
 	for _, rel := range st.Links {
-		if parentDirProblem(st.Root, rel) != "" {
-			continue
+		if parentDirProblem(st.Root, rel) == "" {
+			out[canonicalLinkPath(filepath.Join(st.Root, filepath.FromSlash(rel)))] = true
 		}
-		out[canonicalLinkPath(filepath.Join(st.Root, filepath.FromSlash(rel)))] = true
 	}
 	return out
 }
 
-// HarnessCopy records a ccp-generated file under a harness root and its
-// recorded SHA-256 hash before 'ccp reset' deletes ~/.ccp.
 type HarnessCopy struct {
 	Path string
 	hash string
 }
 
-// HarnessManagedCopies returns every ccp-generated copy tracked in harness
-// state files across opted-in built-in and custom harnesses (for 'ccp reset').
 func HarnessManagedCopies(paths *config.Paths) map[string][]HarnessCopy {
-	entries, err := os.ReadDir(paths.HarnessStateDir())
-	if err != nil {
-		return nil
-	}
 	out := map[string][]HarnessCopy{}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		id := strings.TrimSuffix(e.Name(), ".json")
-		if id != "pi" && ValidateHarnessID(id) != nil {
-			continue
-		}
-		st, err := loadHarnessState(paths, filepath.Join(paths.HarnessStateDir(), e.Name()))
-		if err != nil || st.Root == "" {
-			continue
-		}
+	forEachHarnessState(paths, true, func(_ string, st *harnessState) {
 		for _, rel := range sortedKeys(st.Files) {
 			if parentDirProblem(st.Root, rel) != "" {
 				continue
 			}
 			copyPath := filepath.Join(st.Root, filepath.FromSlash(rel))
-			info, err := os.Lstat(copyPath)
-			if err != nil || !info.Mode().IsRegular() {
-				continue
+			if info, err := os.Lstat(copyPath); err == nil && info.Mode().IsRegular() {
+				out[st.Root] = append(out[st.Root], HarnessCopy{Path: copyPath, hash: st.Files[rel]})
 			}
-			out[st.Root] = append(out[st.Root], HarnessCopy{Path: copyPath, hash: st.Files[rel]})
 		}
-	}
+	})
 	return out
 }
 
-// RemoveHarnessCopies deletes tracked harness copies that still match their
-// recorded hash and preserves files that were modified since ccp wrote them.
 func RemoveHarnessCopies(copies []HarnessCopy) (removed, kept []string) {
-	for _, c := range copies {
-		info, err := os.Lstat(c.Path)
-		switch {
-		case os.IsNotExist(err):
-			continue
-		case err != nil || !info.Mode().IsRegular():
-			kept = append(kept, c.Path)
-			continue
-		}
-		data, err := os.ReadFile(c.Path)
-		switch {
-		case os.IsNotExist(err):
-			continue
-		case err != nil || hashOf(data) != c.hash:
-			kept = append(kept, c.Path)
-		case os.Remove(c.Path) == nil:
-			removed = append(removed, c.Path)
-		default:
-			kept = append(kept, c.Path)
-		}
+	files := make([]hashedFile, len(copies))
+	for i, c := range copies {
+		files[i] = hashedFile{path: c.Path, hash: c.hash}
 	}
-	sort.Strings(removed)
-	sort.Strings(kept)
-	return removed, kept
+	return removeHashedFiles(files)
 }

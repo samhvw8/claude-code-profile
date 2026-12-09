@@ -31,63 +31,49 @@ func init() {
 	rootCmd.AddCommand(whichCmd)
 }
 
-func runWhich(cmd *cobra.Command, args []string) error {
+func runWhich(_ *cobra.Command, _ []string) error {
 	paths, err := config.ResolvePaths()
 	if err != nil {
 		return err
 	}
-
-	// Check CLAUDE_CONFIG_DIR first
-	envDir := os.Getenv("CLAUDE_CONFIG_DIR")
-	if envDir != "" {
+	if envDir := os.Getenv("CLAUDE_CONFIG_DIR"); envDir != "" {
 		if whichPathFlag {
 			fmt.Println(envDir)
-		} else {
-			profileName, account := profile.ConfigDirProfile(paths, envDir)
-			switch {
-			case account == "":
-				fmt.Printf("%s (from CLAUDE_CONFIG_DIR)\n", profileName)
-			case profileName == "":
-				fmt.Printf("unknown (account %s, not linked to a profile, from CLAUDE_CONFIG_DIR)\n", account)
-			default:
-				fmt.Printf("%s (account %s, from CLAUDE_CONFIG_DIR)\n", profileName, account)
-			}
-		}
-		return nil
-	}
-
-	// Check if ccp is initialized
-	if !paths.IsInitialized() {
-		if whichPathFlag {
-			// Return empty for scripts
 			return nil
 		}
-		fmt.Println("ccp not initialized")
+		profileName, account := profile.ConfigDirProfile(paths, envDir)
+		switch {
+		case account == "":
+			fmt.Printf("%s (from CLAUDE_CONFIG_DIR)\n", profileName)
+		case profileName == "":
+			fmt.Printf("unknown (account %s, not linked to a profile, from CLAUDE_CONFIG_DIR)\n", account)
+		default:
+			fmt.Printf("%s (account %s, from CLAUDE_CONFIG_DIR)\n", profileName, account)
+		}
 		return nil
 	}
-
-	// Check symlink
+	if !paths.IsInitialized() {
+		if !whichPathFlag {
+			fmt.Println("ccp not initialized")
+		}
+		return nil
+	}
 	if !paths.ClaudeDirIsSymlink() {
 		if whichPathFlag {
-			// Return ~/.claude as fallback
 			fmt.Println(paths.ClaudeDir)
 		} else {
 			fmt.Println("none (not using ccp profiles)")
 		}
 		return nil
 	}
-
 	target, err := os.Readlink(paths.ClaudeDir)
 	if err != nil {
 		return fmt.Errorf("failed to read symlink: %w", err)
 	}
-
 	if whichPathFlag {
 		fmt.Println(target)
 	} else {
-		profileName := filepath.Base(target)
-		fmt.Println(profileName)
+		fmt.Println(filepath.Base(target))
 	}
-
 	return nil
 }

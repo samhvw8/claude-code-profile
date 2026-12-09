@@ -45,13 +45,9 @@ func runBootstrap(cmd *cobra.Command, args []string) error {
 }
 
 func runBootstrapPull() error {
-	paths, err := config.ResolvePaths()
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
-	}
-
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
 	}
 
 	// Step 1: source sync
@@ -117,14 +113,9 @@ func runBootstrapPush() error {
 	if _, err := exec.LookPath("chezmoi"); err != nil {
 		return fmt.Errorf("--push adds files to chezmoi, which is not in PATH; if ~/.ccp is linked from another dotfiles repo, commit the changes there instead")
 	}
-
-	paths, err := config.ResolvePaths()
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
-	}
-
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
 	}
 
 	// Build set of source-installed items ("skills/name", "agents/name.md")

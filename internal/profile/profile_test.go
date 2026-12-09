@@ -1419,3 +1419,62 @@ func TestManifest_RemoveHookConfig(t *testing.T) {
 		t.Error("RemoveHookConfig(nonexistent) = true, want false")
 	}
 }
+
+func TestProfileNameValidation_BlocksTraversalAndInvalidNames(t *testing.T) {
+	tmp := t.TempDir()
+	paths := &config.Paths{
+		CcpDir:      tmp,
+		HubDir:      filepath.Join(tmp, "hub"),
+		ProfilesDir: filepath.Join(tmp, "profiles"),
+		SharedDir:   filepath.Join(tmp, "shared"),
+		ClaudeDir:   filepath.Join(tmp, "claude"),
+	}
+	for _, d := range []string{paths.HubDir, paths.ProfilesDir, paths.SharedDir, paths.ClaudeDir} {
+		if err := os.MkdirAll(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hubSentinel := filepath.Join(paths.HubDir, "sentinel.txt")
+	if err := os.WriteFile(hubSentinel, []byte("keep"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := NewManager(paths)
+
+	for _, valid := range []string{"default", "dev", "beta-1", "gamma_2", "work.v2"} {
+		if err := ValidateProfileName(valid); err != nil {
+			t.Errorf("ValidateProfileName(%q) = %v, want nil", valid, err)
+		}
+	}
+
+	invalid := []string{
+		"", "shared", ".", "..", ".hidden", "../escape", "../../etc",
+		"a/b", `dir\sub`, "has space", "bad:name", "semi;colon", "x/../y",
+	}
+	for _, bad := range invalid {
+		if err := ValidateProfileName(bad); err == nil {
+			t.Errorf("ValidateProfileName(%q) = nil, want error", bad)
+		}
+		if _, err := mgr.Create(bad, NewManifest(bad, "")); err == nil {
+			t.Errorf("mgr.Create(%q) = nil, want error", bad)
+		}
+		if mgr.Exists(bad) {
+			t.Errorf("mgr.Exists(%q) = true, want false", bad)
+		}
+		if p, err := mgr.Get(bad); err != nil || p != nil {
+			t.Errorf("mgr.Get(%q) = (%v, %v), want (nil, nil)", bad, p, err)
+		}
+		if err := mgr.Delete(bad); err == nil {
+			t.Errorf("mgr.Delete(%q) = nil, want error", bad)
+		}
+	}
+
+	if err := mgr.Delete("../hub"); err == nil {
+		t.Error("mgr.Delete(\"../hub\") succeeded, want error")
+	}
+	if _, err := os.Stat(hubSentinel); err != nil {
+		t.Errorf("hub sentinel removed by traversal Delete: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "escape")); !os.IsNotExist(err) {
+		t.Errorf("unexpected escape directory created outside profiles/: err=%v", err)
+	}
+}

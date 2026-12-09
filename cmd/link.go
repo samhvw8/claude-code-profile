@@ -9,7 +9,6 @@ import (
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/picker"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
 
@@ -37,29 +36,42 @@ Examples:
 	RunE:              runLink,
 }
 
-func init() {
-	rootCmd.AddCommand(linkCmd)
+var unlinkCmd = &cobra.Command{
+	Use:     "unlink <profile> <path>",
+	Aliases: []string{"ul"},
+	Short:   "Remove a hub item from a profile",
+	Long: `Remove a hub item from a profile by deleting its symlink.
+
+The path should be in format: type/name
+Examples:
+  ccp unlink quickfix skills/debugging-core
+  ccp unlink dev-fullstack hooks/pre-commit-lint`,
+	Args:              cobra.ExactArgs(2),
+	ValidArgsFunction: completeLinkArgs,
+	RunE:              runUnlink,
 }
 
-func runLink(cmd *cobra.Command, args []string) error {
-	paths, err := config.ResolvePaths()
+func init() {
+	rootCmd.AddCommand(linkCmd, unlinkCmd)
+}
+
+func parseLinkItemPath(itemPath string) (config.HubItemType, string, error) {
+	itemType, itemName, ok := strings.Cut(itemPath, "/")
+	if !ok {
+		return "", "", fmt.Errorf("invalid path format: %s (expected type/name)", itemPath)
+	}
+	return config.HubItemType(itemType), itemName, nil
+}
+
+func runLink(_ *cobra.Command, args []string) error {
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
 	}
-
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
-	}
-
 	mgr := profile.NewManager(paths)
-
-	// Determine profile and mode
-	var profileName string
-	var itemPath string
-
+	var profileName, itemPath string
 	switch len(args) {
 	case 0:
-		// No args: use active profile, interactive mode
 		active, err := mgr.GetActive()
 		if err != nil {
 			return fmt.Errorf("failed to get active profile: %w", err)
@@ -69,15 +81,11 @@ func runLink(cmd *cobra.Command, args []string) error {
 		}
 		profileName = active.Name
 	case 1:
-		// One arg: profile name, interactive mode
 		profileName = args[0]
 	case 2:
-		// Two args: profile and path, direct mode
-		profileName = args[0]
-		itemPath = args[1]
+		profileName, itemPath = args[0], args[1]
 	}
 
-	// Verify profile exists
 	p, err := mgr.Get(profileName)
 	if err != nil {
 		return fmt.Errorf("failed to get profile: %w", err)
@@ -85,29 +93,22 @@ func runLink(cmd *cobra.Command, args []string) error {
 	if p == nil {
 		return fmt.Errorf("profile not found: %s", profileName)
 	}
-
-	// Interactive mode
 	if itemPath == "" {
 		return runInteractiveLink(paths, p)
 	}
 
-	// Direct mode: parse and link specific item
-	parts := strings.SplitN(itemPath, "/", 2)
-	if len(parts) != 2 {
-		return fmt.Errorf("invalid path format: %s (expected type/name)", itemPath)
+	itemType, itemName, err := parseLinkItemPath(itemPath)
+	if err != nil {
+		return err
 	}
-
-	itemType := config.HubItemType(parts[0])
-	itemName := parts[1]
-
-	// Bundles link atomically (expand to per-member symlinks). Handle before the
-	// leaf-type validation below, since "bundles" is not a leaf type.
+	if itemType != config.HubBundles && !slices.Contains(config.AllHubItemTypes(), itemType) {
+		return fmt.Errorf("invalid item type: %s (valid: skills, agents, hooks, rules, commands)", itemType)
+	}
+	h, err := hub.NewScanner().Scan(paths.HubDir)
+	if err != nil {
+		return fmt.Errorf("failed to scan hub: %w", err)
+	}
 	if itemType == config.HubBundles {
-		scanner := hub.NewScanner()
-		h, err := scanner.Scan(paths.HubDir)
-		if err != nil {
-			return fmt.Errorf("failed to scan hub: %w", err)
-		}
 		if h.GetBundle(itemName) == nil {
 			return fmt.Errorf("bundle not found: %s", itemName)
 		}
@@ -118,30 +119,43 @@ func runLink(cmd *cobra.Command, args []string) error {
 		followHarnesses(paths, profileName)
 		return nil
 	}
-
-	// Validate item type
-	valid := slices.Contains(config.AllHubItemTypes(), itemType)
-	if !valid {
-		return fmt.Errorf("invalid item type: %s (valid: skills, agents, hooks, rules, commands)", parts[0])
-	}
-
-	// Verify hub item exists
-	scanner := hub.NewScanner()
-	h, err := scanner.Scan(paths.HubDir)
-	if err != nil {
-		return fmt.Errorf("failed to scan hub: %w", err)
-	}
-
 	if !h.HasItem(itemType, itemName) {
 		return fmt.Errorf("hub item not found: %s/%s", itemType, itemName)
 	}
-
-	// Link to profile
 	if err := mgr.LinkHubItem(profileName, itemType, itemName); err != nil {
 		return fmt.Errorf("failed to link: %w", err)
 	}
-
 	fmt.Printf("Linked %s/%s to profile %s\n", itemType, itemName, profileName)
+	followHarnesses(paths, profileName)
+	return nil
+}
+
+func runUnlink(_ *cobra.Command, args []string) error {
+	profileName := args[0]
+	itemType, itemName, err := parseLinkItemPath(args[1])
+	if err != nil {
+		return err
+	}
+	if itemType != config.HubBundles && !slices.Contains(config.AllHubItemTypes(), itemType) {
+		return fmt.Errorf("invalid item type: %s (valid: skills, agents, hooks, rules, commands)", itemType)
+	}
+	paths, err := requireInitPaths()
+	if err != nil {
+		return err
+	}
+	mgr := profile.NewManager(paths)
+	if itemType == config.HubBundles {
+		if err := mgr.UnlinkHubBundle(profileName, itemName); err != nil {
+			return fmt.Errorf("failed to unlink bundle: %w", err)
+		}
+		fmt.Printf("Unlinked bundle %s from profile %s\n", itemName, profileName)
+		followHarnesses(paths, profileName)
+		return nil
+	}
+	if err := mgr.UnlinkHubItem(profileName, itemType, itemName); err != nil {
+		return fmt.Errorf("failed to unlink: %w", err)
+	}
+	fmt.Printf("Unlinked %s/%s from profile %s\n", itemType, itemName, profileName)
 	followHarnesses(paths, profileName)
 	return nil
 }
@@ -154,50 +168,10 @@ func runInteractiveLink(paths *config.Paths, p *profile.Profile) error {
 		return fmt.Errorf("failed to scan hub: %w", err)
 	}
 
-	// Build tabs for the tabbed picker
-	var tabs []picker.Tab
-
-	for _, itemType := range config.AllHubItemTypes() {
-		items := h.GetItems(itemType)
-		if len(items) == 0 {
-			continue
-		}
-
-		var pickerItems []picker.Item
-		currentSelected := make(map[string]bool)
-		for _, name := range p.Manifest.GetHubItems(itemType) {
-			currentSelected[name] = true
-		}
-
-		for _, item := range items {
-			pickerItems = append(pickerItems, picker.Item{
-				ID:       item.Name,
-				Label:    item.Name,
-				Selected: currentSelected[item.Name],
-			})
-		}
-
-		tabs = append(tabs, picker.Tab{
-			Name:  string(itemType),
-			Items: pickerItems,
-		})
-	}
-
-	if len(tabs) == 0 {
-		fmt.Println("No hub items available to link")
-		return nil
-	}
-
-	fmt.Printf("Editing hub items for profile '%s'\n\n", p.Name)
-
-	// Run tabbed picker
-	selections, err := picker.RunTabbed(tabs)
-	if err != nil {
-		return fmt.Errorf("picker error: %w", err)
-	}
-	if selections == nil {
-		fmt.Println("Cancelled")
-		return nil
+	tabs := buildHubTabs(h, config.AllHubItemTypes(), p.Manifest, false)
+	selections, err := pickHubTabs(tabs, fmt.Sprintf("Editing hub items for profile '%s'\n\n", p.Name), "No hub items available to link")
+	if err != nil || selections == nil {
+		return err
 	}
 
 	// Apply selections to manifest

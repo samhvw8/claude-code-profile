@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "agy: hooks, commands and MCP servers travel in a plugin ccp owns"
-description: "ccp agy sync writes plugins/ccp/ in agy's config: the profile's Claude Code hooks, unchanged, run through 'ccp hook-adapt', its commands as skills, and the servers of its mcp.json that agy does not already have. Supersedes 'hooks and commands are not mirrored'."
+description: "ccp agy sync writes plugins/ccp/ for hooks, MCP servers, local commands and output-style, and plugins/<source>/ for source-installed commands so agy prefixes them as /<source>:<name>."
 tags: [decision, agy, integration, hooks]
 decided: 2026-11-29
 generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T15:00:00Z }
@@ -19,18 +19,23 @@ sources:
 
 # Decision
 
-`ccp agy sync` ports a profile's hooks, commands and MCP servers into agy through one plugin folder that ccp
-owns, `~/.gemini/config/plugins/ccp/`. This replaces the "hooks and commands are not mirrored" point
-of [agy: converted copies, skill links, GEMINI.md](/decisions/agy-copies-links-and-gemini-md.md); the
-rest of that decision stands. Requested by the user on 2026-11-29.
+`ccp agy sync` ports a profile's hooks, commands and MCP servers into agy through plugin folders that
+ccp owns under `~/.gemini/config/plugins/`. Hooks, MCP servers, local/unowned commands and the
+generated `output-style` skill go into `plugins/ccp/`; commands installed from a source go into
+per-source plugins `plugins/<source>/` so agy names them `/<source>:<name>` instead of `/ccp:<name>`.
+This replaces the "hooks and commands are not mirrored" point of
+[agy: converted copies, skill links, GEMINI.md](/decisions/agy-copies-links-and-gemini-md.md); the
+rest of that decision stands. Requested by the user on 2026-11-29 (per-source split added 2026-12-09).
 
-| File in `plugins/ccp/` | Content |
-|------------------------|---------|
-| `plugin.json` | Name `ccp`; agy loads a folder under `plugins/` with no install step[^agy-hook-probe] |
-| `claude-hooks.json` | The profile's hooks in Claude Code's own format, as `GenerateSettingsHooks` resolves them for `settings.json` |
-| `hooks.json` | One agy handler for each event the hooks need; each only starts `ccp hook-adapt agy <event> <claude-hooks.json>` |
-| `skills/<command>/SKILL.md` | One skill for each command; agy runs a skill when the user types `/<name>`[^agy-plugins-doc] |
-| `mcp_config.json` | The servers of the profile's `mcp.json` that agy does not already have, in agy's format, mode 0600 |
+| File in `plugins/<plugin>/` | Content |
+|-----------------------------|---------|
+| `ccp/plugin.json` | Name `ccp`; agy loads each folder under `plugins/` with no install step[^agy-hook-probe] |
+| `ccp/claude-hooks.json` | The profile's hooks in Claude Code's own format, as `GenerateSettingsHooks` resolves them for `settings.json` |
+| `ccp/hooks.json` | One agy handler for each event the hooks need; each only starts `ccp hook-adapt agy <event> <claude-hooks.json>` |
+| `ccp/skills/<command>/SKILL.md` | Local/unowned commands, `output-style`, and commands whose source plugin collides with a user plugin; invoked as `/ccp:<name>` |
+| `<source>/plugin.json` | Name `<source>` from the enclosing source manifest (`plugin.json` / `.claude-plugin/plugin.json`) or sanitized repo name |
+| `<source>/skills/<command>/SKILL.md` | Source-installed commands; agy prefixes them with the source plugin name (`/<source>:<name>`) |
+| `ccp/mcp_config.json` | The servers of the profile's `mcp.json` that agy does not already have, in agy's format, mode 0600 |
 
 # The shared form is Claude Code's hook contract
 
@@ -77,10 +82,17 @@ be translated.
   `CCP_HARNESS=agy`, so a hook can act differently or do nothing.
 - **A hook the user ported by hand is not ported twice.** When the user's own `hooks.json` names
   the script file a hook runs, that hook is left out and reported.
-- **Commands are plain skills.** Claude Code also lets the model run a command, so
-  `disable-model-invocation` is not set. Links relative to the command file become absolute,
-  because the skill lives elsewhere. A command with the name of a profile skill is reported and
-  not ported.
+- **Commands are plain skills split by source plugin.** Claude Code also lets the model run a
+  command, so `disable-model-invocation` is not set. Links relative to the command file become
+  absolute, because the skill lives elsewhere. A command with the name of a profile skill is
+  reported and not ported. Because agy exposes plugin skills as `/<plugin>:<name>` (seen in TUI
+  autocomplete), source-installed commands are grouped under `plugins/<source>/` (resolved from
+  `ccp.toml` `installed` entries or `sources/<id>/` symlinks, honoring an enclosing plugin
+  manifest's `name`) so users see `/diagram-design:import-mermaid` instead of `/ccp:import-mermaid`.
+  If a folder under `plugins/<source>/` already exists without any recorded ccp files in `agy.json`,
+  ccp leaves the user's plugin untouched, notes it, and falls back to `plugins/ccp/`. Per-session
+  renders (`render_agy.go`) skip all ccp-managed plugins recorded in `agy.json` when allowlisting
+  user plugins into the render directory.
 - **The adapter is named by a stable path.** A `ccp` on `PATH` that is the running binary is
   written by its `PATH` location (a version manager's `latest` link); otherwise the running
   binary's path.
@@ -117,8 +129,9 @@ object), and `run_command` sends `CommandLine`.
 
 # Known limits
 
-- Not tested: a multi-turn interactive session (only `-p` and `--conversation` runs), `/<command>`
-  typed in the TUI (in `-p` mode the slash is not expanded).
+- Not tested: a multi-turn interactive session (only `-p` and `--conversation` runs), running
+  `/<plugin>:<name>` end-to-end inside an interactive TUI turn (autocomplete shows `/<plugin>:<name>`;
+  in `-p` mode the slash is not expanded).
 - `PostToolUse` context arrives one model call later than in Claude Code.
 - A hook written for Claude Code only (one that reads the transcript, or states a Claude Code
   mode) runs in agy too. It must check `harness` itself.

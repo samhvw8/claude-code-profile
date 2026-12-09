@@ -45,14 +45,10 @@ func init() {
 	rootCmd.AddCommand(migrateCmd)
 }
 
-func runMigrate(cmd *cobra.Command, args []string) error {
-	paths, err := config.ResolvePaths()
+func runMigrate(cmd *cobra.Command, _ []string) error {
+	paths, err := requireInitPaths()
 	if err != nil {
 		return err
-	}
-
-	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized - run 'ccp init' first")
 	}
 
 	if migrateAccounts {

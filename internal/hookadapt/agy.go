@@ -1,7 +1,3 @@
-// Package hookadapt runs hooks written for Claude Code's hook contract under
-// another harness's hook events. Claude Code's contract is the shared form:
-// the hub's hooks are written against it, and an adapter translates the other
-// harness's payload into it and the hook's answer back.
 package hookadapt
 
 import (
@@ -13,15 +9,12 @@ import (
 	"github.com/samhvw8/claude-code-profile/internal/config"
 )
 
-// Result is what one hook command did.
 type Result struct {
 	ExitCode int
 	Stdout   string
 	Stderr   string
 }
 
-// agyTools maps agy's tool names to Claude Code's, with the argument keys a
-// Claude Code hook reads (Claude key -> agy key).
 var agyTools = map[string]struct {
 	claude string
 	args   map[string]string
@@ -39,7 +32,6 @@ var agyTools = map[string]struct {
 	"invoke_subagent":            {"Task", nil},
 }
 
-// claudeToAgyTools is the reverse of agyTools, for matchers.
 var claudeToAgyTools = func() map[string][]string {
 	out := map[string][]string{}
 	for agy, t := range agyTools {
@@ -52,13 +44,8 @@ var claudeToAgyTools = func() map[string][]string {
 	return out
 }()
 
-// AgyEvents are the agy events an adapter handler can be registered on.
 var AgyEvents = []string{"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"}
 
-// AgyInput turns the payload agy gives a hook into the stdin a Claude Code hook
-// expects. event is "" when the agy event has no Claude Code counterpart for
-// this payload: PreInvocation is UserPromptSubmit only on the first model call
-// of a user turn. subject is what a hook matcher is tested against.
 func AgyInput(agyEvent string, payload map[string]any) (event config.HookType, input map[string]any, subject string) {
 	cwd := str(payload["cwd"])
 	if cwd == "" {
@@ -67,9 +54,7 @@ func AgyInput(agyEvent string, payload map[string]any) (event config.HookType, i
 		}
 	}
 	input = map[string]any{
-		"session_id": str(payload["conversationId"]),
-		// A Claude Code hook that reads the transcript expects Claude Code's
-		// format; agy's differs, so its path travels under its own key.
+		"session_id":          str(payload["conversationId"]),
 		"transcript_path":     "",
 		"agy_transcript_path": str(payload["transcriptPath"]),
 		"cwd":                 cwd,
@@ -98,7 +83,6 @@ func AgyInput(agyEvent string, payload map[string]any) (event config.HookType, i
 		}
 	case "Stop":
 		event = config.HookStop
-		// agy counts the times it re-entered the loop after a Stop hook asked.
 		n, _ := payload["executionNum"].(float64)
 		input["stop_hook_active"] = n > 0
 	default:
@@ -108,8 +92,6 @@ func AgyInput(agyEvent string, payload map[string]any) (event config.HookType, i
 	return event, input, subject
 }
 
-// agyToolCall names an agy tool call the Claude Code way. agy's own arguments
-// are kept; the keys a Claude Code hook reads are added beside them.
 func agyToolCall(name string, args map[string]any) (string, map[string]any) {
 	input := map[string]any{}
 	for k, v := range args {
@@ -117,8 +99,6 @@ func agyToolCall(name string, args map[string]any) (string, map[string]any) {
 	}
 	if name == "call_mcp_tool" {
 		if server, tool := str(args["ServerName"]), str(args["ToolName"]); server != "" && tool != "" {
-			// Claude Code gives an MCP hook the tool's own arguments as tool_input;
-			// agy nests them under Arguments (verified on agy 1.5.20).
 			if inner, ok := args["Arguments"].(map[string]any); ok {
 				for k, v := range inner {
 					if _, taken := input[k]; !taken {
@@ -141,9 +121,6 @@ func agyToolCall(name string, args map[string]any) (string, map[string]any) {
 	return t.claude, input
 }
 
-// Matches reports whether a Claude Code hook matcher selects subject. An empty
-// matcher or "*" selects everything; otherwise the matcher is a regular
-// expression over the whole subject.
 func Matches(matcher, subject string) bool {
 	if matcher == "" || matcher == "*" {
 		return true
@@ -157,9 +134,6 @@ func Matches(matcher, subject string) bool {
 
 var plainNames = regexp.MustCompile(`^[A-Za-z_]+(\|[A-Za-z_]+)*$`)
 
-// AgyMatcher is the agy tool matcher that covers every given Claude Code
-// matcher, or "" (all tools) when one of them cannot be translated. The adapter
-// applies the exact Claude Code matchers itself; this one only saves starts.
 func AgyMatcher(matchers []string) string {
 	seen := map[string]bool{}
 	for _, m := range matchers {
@@ -184,12 +158,11 @@ func AgyMatcher(matchers []string) string {
 	return strings.Join(names, "|")
 }
 
-// answer is what one Claude Code hook result asks for.
 type answer struct {
-	context string // text for the model
+	context string
 	block   bool
 	reason  string
-	perm    string // PreToolUse: allow, deny or ask
+	perm    string
 }
 
 func parseResult(event config.HookType, r Result) answer {
@@ -204,7 +177,7 @@ func parseResult(event config.HookType, r Result) answer {
 		return answer{}
 	}
 	var out map[string]any
-	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+	if json.Unmarshal([]byte(stdout), &out) != nil {
 		if event == config.HookSessionStart || event == config.HookUserPromptSubmit {
 			return answer{context: stdout}
 		}
@@ -212,8 +185,7 @@ func parseResult(event config.HookType, r Result) answer {
 	}
 	var a answer
 	hso, _ := out["hookSpecificOutput"].(map[string]any)
-	a.context = str(hso["additionalContext"])
-	a.reason = str(out["reason"])
+	a.context, a.reason = str(hso["additionalContext"]), str(out["reason"])
 	switch str(out["decision"]) {
 	case "block":
 		if event == config.HookPostToolUse {
@@ -239,60 +211,46 @@ func parseResult(event config.HookType, r Result) answer {
 	return a
 }
 
-// AgyOutput turns the results of the Claude Code hooks that ran for one agy
-// event into the stdout agy expects. pending is context that earlier tool hooks
-// left for the model. stash is context this event could not hand to agy
-// itself: agy's tool events have no way to add context, so it waits for the
-// next PreInvocation.
 func AgyOutput(agyEvent string, event config.HookType, results []Result, pending string) (out map[string]any, stash string) {
 	var contexts, reasons []string
-	perm := ""
-	blocked := false
+	perm, blocked := "", false
 	rank := map[string]int{"": 0, "allow": 1, "ask": 2, "deny": 3}
 	for _, r := range results {
 		a := parseResult(event, r)
 		if a.context != "" {
 			contexts = append(contexts, a.context)
 		}
-		if a.block || a.perm == "deny" || a.perm == "ask" {
-			if a.reason != "" {
-				reasons = append(reasons, a.reason)
-			}
+		if (a.block || a.perm == "deny" || a.perm == "ask") && a.reason != "" {
+			reasons = append(reasons, a.reason)
 		}
 		blocked = blocked || a.block
 		if rank[a.perm] > rank[perm] {
 			perm = a.perm
 		}
 	}
-	reason := strings.Join(reasons, "\n")
-	context := strings.Join(contexts, "\n\n")
+	reason, context := strings.Join(reasons, "\n"), strings.Join(contexts, "\n\n")
 	out = map[string]any{}
-	inject := func(text string) {
-		if text == "" {
-			return
+	inject := func(key, inner, text string) {
+		if text != "" {
+			steps, _ := out["injectSteps"].([]any)
+			out["injectSteps"] = append(steps, map[string]any{key: map[string]any{inner: text}})
 		}
-		steps, _ := out["injectSteps"].([]any)
-		out["injectSteps"] = append(steps, map[string]any{"systemMessage": map[string]any{"systemMessage": text}})
 	}
 	switch agyEvent {
 	case "SessionStart":
-		inject(context)
+		inject("systemMessage", "systemMessage", context)
 	case "PreInvocation":
-		inject(pending)
-		inject(context)
+		inject("systemMessage", "systemMessage", pending)
+		inject("systemMessage", "systemMessage", context)
 		if blocked {
 			if reason == "" {
 				reason = "A hook blocked this prompt."
 			}
-			steps, _ := out["injectSteps"].([]any)
-			out["injectSteps"] = append(steps, map[string]any{"errorMessage": map[string]any{"userMessage": reason}})
+			inject("errorMessage", "userMessage", reason)
 			out["terminationBehavior"] = "terminate"
 		}
 	case "PreToolUse":
-		// Claude Code's "allow" skips the permission prompt; agy's word for
-		// that is auto_approve, and its "allow" leaves the default policy.
-		decision := map[string]string{"": "allow", "allow": "auto_approve", "ask": "ask", "deny": "deny"}[perm]
-		out["decision"] = decision
+		out["decision"] = map[string]string{"": "allow", "allow": "auto_approve", "ask": "ask", "deny": "deny"}[perm]
 		if reason != "" {
 			out["reason"] = reason
 		}
@@ -311,7 +269,4 @@ func AgyOutput(agyEvent string, event config.HookType, results []Result, pending
 	return out, stash
 }
 
-func str(v any) string {
-	s, _ := v.(string)
-	return s
-}
+func str(v any) string { s, _ := v.(string); return s }

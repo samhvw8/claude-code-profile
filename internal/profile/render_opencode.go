@@ -16,120 +16,61 @@ const harnessOpencode = "opencode"
 var opencodeAllowlistEntries = []string{"plugins", "tui.jsonc", "package.json"}
 
 var opencodeNonStandaloneSubcmds = map[string]bool{
-	"upgrade":   true,
-	"update":    true,
-	"uninstall": true,
-	"acp":       true,
-	"api":       true,
-	"debug":     true,
-	"auth":      true,
-	"mcp":       true,
-	"plugin":    true,
-	"models":    true,
-	"stats":     true,
-	"mini":      true,
-	"pair":      true,
-	"serve":     true,
-	"service":   true,
+	"upgrade": true, "update": true, "uninstall": true, "acp": true, "debug": true,
+	"mcp": true, "plugin": true, "pair": true, "serve": true, "service": true,
 }
 
 var opencodeValueFlags = map[string]bool{
-	"server":      true,
-	"session":     true,
-	"s":           true,
-	"prompt":      true,
-	"p":           true,
-	"completions": true,
-	"log-level":   true,
+	"server": true, "session": true, "s": true, "prompt": true,
+	"p": true, "completions": true, "log-level": true,
 }
 
-// RenderOpencodeSession renders an isolated OPENCODE_CONFIG_DIR for profile p
-// under ~/.ccp/state/render/opencode/<key>.
 func RenderOpencodeSession(paths *config.Paths, p *Profile, styleOverride string) (string, error) {
-	key, canonicalOverride, err := resolveRenderStyleKey(p, styleOverride)
-	if err != nil {
-		return "", err
-	}
-	return RenderOpencodeSessionAt(paths, p, canonicalOverride, paths.RenderDir(harnessOpencode, key))
+	return renderSession(harnessOpencode, paths, p, styleOverride, RenderOpencodeSessionAt)
 }
 
-// RenderOpencodeSessionAt renders an isolated OPENCODE_CONFIG_DIR into renderRoot.
 func RenderOpencodeSessionAt(paths *config.Paths, p *Profile, styleOverride, renderRoot string) (string, error) {
-	if abs, err := filepath.Abs(renderRoot); err == nil {
-		renderRoot = abs
-	}
-	unlock, err := lockRenderDir(renderRoot)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
-
-	if err := os.MkdirAll(renderRoot, 0700); err != nil {
-		return "", err
-	}
-
-	statePath := filepath.Join(renderRoot, ".ccp-state.json")
-	state, err := loadCopyState(statePath)
-	if err != nil {
-		return "", err
-	}
-
-	desired := opencodeDesiredCopies(p, nil)
-	hasRules := false
-	for _, rule := range profileRules(paths, p) {
-		data, err := os.ReadFile(rule.Path)
-		if err != nil || !ruleMatchesHarness(data, harnessOpencode) {
-			continue
+	return renderWithCache(harnessOpencode, paths, p, styleOverride, renderRoot, "AGENTS.md", []string{".ccp-state.json", "opencode.json"}, func(root string) error {
+		desired := opencodeDesiredCopies(p, nil)
+		hasRules := false
+		for _, rule := range profileRules(paths, p) {
+			if data, err := os.ReadFile(rule.Path); err == nil && ruleMatchesHarness(data, harnessOpencode) {
+				desired[string(config.HubRules)+"/"+rule.Name] = data
+				hasRules = true
+			}
 		}
-		rel := string(config.HubRules) + "/" + rule.Name
-		desired[rel] = data
-		hasRules = true
-	}
-
-	if _, err := syncCopies(renderRoot, state, desired, nil); err != nil {
-		return "", err
-	}
-	if err := saveCopyState(statePath, state); err != nil {
-		return "", err
-	}
-
-	claudeMdTarget := ""
-	claudeMdPath := filepath.Join(p.Path, "CLAUDE.md")
-	if _, err := os.Stat(claudeMdPath); err == nil {
-		claudeMdTarget = claudeMdPath
-	}
-	if err := ensureRenderSymlink(filepath.Join(renderRoot, "AGENTS.md"), claudeMdTarget, paths.CcpDir); err != nil {
-		return "", err
-	}
-
-	skills := ompDesiredLinks(paths, p.Manifest)[config.HubSkills]
-	if err := syncRenderSymlinks(filepath.Join(renderRoot, "skills"), skills, paths.CcpDir); err != nil {
-		return "", err
-	}
-
-	stylePath := filepath.Join(renderRoot, opencodeStyleFile)
-	if err := syncDirectStyleFile(stylePath, p, styleOverride); err != nil {
-		return "", err
-	}
-	_, styleErr := os.Stat(stylePath)
-	hasStyle := styleErr == nil
-
-	if globalDir := OpencodeConfigDir(); globalDir != "" {
-		if err := syncAllowlistLinks(globalDir, renderRoot, opencodeAllowlistEntries); err != nil {
-			return "", err
+		if err := syncRenderCopies(root, desired); err != nil {
+			return err
 		}
-	}
-
-	if err := writeOpencodeRenderConfig(renderRoot, OpencodeConfigDir(), hasRules, hasStyle); err != nil {
-		return "", err
-	}
-	return renderRoot, nil
+		claudeMdTarget := ""
+		if claudeMdPath := filepath.Join(p.Path, "CLAUDE.md"); fileStatExists(claudeMdPath) {
+			claudeMdTarget = claudeMdPath
+		}
+		if err := ensureRenderSymlink(filepath.Join(root, "AGENTS.md"), claudeMdTarget, paths.CcpDir); err != nil {
+			return err
+		}
+		skills := ompDesiredLinks(paths, p.Manifest)[config.HubSkills]
+		if err := syncRenderSymlinks(filepath.Join(root, "skills"), skills, paths.CcpDir); err != nil {
+			return err
+		}
+		stylePath := filepath.Join(root, opencodeStyleFile)
+		if err := syncDirectStyleFile(stylePath, p, styleOverride); err != nil {
+			return err
+		}
+		if globalDir := OpencodeConfigDir(); globalDir != "" {
+			if err := syncAllowlistLinks(globalDir, root, opencodeAllowlistEntries); err != nil {
+				return err
+			}
+		}
+		return writeOpencodeRenderConfig(root, OpencodeConfigDir(), hasRules, fileStatExists(stylePath))
+	})
 }
 
-// OpencodeSessionLaunch resolves CLI flags and environment variables for
-// running opencode on profile p, isolating via --standalone + OPENCODE_CONFIG_DIR
-// whenever a non-global profile, stale global sync, conflicting env, or style
-// override is present.
+func fileStatExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
 func OpencodeSessionLaunch(paths *config.Paths, p *Profile, styleOverride string, userArgs, baseEnv []string) (flags []string, env []string, usedRender string, err error) {
 	for _, v := range cliEqFlagValues(userArgs, "standalone") {
 		if strings.EqualFold(v, "false") || v == "0" {
@@ -147,9 +88,8 @@ func OpencodeSessionLaunch(paths *config.Paths, p *Profile, styleOverride string
 	if strings.TrimSpace(styleOverride) == "" &&
 		OpencodeSyncedProfile(paths) == p.Name &&
 		p.Name == profileActiveGlobalName(paths) &&
-		!conflictingCCD &&
-		!nestedRender &&
-		opencodeGlobalStyleCurrent(paths, p) {
+		!conflictingCCD && !nestedRender &&
+		globalCarrierCurrent(paths, p, carrierGroupOpencode, OpencodeConfigDir(), opencodeStyleFile) {
 		return nil, []string{"CCP_PROFILE=" + p.Name}, "", nil
 	}
 
@@ -169,28 +109,17 @@ func OpencodeSessionLaunch(paths *config.Paths, p *Profile, styleOverride string
 	return flags, env, renderRoot, nil
 }
 
-func opencodeGlobalStyleCurrent(paths *config.Paths, p *Profile) bool {
-	globalDir := OpencodeConfigDir()
-	if globalDir == "" {
-		return false
-	}
-	return globalStyleCarrierCurrent(paths, p, carrierGroupOpencode, filepath.Join(globalDir, opencodeStyleFile))
-}
-
 func writeOpencodeRenderConfig(renderRoot, globalDir string, hasRules, hasStyle bool) error {
 	cfg, err := loadOpencodeUserConfig(globalDir)
 	if err != nil {
 		return err
 	}
-
 	var instructions []string
 	if raw, ok := cfg["instructions"].([]any); ok {
 		for _, v := range raw {
-			s, ok := v.(string)
-			if !ok || isOpencodeManagedInstruction(s, renderRoot) {
-				continue
+			if s, ok := v.(string); ok && !isOpencodeManagedInstruction(s, renderRoot) {
+				instructions = append(instructions, s)
 			}
-			instructions = append(instructions, s)
 		}
 	}
 	if hasRules {
@@ -199,8 +128,7 @@ func writeOpencodeRenderConfig(renderRoot, globalDir string, hasRules, hasStyle 
 	if hasStyle {
 		instructions = append(instructions, filepath.Join(renderRoot, opencodeStyleFile))
 	}
-	instructions = append(instructions, "CLAUDE.md")
-	cfg["instructions"] = instructions
+	cfg["instructions"] = append(instructions, "CLAUDE.md")
 
 	skillsMap, _ := cfg["skills"].(map[string]any)
 	if skillsMap == nil {
@@ -224,17 +152,13 @@ func writeOpencodeRenderConfig(renderRoot, globalDir string, hasRules, hasStyle 
 	if err != nil {
 		return err
 	}
-	return writeRenderFileIfChanged(filepath.Join(renderRoot, "opencode.json"), data, 0600)
+	return writeRenderFileIfChanged(filepath.Join(renderRoot, "opencode.json"), data, 0o600)
 }
 
 func isOpencodeManagedInstruction(s, renderRoot string) bool {
-	if s == "CLAUDE.md" || s == opencodeStyleFile {
-		return true
-	}
-	if strings.Contains(s, ".claude/rules/") || strings.HasSuffix(s, "/"+opencodeStyleFile) {
-		return true
-	}
-	return strings.HasPrefix(s, renderRoot+string(os.PathSeparator))
+	return s == "CLAUDE.md" || s == opencodeStyleFile ||
+		strings.Contains(s, ".claude/rules/") || strings.HasSuffix(s, "/"+opencodeStyleFile) ||
+		strings.HasPrefix(s, renderRoot+string(os.PathSeparator))
 }
 
 func loadOpencodeUserConfig(globalDir string) (map[string]any, error) {
@@ -250,9 +174,8 @@ func loadOpencodeUserConfig(globalDir string) (map[string]any, error) {
 			}
 			return nil, fmt.Errorf("cannot read %s: %w", path, err)
 		}
-		clean := stripJSONC(stripBOM(data))
 		var cfg map[string]any
-		if err := json.Unmarshal(clean, &cfg); err != nil {
+		if err := json.Unmarshal(stripJSONC(stripBOM(data)), &cfg); err != nil {
 			return nil, fmt.Errorf("cannot parse %s: %w", path, err)
 		}
 		if cfg == nil {
@@ -263,35 +186,24 @@ func loadOpencodeUserConfig(globalDir string) (map[string]any, error) {
 	return map[string]any{}, nil
 }
 
-// stripJSONC removes // line comments, /* */ block comments, and trailing commas
-// outside strings so opencode.jsonc parses as standard JSON.
 func stripJSONC(src []byte) []byte {
 	var noComments []byte
-	inString := false
-	escaped := false
+	inStr, esc := false, false
 	for i := 0; i < len(src); i++ {
 		c := src[i]
-		if inString {
+		if inStr {
 			noComments = append(noComments, c)
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				inString = false
-			}
+			esc, inStr = !esc && c == '\\', !(!esc && c == '"')
 			continue
 		}
 		if c == '"' {
-			inString = true
+			inStr = true
 			noComments = append(noComments, c)
 			continue
 		}
 		if c == '/' && i+1 < len(src) {
 			if src[i+1] == '/' {
-				i += 2
-				for i < len(src) && src[i] != '\n' {
-					i++
+				for i += 2; i < len(src) && src[i] != '\n'; i++ {
 				}
 				if i < len(src) {
 					noComments = append(noComments, '\n')
@@ -299,9 +211,7 @@ func stripJSONC(src []byte) []byte {
 				continue
 			}
 			if src[i+1] == '*' {
-				i += 2
-				for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
-					i++
+				for i += 2; i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/'); i++ {
 				}
 				i++
 				continue
@@ -309,26 +219,17 @@ func stripJSONC(src []byte) []byte {
 		}
 		noComments = append(noComments, c)
 	}
-
-	// Strip trailing commas before '}' or ']'.
 	out := make([]byte, 0, len(noComments))
-	inString = false
-	escaped = false
+	inStr, esc = false, false
 	for i := 0; i < len(noComments); i++ {
 		c := noComments[i]
-		if inString {
+		if inStr {
 			out = append(out, c)
-			if escaped {
-				escaped = false
-			} else if c == '\\' {
-				escaped = true
-			} else if c == '"' {
-				inString = false
-			}
+			esc, inStr = !esc && c == '\\', !(!esc && c == '"')
 			continue
 		}
 		if c == '"' {
-			inString = true
+			inStr = true
 			out = append(out, c)
 			continue
 		}

@@ -14,28 +14,21 @@ import (
 	"strings"
 )
 
-// HTTPProvider handles HTTP downloads (tar.gz, zip)
 type HTTPProvider struct{}
 
-func init() {
-	RegisterProvider(&HTTPProvider{})
-}
+func init() { RegisterProvider(&HTTPProvider{}) }
 
-func (p *HTTPProvider) Type() string {
-	return "http"
-}
+func (p *HTTPProvider) Type() string { return "http" }
 
 func (p *HTTPProvider) CanHandle(url string) bool {
-	if strings.HasPrefix(url, "http://") || strings.HasPrefix(url, "https://") {
-		lower := strings.ToLower(url)
-		return strings.HasSuffix(lower, ".tar.gz") ||
-			strings.HasSuffix(lower, ".tgz") ||
-			strings.HasSuffix(lower, ".zip")
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return false
 	}
-	return false
+	lower := strings.ToLower(url)
+	return strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") || strings.HasSuffix(lower, ".zip")
 }
 
-func (p *HTTPProvider) Fetch(ctx context.Context, url string, destPath string, opts FetchOptions) error {
+func (p *HTTPProvider) Fetch(ctx context.Context, url, destPath string, opts FetchOptions) error {
 	tmpFile, err := os.CreateTemp("", "ccp-download-*")
 	if err != nil {
 		return &SourceError{Op: "http download", Source: url, Err: err}
@@ -47,52 +40,47 @@ func (p *HTTPProvider) Fetch(ctx context.Context, url string, destPath string, o
 	if err != nil {
 		return &SourceError{Op: "http download", Source: url, Err: err}
 	}
-
 	for k, v := range opts.Headers {
 		req.Header.Set(k, v)
 	}
-
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return &SourceError{Op: "http download", Source: url, Err: err}
 	}
 	defer resp.Body.Close()
-
 	if resp.StatusCode != http.StatusOK {
-		return &SourceError{Op: "http download", Source: url,
-			Err: fmt.Errorf("status %d", resp.StatusCode)}
+		return &SourceError{Op: "http download", Source: url, Err: fmt.Errorf("status %d", resp.StatusCode)}
 	}
-
-	hash := sha256.New()
-	writer := io.MultiWriter(tmpFile, hash)
-	if _, err := io.Copy(writer, resp.Body); err != nil {
+	if _, err := io.Copy(io.MultiWriter(tmpFile, sha256.New()), resp.Body); err != nil {
 		return &SourceError{Op: "http download", Source: url, Err: err}
 	}
-
 	if _, err := tmpFile.Seek(0, 0); err != nil {
 		return &SourceError{Op: "http extract", Source: url, Err: err}
 	}
-
 	if err := os.MkdirAll(destPath, 0755); err != nil {
 		return &SourceError{Op: "http extract", Source: url, Err: err}
 	}
-
 	lower := strings.ToLower(url)
-	if strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") {
-		if err := extractTarGz(tmpFile, destPath); err != nil {
-			return &SourceError{Op: "http extract", Source: url, Err: err}
-		}
-	} else if strings.HasSuffix(lower, ".zip") {
-		if err := extractZip(tmpFile.Name(), destPath); err != nil {
-			return &SourceError{Op: "http extract", Source: url, Err: err}
-		}
+	if strings.HasSuffix(lower, ".zip") {
+		err = extractZip(tmpFile.Name(), destPath)
+	} else {
+		err = extractTarGz(tmpFile, destPath)
 	}
-
+	if err != nil {
+		return &SourceError{Op: "http extract", Source: url, Err: err}
+	}
 	return nil
 }
 
-func (p *HTTPProvider) Update(ctx context.Context, sourcePath string, opts UpdateOptions) (*UpdateResult, error) {
+func (p *HTTPProvider) Update(context.Context, string, UpdateOptions) (*UpdateResult, error) {
 	return &UpdateResult{Updated: false}, nil
+}
+
+func stripTopDir(name, topDir string) string {
+	if topDir != "" {
+		return strings.TrimPrefix(name, topDir+"/")
+	}
+	return name
 }
 
 func extractTarGz(r io.Reader, destPath string) error {
@@ -104,53 +92,33 @@ func extractTarGz(r io.Reader, destPath string) error {
 
 	tr := tar.NewReader(gzr)
 	var topDir string
-
 	for {
 		header, err := tr.Next()
 		if err == io.EOF {
-			break
+			return nil
 		}
 		if err != nil {
 			return err
 		}
-
-		parts := strings.SplitN(header.Name, "/", 2)
-		if topDir == "" && len(parts) > 1 {
+		if parts := strings.SplitN(header.Name, "/", 2); topDir == "" && len(parts) > 1 {
 			topDir = parts[0]
 		}
-
-		name := header.Name
-		if topDir != "" && strings.HasPrefix(name, topDir+"/") {
-			name = strings.TrimPrefix(name, topDir+"/")
-		}
+		name := stripTopDir(header.Name, topDir)
 		if name == "" {
 			continue
 		}
-
 		target := filepath.Join(destPath, name)
-
 		switch header.Typeflag {
 		case tar.TypeDir:
 			if err := os.MkdirAll(target, os.FileMode(header.Mode)); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			if err := writeStreamFile(target, os.FileMode(header.Mode), tr); err != nil {
 				return err
 			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, os.FileMode(header.Mode))
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(f, tr); err != nil {
-				f.Close()
-				return err
-			}
-			f.Close()
 		}
 	}
-
-	return nil
 }
 
 func extractZip(zipPath, destPath string) error {
@@ -162,51 +130,43 @@ func extractZip(zipPath, destPath string) error {
 
 	var topDir string
 	for _, f := range r.File {
-		parts := strings.SplitN(f.Name, "/", 2)
-		if topDir == "" && len(parts) > 1 && f.FileInfo().IsDir() {
+		if parts := strings.SplitN(f.Name, "/", 2); len(parts) > 1 && f.FileInfo().IsDir() {
 			topDir = parts[0]
 			break
 		}
 	}
-
 	for _, f := range r.File {
-		name := f.Name
-		if topDir != "" && strings.HasPrefix(name, topDir+"/") {
-			name = strings.TrimPrefix(name, topDir+"/")
-		}
+		name := stripTopDir(f.Name, topDir)
 		if name == "" {
 			continue
 		}
-
 		target := filepath.Join(destPath, name)
-
 		if f.FileInfo().IsDir() {
-			os.MkdirAll(target, f.Mode())
+			_ = os.MkdirAll(target, f.Mode())
 			continue
 		}
-
-		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-			return err
-		}
-
 		rc, err := f.Open()
 		if err != nil {
 			return err
 		}
-
-		outFile, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, f.Mode())
-		if err != nil {
-			rc.Close()
-			return err
-		}
-
-		_, err = io.Copy(outFile, rc)
-		outFile.Close()
+		err = writeStreamFile(target, f.Mode(), rc)
 		rc.Close()
 		if err != nil {
 			return err
 		}
 	}
-
 	return nil
+}
+
+func writeStreamFile(target string, mode os.FileMode, src io.Reader) error {
+	if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_RDWR|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, src)
+	f.Close()
+	return err
 }
