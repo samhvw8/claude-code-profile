@@ -365,3 +365,17 @@ func TestOmpSessionLaunch_NoConfigYmlIsolatesWhenClaudeDiffers(t *testing.T) {
 		t.Errorf("expected fast path when native provider is disabled, got render %q", usedRender)
 	}
 }
+
+func TestHelpContract_AllowsOlderCLISubsetOfValueFlags(t *testing.T) {
+	olderOmp := "USAGE\n  $ omp\n\nFLAGS\n      --model=<value>  Model\n"
+	if err := VerifyOmpHelpContract(olderOmp); err != nil {
+		t.Errorf("expected older omp help subset to pass, got %v", err)
+	}
+	if err := VerifyOmpHelpContract(olderOmp + "      --unknown-future-flag=<value>  New\n"); err == nil {
+		t.Errorf("expected missing flag error for unknown-future-flag")
+	}
+	olderPi := "Commands:\n  pi list  List\nOptions:\n  --model <pattern>  Model\n"
+	if err := VerifyPiHelpContract(olderPi); err != nil {
+		t.Errorf("expected older pi help subset to pass, got %v", err)
+	}
+}

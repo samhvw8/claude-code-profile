@@ -68,6 +68,13 @@ func checkSetDrift(label string, want, got map[string]bool) error {
 	return nil
 }
 
+func checkSetMissing(label string, want, got map[string]bool) error {
+	if missing, _ := diffStringSets(want, got); len(missing) > 0 {
+		return fmt.Errorf("%s drift: missing=%v", label, missing)
+	}
+	return nil
+}
+
 func walkHelpSections(helpText string, headers []string, fn func(section, trimmedLine string)) {
 	headerSet := make(map[string]bool, len(headers))
 	for _, h := range headers {
@@ -112,7 +119,7 @@ func VerifyOpencodeHelpContract(helpText string, probeSubcmd func(sub string) er
 	if len(subs) == 0 && len(wantFlags) == 0 {
 		return nil
 	}
-	if err := checkSetDrift("opencode value flag", wantFlags, opencodeValueFlags); err != nil {
+	if err := checkSetMissing("opencode value flag", wantFlags, opencodeValueFlags); err != nil {
 		return err
 	}
 	if probeSubcmd != nil && len(subs) > 0 {
@@ -161,7 +168,7 @@ func VerifyOmpHelpContract(helpText string) error {
 	if len(wantFlags) == 0 {
 		return nil
 	}
-	return checkSetDrift("omp value flag", wantFlags, ompValueFlags)
+	return checkSetMissing("omp value flag", wantFlags, ompValueFlags)
 }
 
 func ParsePiHelp(helpText string) (valueFlags, subcmds map[string]bool) {
@@ -186,10 +193,10 @@ func VerifyPiHelpContract(helpText string) error {
 	if len(wantFlags) == 0 && len(wantSubs) == 0 {
 		return nil
 	}
-	if err := checkSetDrift("pi value flag", wantFlags, piValueFlags); err != nil {
+	if err := checkSetMissing("pi value flag", wantFlags, piValueFlags); err != nil {
 		return err
 	}
-	return checkSetDrift("pi subcommand", wantSubs, piSubcommands)
+	return checkSetMissing("pi subcommand", wantSubs, piSubcommands)
 }
 
 func ProbeOmpNoLeak(exe, scratchDir string) error {
