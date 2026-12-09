@@ -18,6 +18,8 @@ func setupStyleAndHarnessEnv(t *testing.T) (*config.Paths, *profile.Manager, str
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(filepath.Dir(paths.GlobalClaudeDir), ".config"))
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("PI_CONFIG_DIR", "")
+	t.Setenv("PI_CONFIG_FILES", "")
+	t.Setenv("CCP_RENDER", "")
 	os.Unsetenv("OMP_PROFILE")
 	os.Unsetenv("PI_PROFILE")
 
