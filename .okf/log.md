@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-09
+* 16:49 **Update**: Added cascading workspace profile inheritance across all 6 harnesses via global ~/.ccp/bin shims, auto-created on ccp init and migrated via ccp migrate.
 * 16:21 **Update**: Released v0.68.1.
 * 16:10 **Update**: Fixed Codex skill sync for symlinked SKILL.md files via ccp-owned hop symlinks.
 * 15:37 **Update**: Released v0.68.0.

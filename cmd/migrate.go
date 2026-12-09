@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -66,8 +67,10 @@ func runMigrate(cmd *cobra.Command, _ []string) error {
 	needsFlatten := flattenMigrator.NeedsMigration()
 	needsFragments := fragmentMigrator.NeedsMigration()
 	needsYAMLCleanup := tomlMigrator.NeedsYAMLCleanup()
+	missingShims := missingOrStaleGlobalShims(paths)
+	needsGlobalShims := len(missingShims) > 0
 
-	if !needsTOML && !needsV3 && !needsFlatten && !needsFragments && !needsYAMLCleanup {
+	if !needsTOML && !needsV3 && !needsFlatten && !needsFragments && !needsYAMLCleanup && !needsGlobalShims {
 		fmt.Println("No migrations needed - everything is up to date.")
 		return nil
 	}
@@ -88,6 +91,9 @@ func runMigrate(cmd *cobra.Command, _ []string) error {
 		}
 		if needsYAMLCleanup {
 			fmt.Println("  - Clean up stale profile.yaml files")
+		}
+		if needsGlobalShims {
+			fmt.Printf("  - Install/update global harness shims in %s (%s)\n", globalBinDir(paths), strings.Join(missingShims, ", "))
 		}
 		fmt.Println()
 		fmt.Println("Run without --dry-run to apply migrations.")
@@ -151,6 +157,21 @@ func runMigrate(cmd *cobra.Command, _ []string) error {
 		}
 		if len(cleaned) > 0 {
 			fmt.Printf("  Cleaned %d profile(s): %v\n", len(cleaned), cleaned)
+		}
+	}
+
+	if needsGlobalShims {
+		fmt.Println("Installing/updating global harness shims...")
+		written, err := ensureAllGlobalShims(paths)
+		if err != nil {
+			return fmt.Errorf("global shim migration failed: %w", err)
+		}
+		binDir := globalBinDir(paths)
+		if len(written) > 0 {
+			fmt.Printf("  Updated shims in %s: %s\n", binDir, strings.Join(written, ", "))
+		}
+		if !dirOnPath(binDir) {
+			fmt.Printf("  Put %s first on PATH (for example via mise _.path) so plain harnesses follow your workspace profile automatically.\n", binDir)
 		}
 	}
 

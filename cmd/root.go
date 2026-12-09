@@ -18,8 +18,46 @@ var rootCmd = &cobra.Command{
 	Long: `ccp (Claude Code Profile) manages a central hub of reusable components
 and multiple profiles for Claude Code. Each profile is a complete Claude Code
 configuration directory, activated via CLAUDE_CONFIG_DIR or symlink.`,
-	Version: Version,
-	Run:     runRoot,
+	Version:           Version,
+	Run:               runRoot,
+	PersistentPostRun: suggestGlobalShimMigration,
+}
+
+var skipShimHintCommands = map[string]bool{
+	"init":             true,
+	"migrate":          true,
+	"reset":            true,
+	"run":              true,
+	"hook-adapt":       true,
+	"env":              true,
+	"session":          true,
+	"which":            true,
+	"auto":             true,
+	"help":             true,
+	"completion":       true,
+	"__complete":       true,
+	"__completeNoDesc": true,
+}
+
+func suggestGlobalShimMigration(cmd *cobra.Command, _ []string) {
+	if cmd == nil {
+		return
+	}
+	for c := cmd; c != nil && c.HasParent(); c = c.Parent() {
+		if skipShimHintCommands[c.Name()] {
+			return
+		}
+	}
+	if f := cmd.Flags().Lookup("json"); f != nil && f.Value.String() == "true" {
+		return
+	}
+	paths, err := config.ResolvePaths()
+	if err != nil || !paths.IsInitialized() {
+		return
+	}
+	if missing := missingOrStaleGlobalShims(paths); len(missing) > 0 {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Hint: global harness shims are missing or outdated in %s (%s). Run 'ccp migrate' so all harnesses inherit your workspace profile automatically.\n", globalBinDir(paths), strings.Join(missing, ", "))
+	}
 }
 
 func runRoot(cmd *cobra.Command, args []string) {

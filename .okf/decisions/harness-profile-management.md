@@ -237,3 +237,15 @@ To run different profiles per harness inside the same project using plain `claud
 - **Pass-through default & bypass:** When `CCP_<HARNESS>_PROFILE` is unset or `CCP_BYPASS=1` is set, the shim executes the real binary directly outside `~/.ccp/bin/harnesses/`. When `CCP_<HARNESS>_PROFILE` is set, it runs `ccp run "$CCP_<HARNESS>_PROFILE" -- "$real" "$@"`.
 - **Env resolution & anti-recursion:** `ccp run -- <h>` resolves `CCP_<HARNESS>_PROFILE` when no positional `<profile>` or `--account` is passed. Both `ccp run` and `ccp doctor --probe` resolve binaries outside `~/.ccp/bin/harnesses/` (and `doctor` sets `CCP_BYPASS=1`) so explicit `ccp run <other> -- <h>` never loops back into a project shim.
 - **`--clear` cleanup:** `ccp use --harness <h> --clear [--local]` removes the override env var and drops `~/.ccp/bin/harnesses` from `_.path` / `PATH_add` once no `CCP_*_PROFILE` entries remain in that file.
+
+# Addendum (2026-12-09): Cascading workspace profile inheritance & global shims
+
+To let plain `codex`, `agy`, `opencode`, `omp`, and `pi` automatically inherit a workspace's `ccp use <profile>` setting (`CLAUDE_CONFIG_DIR`) while still honoring per-harness overrides:
+
+- **Precedence chain (`resolveEffectiveHarnessProfile`):**
+  1. Per-harness override (`CCP_<H>_PROFILE` from `ccp use <p> --harness <h>`) — overrides only that harness.
+  2. Workspace default (`CLAUDE_CONFIG_DIR` resolved via `CcpConfigDirProfile`) — inherited by all harnesses without a per-harness override.
+  3. Global fallback (`~/.claude` symlink -> `default` or other active profile).
+- **Global shims (`~/.ccp/bin/`):** `ccp init` and `ccp migrate` install/update pass-through shims for all 6 built-in harnesses (`claude`, `agy`, `codex`, `opencode`, `omp`, `pi`). For `opencode`/`omp`/`pi`, when neither `CCP_<H>_PROFILE` nor `CLAUDE_CONFIG_DIR` is set (or `CCP_BYPASS=1`), the shim executes the real binary directly without spawning `ccp`. For `claude`/`agy`/`codex`, `ccp run --profile-rule` also applies `profile.toml` account rules (`account`, `account_agy`, `account_codex`).
+- **Migration hint:** When initialized `ccp` detects missing or outdated global shims on normal interactive CLI commands (excluding `init`, `migrate`, `run`, `hook-adapt`, `which`, `env`, `session`, and `--json`), `rootCmd.PersistentPostRun` prints a one-line `Hint: ... Run 'ccp migrate'` on stderr.
+- **Anti-recursion:** `resolveOutsideHarnessShims`, `isCcpShimDir`, and `ccp doctor --probe` exclude both `~/.ccp/bin/harnesses/` and `~/.ccp/bin/`.

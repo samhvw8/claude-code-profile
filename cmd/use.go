@@ -66,7 +66,7 @@ rule to the profile: ccp account use <name>|auto|auto:<pool>.
 func init() {
 	useCmd.Flags().BoolVar(&useShowFlag, "show", false, "Show current active profile")
 	useCmd.Flags().BoolVarP(&useGlobalFlag, "global", "g", false, "Update global ~/.claude symlink")
-	useCmd.Flags().StringVar(&useHarnessFlag, "harness", "", "Set project profile for a specific harness (claude, agy, opencode, omp, pi)")
+	useCmd.Flags().StringVar(&useHarnessFlag, "harness", "", "Set project profile for a specific harness (claude, agy, codex, opencode, omp, pi)")
 	useCmd.Flags().BoolVar(&useLocalFlag, "local", false, "Write to mise.local.toml (gitignored local override)")
 	useCmd.Flags().BoolVar(&useClearFlag, "clear", false, "Remove a project per-harness profile override (requires --harness)")
 	useCmd.Flags().BoolVar(&useAccountsFlag, "accounts", false, "Project mode: claude here picks the profile's account with the most limit left")
@@ -79,7 +79,7 @@ func init() {
 }
 
 func completeUseHarness(_ *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	all := []string{"claude", "agy", "opencode", "omp", "pi"}
+	all := []string{"claude", "agy", "codex", "opencode", "omp", "pi"}
 	var out []string
 	for _, h := range all {
 		if strings.HasPrefix(h, strings.ToLower(toComplete)) {
@@ -100,7 +100,9 @@ func runUse(_ *cobra.Command, args []string) error {
 		if useHarnessFlag != "" || useClearFlag || useLocalFlag {
 			return fmt.Errorf("--show cannot be combined with --harness, --local, or --clear")
 		}
-		active, err := mgr.GetActive()
+		globalPaths := *paths
+		globalPaths.ClaudeDir = paths.GlobalClaudeDir
+		active, err := profile.NewManager(&globalPaths).GetActive()
 		if err != nil {
 			return fmt.Errorf("failed to get active profile: %w", err)
 		}
@@ -111,6 +113,10 @@ func runUse(_ *cobra.Command, args []string) error {
 			if active.Manifest.Description != "" {
 				fmt.Printf("Description: %s\n", active.Manifest.Description)
 			}
+		}
+		wsProfile := workspaceProfileFromEnv(paths)
+		if wsProfile != "" {
+			fmt.Printf("Workspace profile: %s (CLAUDE_CONFIG_DIR)\n", wsProfile)
 		}
 		var overrides []string
 		for _, h := range profile.ShimmedHarnesses {
@@ -123,6 +129,20 @@ func runUse(_ *cobra.Command, args []string) error {
 			fmt.Println("Harness overrides:")
 			for _, line := range overrides {
 				fmt.Println(line)
+			}
+		}
+		if wsProfile != "" || len(overrides) > 0 {
+			globalName := "none"
+			if active != nil {
+				globalName = active.Name
+			}
+			fmt.Println("Effective profiles:")
+			for _, h := range globalShimmedHarnesses {
+				prof, src := resolveEffectiveHarnessProfile(paths, h)
+				if prof == "" {
+					prof, src = globalName, "global ~/.claude"
+				}
+				fmt.Printf("  %s: %s (%s)\n", h, prof, src)
 			}
 		}
 		return nil
@@ -388,6 +408,14 @@ const (
 # this shim.
 here=$(cd "$(dirname "$0")" && pwd)
 real=$(mise which @HARNESS@ 2>/dev/null)
+case "$real" in
+	""|"$here/"*|*/.ccp/bin/*|*/.ccp/bin/harnesses/*|*/mise/shims/*)
+		real=""
+		;;
+esac
+if [ -n "$real" ] && [ ! -x "$real" ]; then
+	real=""
+fi
 if [ -z "$real" ]; then
 	real=$(PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -v -x -F "$here" | grep -v '/mise/shims$' | grep -v '/\.ccp/bin$' | grep -v '/\.ccp/bin/harnesses$' | paste -s -d : -) command -v @HARNESS@)
 fi
@@ -395,7 +423,37 @@ if [ -z "$real" ]; then
 	echo "@HARNESS@: not found on PATH (ccp shim in $here)" >&2
 	exit 127
 fi
+if [ -n "${CCP_BYPASS:-}" ]; then
+	exec "$real" "$@"
+fi
 exec ccp run @RUN@ -- "$real" "$@"
+`
+	globalHarnessShimTemplate = `#!/bin/sh
+# Written by 'ccp migrate'. Do not edit; run it again instead.
+here=$(cd "$(dirname "$0")" && pwd)
+real=$(mise which @HARNESS@ 2>/dev/null)
+case "$real" in
+	""|"$here/"*|*/.ccp/bin/*|*/.ccp/bin/harnesses/*|*/mise/shims/*)
+		real=""
+		;;
+esac
+if [ -n "$real" ] && [ ! -x "$real" ]; then
+	real=""
+fi
+if [ -z "$real" ]; then
+	real=$(PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -v -x -F "$here" | grep -v '/mise/shims$' | grep -v '/\.ccp/bin$' | grep -v '/\.ccp/bin/harnesses$' | paste -s -d : -) command -v @HARNESS@)
+fi
+if [ -z "$real" ]; then
+	echo "@HARNESS@: not found on PATH (ccp shim in $here)" >&2
+	exit 127
+fi
+if [ -n "${CCP_BYPASS:-}" ]; then
+	exec "$real" "$@"
+fi
+if [ -z "${@ENV_VAR@:-}" ] && [ -z "${CLAUDE_CONFIG_DIR:-}" ]; then
+	exec "$real" "$@"
+fi
+exec ccp run --profile-rule -- "$real" "$@"
 `
 	harnessShimTemplate = `#!/bin/sh
 # Written by 'ccp use --harness'. Do not edit; re-run 'ccp use --harness' instead.
@@ -417,12 +475,85 @@ if [ -z "$real" ]; then
 	echo "@HARNESS@: not found on PATH (ccp shim in $here)" >&2
 	exit 127
 fi
-if [ -n "${CCP_BYPASS:-}" ] || [ -z "${@ENV_VAR@:-}" ]; then
+if [ -n "${CCP_BYPASS:-}" ]; then
 	exec "$real" "$@"
 fi
-exec ccp run "$@ENV_VAR@" -- "$real" "$@"
+if [ -n "${@ENV_VAR@:-}" ]; then
+	exec ccp run "$@ENV_VAR@" -- "$real" "$@"
+fi
+if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
+	exec ccp run --profile-rule -- "$real" "$@"
+fi
+exec "$real" "$@"
 `
 )
+
+var globalShimmedHarnesses = []string{
+	profile.HarnessClaude,
+	profile.HarnessAgy,
+	profile.HarnessCodex,
+	"opencode",
+	"omp",
+	"pi",
+}
+
+func globalBinDir(paths *config.Paths) string {
+	return filepath.Join(paths.CcpDir, "bin")
+}
+
+func dirOnPath(dir string) bool {
+	for _, entry := range filepath.SplitList(os.Getenv("PATH")) {
+		if entry != "" && profile.SameDir(entry, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+func missingOrStaleGlobalShims(paths *config.Paths) []string {
+	if paths == nil {
+		return nil
+	}
+	var missing []string
+	for _, h := range globalShimmedHarnesses {
+		shim := globalShimPathFor(paths, h)
+		want := globalShimScriptFor(h)
+		cur, err := os.ReadFile(shim)
+		info, serr := os.Stat(shim)
+		if err != nil || string(cur) != want || serr != nil || info.Mode().Perm()&0o111 == 0 {
+			missing = append(missing, h)
+		}
+	}
+	return missing
+}
+
+func ensureAllGlobalShims(paths *config.Paths) ([]string, error) {
+	if paths == nil {
+		return nil, nil
+	}
+	dir := globalBinDir(paths)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	var written []string
+	for _, h := range globalShimmedHarnesses {
+		shim := globalShimPathFor(paths, h)
+		want := globalShimScriptFor(h)
+		cur, err := os.ReadFile(shim)
+		info, serr := os.Stat(shim)
+		if err == nil && string(cur) == want && serr == nil && info.Mode().Perm()&0o111 != 0 {
+			continue
+		}
+		if err := os.WriteFile(shim, []byte(want), 0o755); err != nil {
+			return written, err
+		}
+		if err := os.Chmod(shim, 0o755); err != nil {
+			return written, err
+		}
+		written = append(written, h)
+	}
+	return written, nil
+}
 
 func accountShimScript(pool string) string {
 	value := profile.AutoAccount
@@ -437,7 +568,11 @@ func globalShimScript() string {
 }
 
 func globalShimScriptFor(harness string) string {
-	return strings.NewReplacer("@HARNESS@", profile.DefaultHarness(harness), "@WRITER@", "ccp account use", accountShimPlaceholder, profileRuleFlag).Replace(accountShimTemplate)
+	h := profile.DefaultHarness(harness)
+	if envVar := profile.HarnessProfileEnvVar(h); envVar != "" && h != profile.HarnessAgy && h != profile.HarnessCodex {
+		return strings.NewReplacer("@HARNESS@", h, "@ENV_VAR@", envVar).Replace(globalHarnessShimTemplate)
+	}
+	return strings.NewReplacer("@HARNESS@", h, "@WRITER@", "ccp account use", accountShimPlaceholder, profileRuleFlag).Replace(accountShimTemplate)
 }
 
 func harnessShimScript(harness string) string {
@@ -503,10 +638,6 @@ func resolveOutsideHarnessShims(cmd, harnessBinDir string) string {
 	if strings.ContainsRune(cmd, os.PathSeparator) || harnessBinDir == "" {
 		return cmd
 	}
-	found, err := exec.LookPath(cmd)
-	if err != nil || !profile.SameDir(filepath.Dir(found), harnessBinDir) {
-		return cmd
-	}
 	ccpBinDir := filepath.Dir(harnessBinDir)
 	isShimPath := func(candidate string) bool {
 		dir := filepath.Dir(candidate)
@@ -517,6 +648,10 @@ func resolveOutsideHarnessShims(cmd, harnessBinDir string) string {
 		return strings.HasSuffix(cleanDir, string(os.PathSeparator)+"mise"+string(os.PathSeparator)+"shims") ||
 			strings.HasSuffix(cleanDir, string(os.PathSeparator)+".ccp"+string(os.PathSeparator)+"bin") ||
 			strings.HasSuffix(cleanDir, string(os.PathSeparator)+".ccp"+string(os.PathSeparator)+"bin"+string(os.PathSeparator)+"harnesses")
+	}
+	found, err := exec.LookPath(cmd)
+	if err != nil || !isShimPath(found) {
+		return cmd
 	}
 	isExec := func(cand string) bool {
 		if cand == "" || isShimPath(cand) {

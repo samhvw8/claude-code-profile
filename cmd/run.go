@@ -188,8 +188,8 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 	}()
 	cmdArgs := slices.Clone(ra.command)
 	if ra.profile == "" && !ra.accountSet && len(cmdArgs) > 0 {
-		if envVar := profile.HarnessProfileEnvVar(detectRunHarness(cmdArgs[0])); envVar != "" {
-			ra.profile = strings.TrimSpace(os.Getenv(envVar))
+		if prof, _ := resolveEffectiveHarnessProfile(paths, detectRunHarness(cmdArgs[0])); prof != "" {
+			ra.profile = prof
 		}
 	}
 	harness := ""
@@ -372,8 +372,8 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		if err != nil {
 			return nil, release, fmt.Errorf("agy not found on PATH; install Antigravity CLI (agy) first: %w", err)
 		}
-		if profile.SameDir(filepath.Dir(exe), paths.HarnessBinDir()) {
-			return nil, release, fmt.Errorf("agy not found outside %s", paths.HarnessBinDir())
+		if isCcpShimDir(filepath.Dir(exe), paths) {
+			return nil, release, fmt.Errorf("agy not found outside %s", filepath.Dir(exe))
 		}
 		mgr := profile.NewManager(paths)
 		var settingsPath string
@@ -428,8 +428,8 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		if err != nil {
 			return nil, release, fmt.Errorf("codex not found on PATH; install Codex CLI (codex) first: %w", err)
 		}
-		if profile.SameDir(filepath.Dir(exe), paths.HarnessBinDir()) {
-			return nil, release, fmt.Errorf("codex not found outside %s", paths.HarnessBinDir())
+		if isCcpShimDir(filepath.Dir(exe), paths) {
+			return nil, release, fmt.Errorf("codex not found outside %s", filepath.Dir(exe))
 		}
 		mgr := profile.NewManager(paths)
 		if account != "" {
@@ -467,8 +467,8 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 			return nil, release, fmt.Errorf("--account is not supported for %s", runH)
 		}
 		realCmd := resolveOutsideHarnessShims(cmdArgs[0], paths.HarnessBinDir())
-		if resolved, lookErr := exec.LookPath(realCmd); lookErr == nil && profile.SameDir(filepath.Dir(resolved), paths.HarnessBinDir()) {
-			return nil, release, fmt.Errorf("%s not found outside %s", runH, paths.HarnessBinDir())
+		if resolved, lookErr := exec.LookPath(realCmd); lookErr == nil && isCcpShimDir(filepath.Dir(resolved), paths) {
+			return nil, release, fmt.Errorf("%s not found outside %s", runH, filepath.Dir(resolved))
 		}
 		p, err := profile.NewManager(paths).Get(profileName)
 		if err != nil {
@@ -669,11 +669,19 @@ func parseRunArgs(args []string) (runArgs, error) {
 		return ra, nil
 	}
 	if ra.profile == "" && !ra.accountSet {
-		envVar := ""
+		h := ""
 		if len(ra.command) > 0 {
-			envVar = profile.HarnessProfileEnvVar(detectRunHarness(ra.command[0]))
+			h = detectRunHarness(ra.command[0])
 		}
-		if envVar == "" || strings.TrimSpace(os.Getenv(envVar)) == "" {
+		hasOverride := false
+		if envVar := profile.HarnessProfileEnvVar(h); envVar != "" && strings.TrimSpace(os.Getenv(envVar)) != "" {
+			hasOverride = true
+		} else if h != "" {
+			if p, err := config.ResolvePaths(); err == nil && workspaceProfileFromEnv(p) != "" {
+				hasOverride = true
+			}
+		}
+		if !hasOverride {
 			return ra, fmt.Errorf("profile name required (or --account)")
 		}
 	}
@@ -749,6 +757,46 @@ func allAccountsOfHarness(accounts []profile.Account, target string) bool {
 		seen = true
 	}
 	return seen
+}
+
+func workspaceProfileFromEnv(paths *config.Paths) string {
+	dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
+	if dir == "" || paths == nil {
+		return ""
+	}
+	if name, ok := profile.CcpConfigDirProfile(paths, dir); ok {
+		return name
+	}
+	return ""
+}
+
+func resolveEffectiveHarnessProfile(paths *config.Paths, harness string) (profileName, source string) {
+	if harness == "" {
+		return "", ""
+	}
+	if harness != profile.HarnessClaude {
+		if envVar := profile.HarnessProfileEnvVar(harness); envVar != "" {
+			if v := strings.TrimSpace(os.Getenv(envVar)); v != "" {
+				return v, envVar
+			}
+		}
+	}
+	if ws := workspaceProfileFromEnv(paths); ws != "" {
+		return ws, "CLAUDE_CONFIG_DIR"
+	}
+	return "", ""
+}
+
+func isCcpShimDir(dir string, paths *config.Paths) bool {
+	if profile.IsCcpShimDir(dir) {
+		return true
+	}
+	if paths != nil {
+		if profile.SameDir(dir, paths.HarnessBinDir()) || profile.SameDir(dir, globalBinDir(paths)) {
+			return true
+		}
+	}
+	return false
 }
 
 // addAccountFlags registers --account and --relink on a command that sets

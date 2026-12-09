@@ -524,8 +524,8 @@ func runDoctorProbeCollect(paths *config.Paths, target string, activeProfile *pr
 			hRoot := filepath.Join(probeRoot, harness)
 			_ = os.MkdirAll(hRoot, 0755)
 			exe, err := exec.LookPath(resolveOutsideHarnessShims(harness, paths.HarnessBinDir()))
-			if err == nil && profile.SameDir(filepath.Dir(exe), paths.HarnessBinDir()) {
-				err = fmt.Errorf("only shim present in %s", paths.HarnessBinDir())
+			if err == nil && isCcpShimDir(filepath.Dir(exe), paths) {
+				err = fmt.Errorf("only shim present in %s", filepath.Dir(exe))
 			}
 			if err != nil {
 				if target == "all" {

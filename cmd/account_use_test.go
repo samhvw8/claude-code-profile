@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -269,5 +270,156 @@ func TestAccountUse_AgyHarnessRuleAndShim(t *testing.T) {
 	m, _ = profile.LoadManifest(profile.ManifestPath(paths.ProfileDir("dev")))
 	if m.AccountAgy != "" {
 		t.Errorf("cleared account_agy = %q", m.AccountAgy)
+	}
+}
+
+func TestWorkspaceProfileInheritance_AllHarnesses(t *testing.T) {
+	paths := accountCmdEnv(t, "default", "growtrics", "vlog")
+	if err := os.Symlink(paths.ProfileDir("default"), paths.GlobalClaudeDir); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", filepath.Dir(paths.CcpDir))
+
+	// Stub all harness binaries outside ~/.ccp/bin.
+	binDir := t.TempDir()
+	for _, bin := range []string{"claude", "agy", "codex", "opencode", "omp", "pi"} {
+		if err := os.WriteFile(filepath.Join(binDir, bin), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// Create codex account cx1 bound to growtrics + set account_codex on growtrics.
+	if _, err := profile.CreateCodexAccount(paths, "cx1", "growtrics"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := profile.LoadManifest(profile.ManifestPath(paths.ProfileDir("growtrics")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.AccountCodex = "cx1"
+	if err := m.Save(profile.ManifestPath(paths.ProfileDir("growtrics"))); err != nil {
+		t.Fatal(err)
+	}
+
+	envVal := func(cmd *exec.Cmd, key string) string {
+		prefix := key + "="
+		val := ""
+		for _, kv := range cmd.Env {
+			if strings.HasPrefix(kv, prefix) {
+				val = strings.TrimPrefix(kv, prefix)
+			}
+		}
+		return val
+	}
+
+	// 1. Outside workspace (no CLAUDE_CONFIG_DIR, no CCP_*_PROFILE): plain omp runs untouched.
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	for _, h := range profile.ShimmedHarnesses {
+		t.Setenv(profile.HarnessProfileEnvVar(h), "")
+	}
+	raPlain, plain := applyProfileRule(paths, runArgs{profileRule: true, command: []string{"omp"}})
+	if !plain {
+		t.Fatalf("expected plain outside workspace, got %+v", raPlain)
+	}
+
+	// 2. Inside growtrics workspace (CLAUDE_CONFIG_DIR): agy, codex (with account cx1),
+	// opencode, omp, and pi all inherit growtrics.
+	t.Setenv("CLAUDE_CONFIG_DIR", paths.ProfileDir("growtrics"))
+	for _, tc := range []struct {
+		bin     string
+		wantEnv string
+		wantSub string
+	}{
+		{"codex", "CODEX_HOME", "growtrics--acct-cx1"},
+		{"agy", "CLAUDE_CONFIG_DIR", paths.ProfileDir("growtrics")},
+		{"opencode", "CCP_PROFILE", "growtrics"},
+		{"omp", "CCP_PROFILE", "growtrics"},
+		{"pi", "CCP_PROFILE", "growtrics"},
+	} {
+		execCmd, rel, err := prepareRunCmd(paths, runArgs{profileRule: true, command: []string{tc.bin}})
+		if rel != nil {
+			rel()
+		}
+		if err != nil {
+			t.Fatalf("workspace inherit %s: %v", tc.bin, err)
+		}
+		if got := envVal(execCmd, tc.wantEnv); !strings.Contains(got, tc.wantSub) {
+			t.Errorf("%s %s = %q, want substring %q", tc.bin, tc.wantEnv, got, tc.wantSub)
+		}
+	}
+
+	// 3. Per-harness override (CCP_CODEX_PROFILE=vlog) overrides growtrics for codex only.
+	t.Setenv("CCP_CODEX_PROFILE", "vlog")
+	codexCmd, relC, err := prepareRunCmd(paths, runArgs{profileRule: true, command: []string{"codex"}})
+	if relC != nil {
+		relC()
+	}
+	if err != nil {
+		t.Fatalf("codex override vlog: %v", err)
+	}
+	if got := envVal(codexCmd, "CODEX_HOME"); !strings.Contains(got, string(filepath.Separator)+"vlog") || strings.Contains(got, "growtrics") {
+		t.Errorf("codex CODEX_HOME = %q, want vlog (not growtrics)", got)
+	}
+	ompCmd, relO, err := prepareRunCmd(paths, runArgs{profileRule: true, command: []string{"omp"}})
+	if relO != nil {
+		relO()
+	}
+	if err != nil {
+		t.Fatalf("omp while codex overridden: %v", err)
+	}
+	if got := envVal(ompCmd, "CCP_PROFILE"); got != "growtrics" {
+		t.Errorf("omp CCP_PROFILE = %q, want growtrics", got)
+	}
+}
+
+func TestGlobalShims_AllHarnessesAndBypass(t *testing.T) {
+	paths := accountCmdEnv(t, "default")
+	written, err := ensureAllGlobalShims(paths)
+	if err != nil {
+		t.Fatalf("ensureAllGlobalShims: %v", err)
+	}
+	if len(written) != len(globalShimmedHarnesses) {
+		t.Fatalf("written = %v, want %v", written, globalShimmedHarnesses)
+	}
+
+	fakeReal := t.TempDir()
+	for _, bin := range append([]string{"ccp"}, globalShimmedHarnesses...) {
+		script := fmt.Sprintf("#!/bin/sh\necho \"REAL:%s ARGS:$*\"\n", bin)
+		if err := os.WriteFile(filepath.Join(fakeReal, bin), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(fakeReal, "ccp"), []byte("#!/bin/sh\necho \"STUB_CCP ARGS:$*\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", globalBinDir(paths)+":"+fakeReal+":/usr/bin:/bin")
+
+	// 1. opencode/omp/pi fast-path straight to real binary when neither env var is set.
+	cmdFast := exec.Command(globalShimPathFor(paths, "omp"), "-p", "hi")
+	cmdFast.Env = profile.WithEnv(os.Environ(), "CLAUDE_CONFIG_DIR=", "CCP_OMP_PROFILE=", "CCP_BYPASS=")
+	if out, err := cmdFast.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "REAL:omp ARGS:-p hi" {
+		t.Fatalf("omp fast-path = %q (err=%v)", string(out), err)
+	}
+
+	// 2. When CLAUDE_CONFIG_DIR is set, omp global shim routes via ccp run --profile-rule.
+	cmdInherit := exec.Command(globalShimPathFor(paths, "omp"), "-p", "hi")
+	cmdInherit.Env = profile.WithEnv(os.Environ(), "CLAUDE_CONFIG_DIR="+paths.ProfileDir("default"), "CCP_OMP_PROFILE=", "CCP_BYPASS=")
+	wantInherit := fmt.Sprintf("STUB_CCP ARGS:run --profile-rule -- %s -p hi", filepath.Join(fakeReal, "omp"))
+	if out, err := cmdInherit.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != wantInherit {
+		t.Fatalf("omp workspace inherit = %q, want %q (err=%v)", string(out), wantInherit, err)
+	}
+
+	// 3. codex global shim routes via ccp run --profile-rule, and CCP_BYPASS=1 skips ccp.
+	cmdCodex := exec.Command(globalShimPathFor(paths, "codex"), "exec", "ok")
+	cmdCodex.Env = profile.WithEnv(os.Environ(), "CCP_BYPASS=")
+	wantCodex := fmt.Sprintf("STUB_CCP ARGS:run --profile-rule -- %s exec ok", filepath.Join(fakeReal, "codex"))
+	if out, err := cmdCodex.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != wantCodex {
+		t.Fatalf("codex global shim = %q, want %q (err=%v)", string(out), wantCodex, err)
+	}
+	cmdBypass := exec.Command(globalShimPathFor(paths, "codex"), "exec", "ok")
+	cmdBypass.Env = profile.WithEnv(os.Environ(), "CCP_BYPASS=1")
+	if out, err := cmdBypass.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "REAL:codex ARGS:exec ok" {
+		t.Fatalf("codex CCP_BYPASS = %q (err=%v)", string(out), err)
 	}
 }

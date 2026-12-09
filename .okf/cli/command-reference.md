@@ -28,15 +28,15 @@ Hidden as of 2026-09-14:[^hidden-cmds] `auto`, `codex`, `env`, `harness`, `hub o
 
 | Command | Description | Example |
 |---------|-------------|---------|
-| `ccp init` | Migrate an existing `~/.claude` to hub + default profile | `ccp init` |
-| `ccp migrate` | Run migrations from older ccp versions; `--accounts` (opt-in) moves each profile's Claude login into the account of the same name | `ccp migrate --accounts --dry-run` |
+| `ccp init` | Migrate an existing `~/.claude` to hub + default profile and install global `~/.ccp/bin` shims for all 6 harnesses | `ccp init` |
+| `ccp migrate` | Run migrations from older ccp versions and install/update global `~/.ccp/bin` shims; `--accounts` (opt-in) moves each profile's Claude login into the account of the same name | `ccp migrate --accounts --dry-run` |
 | `ccp reset` | Undo ccp and restore `~/.claude`; the plan lists account folders and their orphaned logins | `ccp reset` |
 | `ccp use <name> [--local]` | Set the project profile (`mise.toml`/`.envrc`, or `mise.local.toml` with `--local`) | `ccp use dev --local` |
 | `ccp use <name> --harness <h> [--local]` | Configure project profile `CCP_<H>_PROFILE` for `claude`, `agy`, `codex`, `opencode`, `omp`, or `pi` via `mise.local.toml` (`.envrc` fallback) and shared `~/.ccp/bin/harnesses/` shims (`CCP_BYPASS=1` skips shim) | `ccp use default --harness codex` |
 | `ccp use --harness <h> --clear [--local]` | Remove project per-harness profile override and drop `~/.ccp/bin/harnesses` from `_.path` when empty | `ccp use --harness agy --clear` |
 | `ccp use <name> --accounts [--pool <p>]` | Deprecated (hidden): set the project profile and write a project shim `.ccp/bin/claude` that picks the profile's (or pool's) freest account; use `ccp account use` instead | `ccp use companyA --accounts` |
 | `ccp use <name> -g` | Set the global profile (`~/.claude` symlink) | `ccp use quickfix -g` |
-| `ccp use --show` | Show the current global profile and active `CCP_*_PROFILE` overrides | `ccp use --show` |
+| `ccp use --show` | Show the current global profile, workspace profile (`CLAUDE_CONFIG_DIR`), `CCP_*_PROFILE` overrides, and effective profile per harness | `ccp use --show` |
 | `ccp which [--path]` | Show the active profile (and account), or its directory | `ccp which --path` |
 | `ccp account [list] [--json]` | List accounts with harness, profile, pool, email, 5-hour and weekly use, last use and token state; text output also shows unmanaged logins read-only (`Other logins (not accounts)`) | `ccp account` |
 | `ccp account add <name> [<profile>] [--harness claude\|agy\|codex] [--pool <p>]` | Create an account for a profile (default: the current one), optionally in a pool; sign in via `ccp run --account <name>` | `ccp account add ca1 companyA` |

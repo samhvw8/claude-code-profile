@@ -778,16 +778,13 @@ func applyProfileRule(paths *config.Paths, ra runArgs) (_ runArgs, plain bool) {
 		}
 	}
 	mgr := profile.NewManager(paths)
+	overrideProf, overrideSrc := resolveEffectiveHarnessProfile(paths, harness)
 	var (
-		p       *profile.Profile
-		err     error
-		envProf string
+		p   *profile.Profile
+		err error
 	)
-	if envVar := profile.HarnessProfileEnvVar(harness); envVar != "" {
-		envProf = strings.TrimSpace(os.Getenv(envVar))
-	}
-	if envProf != "" {
-		p, err = mgr.Get(envProf)
+	if overrideProf != "" {
+		p, err = mgr.Get(overrideProf)
 	} else {
 		p, err = mgr.GetCurrent()
 	}
@@ -800,7 +797,7 @@ func applyProfileRule(paths *config.Paths, ra runArgs) (_ runArgs, plain bool) {
 	}
 	rule := p.Manifest.AccountForHarness(harness)
 	if rule == "" {
-		if envProf != "" {
+		if harness != profile.HarnessClaude && overrideSrc != "" {
 			ra.profile = p.Name
 			return ra, false
 		}
@@ -808,7 +805,7 @@ func applyProfileRule(paths *config.Paths, ra runArgs) (_ runArgs, plain bool) {
 	}
 	if err := validateAccountRuleForHarness(paths, p.Name, rule, harness); err != nil {
 		fmt.Fprintf(os.Stderr, "ccp: account rule of profile %s: %v; running without an account\n", p.Name, err)
-		if envProf != "" {
+		if harness != profile.HarnessClaude && overrideSrc != "" {
 			ra.profile = p.Name
 			return ra, false
 		}

@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -127,6 +128,16 @@ func runInit(cmd *cobra.Command, args []string) error {
 	// Initialize config file
 	if err := initConfigFile(paths); err != nil {
 		fmt.Printf("Warning: could not create config file: %v\n", err)
+	}
+
+	if written, err := ensureAllGlobalShims(paths); err != nil {
+		fmt.Printf("Warning: could not create global harness shims: %v\n", err)
+	} else if len(written) > 0 {
+		binDir := globalBinDir(paths)
+		fmt.Printf("Installed global harness shims in %s: %s\n", binDir, strings.Join(written, ", "))
+		if !dirOnPath(binDir) {
+			fmt.Printf("Put %s first on PATH (for example via mise _.path) so plain harnesses follow your workspace profile automatically.\n", binDir)
+		}
 	}
 
 	fmt.Println()
