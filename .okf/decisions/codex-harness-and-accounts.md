@@ -1,0 +1,50 @@
+---
+type: Decision
+title: "codex harness integration and file-backed multi-account isolation"
+description: "2026-12-09: Built-in codex harness mirrors profiles via CODEX_HOME, never mutates global ~/.codex/config.toml on sync, injects MCP only in isolated renders, isolates accounts via dangling auth.json symlink + cli_auth_credentials_store=file, respects /hooks trust, and selects pools by LRU."
+tags: [decision, codex, harness, accounts]
+status: stable
+decided: 2026-12-09
+covers:
+  - internal/profile/codex.go
+  - internal/profile/codex_accounts.go
+  - internal/profile/render_codex.go
+  - internal/profile/accounts.go
+generated: { by: google-antigravity/gemini-4-neon, at: 2026-12-09T15:00:00Z }
+sources:
+  - id: codex-probes
+    resource: "Live probes against codex-cli 0.175.0 (2026-12-09)"
+    title: OpenAI Codex CLI 0.175.0 live verification
+---
+
+# Decision
+
+Register `codex` as a built-in harness (`profile.HarnessCodex`) alongside `claude`, `agy`, `opencode`, `omp`, and `pi`, using `CODEX_HOME` as its single isolation root.
+
+1. **Global sync (`ccp codex sync`) never edits `~/.codex/config.toml`.**
+   - `codexSyncTo` writes only `AGENTS.md` (merged `CLAUDE.md`, rules, and output style), `skills/`, `prompts/`, `agents/*.toml`, and `hooks.json` (`0600`), tracking copies in `~/.ccp/state/codex.json`.
+   - Codex stores user settings, trust, and MCP servers in `~/.codex/config.toml` (which Codex owns and rewrites). Following ccp's rule against modifying program-owned config files, global sync skips `mcp.json` with a diagnostic note rather than editing `~/.codex/config.toml`.
+2. **Isolated sessions (`ccp run`) merge `mcp.json` into `<render>/config.toml`.**
+   - `RenderCodexSessionWithAccountAt` creates `~/.ccp/state/render/codex/<key>/`, copies the user's `config.toml` into `<render>/config.toml` (`0600`), injects `[mcp_servers.<name>]` from `<profile>/mcp.json`, and sets `CODEX_HOME=<render>`.
+   - Runtime state (`sessions/`, `log/`, `sqlite/`, `memories/`, `history.jsonl`, `models_cache.json`, `version.json`) is allowlist-symlinked from real `CODEX_HOME` so conversation history stays shared.
+3. **Accounts isolate via `cli_auth_credentials_store = "file"` and a dangling `auth.json` symlink.**
+   - Each `codex` account owns `<account>/codex-home/auth.json` (`0700` dir, `0600` file).
+   - For account runs, `<render>/config.toml` sets `cli_auth_credentials_store = "file"` and `<render>/auth.json` is symlinked to `<account>/codex-home/auth.json` before launch (`ensureCodexAccountAuthLink`).
+   - Verified live on `codex-cli 0.175.0`: when `render/auth.json` is a dangling symlink into `account/codex-home/auth.json`, `codex login status` reports `Not logged in`, and `codex login --with-api-key` follows the symlink and writes `auth.json` (`0600`) inside the account folder without touching `~/.codex/auth.json` or macOS Keychain.
+4. **Never bypass `/hooks` trust prompts.**
+   - `ccp` copies native `hooks.json` (`0600`) and relies on Codex's native `/hooks` security review rather than passing `--dangerously-bypass-hook-trust`.
+5. **Account pools use least-recent-use (`LRU`).**
+   - Codex CLI provides no non-interactive quota API. `internal/accountusage` stats `<account>/codex-home/auth.json` (non-empty) for login status, reports `NoCodexUsage`, and ranks `--account auto` / `auto:<pool>` by oldest `.ccp-last-used`.
+
+# Rejected alternatives
+
+- **Editing global `~/.codex/config.toml` on `ccp codex sync`:** couples `ccp` to a file `codex` rewrites on TUI changes (setting models, approval modes, project trust) and violates ownership separation.
+- **Sharing `~/.codex/auth.json` or Keychain across accounts:** prevents concurrent isolated logins and mixes credentials between work/personal pools.
+- **Separate `CODEX_HOME` per account without shared `sessions/` symlink:** splits session resume history across accounts when switching pools on the same project.
+
+# Verification (2026-12-09, `codex-cli 0.175.0`)
+
+- `ccp doctor --probe codex`: `OK (flags + contract + render-load + temp render of 'e2e')` (`codex mcp list --json` in isolated temp `CODEX_HOME`).
+- `ccp codex sync`: `codex debug prompt-input` saw merged `AGENTS.md` (`CLAUDE.md` + rules + style), linked `skills/`, and `agents/*.toml`.
+- `ccp run --account cx1 -- codex mcp list --json`: loaded injected `mcp.json` server cleanly.
+- `ccp run --account cx1 --style none -- codex debug prompt-input`: confirmed `--style none` omitted the style section from `AGENTS.md`.

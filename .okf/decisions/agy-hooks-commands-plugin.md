@@ -49,17 +49,17 @@ that translates its payload into Claude Code's and the hook's answer back
 |-------------|------------|-------------|
 | `SessionStart` | `SessionStart` | `source: startup`; context becomes an injected system message |
 | `UserPromptSubmit` | `PreInvocation` with `invocationNum` 0 | `invocationNum` starts at 0 on each user turn and goes up inside it, also after a Stop hook continues[^agy-hook-probe]; `prompt` is `lastUserInput`; a block ends the turn with an error message |
-| `PreToolUse` | `PreToolUse` | Tool name and arguments mapped (below); `allow` → `auto_approve`, `ask` → `ask`, `deny` or exit 2 → `deny`; the strictest answer wins |
+| `PreToolUse` | `PreToolUse` | Tool name and arguments mapped (below); `allow` → `allow` (`auto_approve` replaced in agy 1.5.27), `ask` → `ask`, `deny` or exit 2 → `deny`; `updatedInput` → `overwrite` via `AgyOutputForTool` |
 | `PostToolUse` | `PostToolUse` | agy takes no answer; context is held (below) |
-| `Stop` | `Stop` | `decision: block` or exit 2 → `decision: continue` with the reason; `stop_hook_active` is `executionNum > 0` (`continuationActive` stays false after a continue[^agy-hook-probe]) |
+| `Stop` | `Stop` | `decision: block` or exit 2 → `decision: continue` with the reason; `stop_hook_active` is `continuationActive \|\| executionNum > 0` |
 | `SubagentStop`, others | none | Reported as not ported |
 
-Tool names: `run_command` → `Bash`, `grep_search` → `Grep`, `view_file` → `Read`,
-`write_to_file` → `Write`, `replace_file_content` → `Edit`, `multi_replace_file_content` →
-`MultiEdit`, `find_by_name` → `Glob`, `list_dir` → `LS`, `search_web` → `WebSearch`,
+Tool names: `run_command` → `Bash`, `grep_search` → `Grep`, `view_file` and `read_file` → `Read`,
+`write_to_file` and `write_file` → `Write`, `replace_file_content`, `multi_replace_file_content` and `edit_file` →
+`Edit`, `find_by_name` → `Glob`, `list_dir` → `LS`, `manage_task` → `Bash`, `search_web` → `WebSearch`,
 `read_url_content` → `WebFetch`, `invoke_subagent` → `Task`, `call_mcp_tool` →
-`mcp__<server>__<tool>`, with the keys of its `Arguments` object lifted into `tool_input`, as
-Claude Code gives an MCP hook the tool's own arguments.[^agy-hooks-doc] agy's own argument keys are kept and Claude Code's are
+`mcp__<server>__<tool>`, with the keys of its `Arguments` object lifted into `tool_input` (updated in
+2026-12-09 for agy 1.5.27 tool names and `updatedInput` → `overwrite`).[^agy-hooks-doc] agy's own argument keys are kept and Claude Code's are
 added beside them (`command`, `pattern`, `path`, `file_path`, ...). The adapter applies each hook's
 Claude Code matcher itself; the agy matcher is only the translated union, or empty when one cannot
 be translated.
@@ -111,6 +111,9 @@ The profile's [`mcp.json`](/decisions/profile-mcp-file.md) reaches Claude Code t
   is a second copy of them (`copyMode` in `syncCopies`; a wider mode is narrowed on the next sync).
 - **A server that uses `${VAR}` is not ported.** Claude Code fills it from the environment; in an
   agy plugin the same text asks the user for a value.[^agy-plugins-doc]
+- **Server names follow agy's identifier and 64-character prefix limits (2026-12-09).** Non-matching
+  names (`^[A-Za-z0-9_-]+$`) or `len("mcp_ccp_" + name + "_") >= 64` are skipped and reported; length
+  `>= 48` warns in sync notes. `ccp doctor --probe agy` runs `agy plugin validate <dir> --json`.
 
 # Verified
 

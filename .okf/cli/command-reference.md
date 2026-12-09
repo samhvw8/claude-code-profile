@@ -20,7 +20,7 @@ sources:
 # Visibility
 
 Power-user commands are hidden from `--help` but still work ([decision](/decisions/command-surface.md)).
-Hidden as of 2026-09-14:[^hidden-cmds] `auto`, `env`, `harness`, `hub outdated`, `hub prune`, `hub protect`,
+Hidden as of 2026-09-14:[^hidden-cmds] `auto`, `codex`, `env`, `harness`, `hub outdated`, `hub prune`, `hub protect`,
 `hub unprotect`, `hub rename`, `agy`, `omp`, `opencode`, `pi`, `profile check`, `profile clone`, `profile diff`, `run`,
 `session`, `usage`. Flags: [command flags](/cli/command-flags.md).
 
@@ -32,20 +32,20 @@ Hidden as of 2026-09-14:[^hidden-cmds] `auto`, `env`, `harness`, `hub outdated`,
 | `ccp migrate` | Run migrations from older ccp versions; `--accounts` (opt-in) moves each profile's Claude login into the account of the same name | `ccp migrate --accounts --dry-run` |
 | `ccp reset` | Undo ccp and restore `~/.claude`; the plan lists account folders and their orphaned logins | `ccp reset` |
 | `ccp use <name> [--local]` | Set the project profile (`mise.toml`/`.envrc`, or `mise.local.toml` with `--local`) | `ccp use dev --local` |
-| `ccp use <name> --harness <h> [--local]` | Configure project profile `CCP_<H>_PROFILE` for `claude`, `agy`, `opencode`, `omp`, or `pi` via `mise.local.toml` (`.envrc` fallback) and shared `~/.ccp/bin/harnesses/` shims (`CCP_BYPASS=1` skips shim) | `ccp use default --harness agy` |
+| `ccp use <name> --harness <h> [--local]` | Configure project profile `CCP_<H>_PROFILE` for `claude`, `agy`, `codex`, `opencode`, `omp`, or `pi` via `mise.local.toml` (`.envrc` fallback) and shared `~/.ccp/bin/harnesses/` shims (`CCP_BYPASS=1` skips shim) | `ccp use default --harness codex` |
 | `ccp use --harness <h> --clear [--local]` | Remove project per-harness profile override and drop `~/.ccp/bin/harnesses` from `_.path` when empty | `ccp use --harness agy --clear` |
 | `ccp use <name> --accounts [--pool <p>]` | Deprecated (hidden): set the project profile and write a project shim `.ccp/bin/claude` that picks the profile's (or pool's) freest account; use `ccp account use` instead | `ccp use companyA --accounts` |
 | `ccp use <name> -g` | Set the global profile (`~/.claude` symlink) | `ccp use quickfix -g` |
 | `ccp use --show` | Show the current global profile and active `CCP_*_PROFILE` overrides | `ccp use --show` |
 | `ccp which [--path]` | Show the active profile (and account), or its directory | `ccp which --path` |
 | `ccp account [list] [--json]` | List accounts with harness, profile, pool, email, 5-hour and weekly use, last use and token state; text output also shows unmanaged logins read-only (`Other logins (not accounts)`) | `ccp account` |
-| `ccp account add <name> [<profile>] [--harness claude\|agy] [--pool <p>]` | Create an account for a profile (default: the current one), optionally in a pool; Claude accounts log in via `ccp run --account <name>` and `/login`, `--harness agy` accounts sign in via `ccp run --account <name>` | `ccp account add ca1 companyA` |
-| `ccp account remove <name> [--all] [--force]` | Delete an account's login (it can log in again), or with `--all` the login and its data (account folder; for agy also `~/.gemini/antigravity-cli-ccp-<name>/` and `~/.ccp/state/agy-settings/<name>.json`); refused while a session runs on it, asks to confirm unless `--force` (alias `rm`) | `ccp account remove ca1` |
-| `ccp account use [<name>\|auto\|auto:<pool>] [--profile <p>] [--clear]` | Bind an [account rule](/decisions/profile-account-rule.md) to a profile (default: the current one); plain `claude` runs on it wherever the profile loads, through the shim `~/.ccp/bin/claude`. No value prints the rule | `ccp account use auto --profile companyA` |
+| `ccp account add <name> [<profile>] [--harness claude\|agy\|codex] [--pool <p>]` | Create an account for a profile (default: the current one), optionally in a pool; sign in via `ccp run --account <name>` | `ccp account add ca1 companyA` |
+| `ccp account remove <name> [--all] [--force]` | Delete an account's login (it can log in again), or with `--all` the login and its data (account folder; for agy also `~/.gemini/antigravity-cli-ccp-<name>/` and `~/.ccp/state/agy-settings/<name>.json`; for codex `codex-home/`); refused while a session runs on it, asks to confirm unless `--force` (alias `rm`) | `ccp account remove ca1` |
+| `ccp account use [<name>\|auto\|auto:<pool>] [--profile <p>] [--harness <claude\|agy\|codex>] [--clear]` | Bind an [account rule](/decisions/profile-account-rule.md) to a profile (default: the current one); installs `~/.ccp/bin/<harness>` so plain `claude`, `agy`, or `codex` runs on it wherever the profile loads. No value prints the rule | `ccp account use auto --profile companyA --harness agy` |
 | `ccp account token <name> [--clear]` | Store a `claude setup-token` token for a Claude account (stdin, or a no-echo prompt; never an argument) so `ccp run <profile> --account <name>` runs it on profiles it is not linked to; `--clear` deletes it ([decision](/decisions/account-tokens.md)) | `pbpaste \| ccp account token ca1` |
 | `ccp account pool <name> <pool>\|--clear` | Put an account in a pool for `--account auto:<pool>`, or take it out (rewrites only the pool) | `ccp account pool ca1 company` |
 | `ccp status` | Status and health; with accounts, each one's harness, profile, pool (POOL column), email, 5-hour and 7-day use, last use and token state (TOKEN column) | `ccp status` |
-| `ccp doctor [--fix] [--probe [harness]]` | Diagnose (accounts with a missing profile or broken links; MCP servers only on one account; `~/.ccp/bin/harnesses` shim integrity when present; on macOS, warns on orphan Claude Keychain items), with `--fix` repair, and with `--probe [harness]` run non-model flag/contract checks, live `omp` RPC no-leak probe, and temp-render checks for `agy`, `opencode`, `omp`, and `pi` | `ccp doctor --probe` |
+| `ccp doctor [--fix] [--probe [harness]]` | Diagnose (accounts with a missing profile or broken links; MCP servers only on one account; `~/.ccp/bin/harnesses` shim integrity when present; on macOS, warns on orphan Claude Keychain items), with `--fix` repair, and with `--probe [harness]` run non-model flag/contract checks, `agy plugin validate --json`, live `omp` RPC no-leak probe, and temp-render checks for `agy`, `codex`, `opencode`, `omp`, and `pi` | `ccp doctor --probe` |
 | `ccp usage` | Hub item usage across profiles (hidden) | `ccp usage` |
 | `ccp env [<profile>]` | Configure a project env for a profile, optionally under an account (`auto`: shell format only) (hidden) | `ccp env default --account work1 --format=mise` |
 | `ccp config init` | Write a default `ccp.toml` | `ccp config init` |
@@ -120,7 +120,7 @@ Workflow and discovery layouts: [source system](/features/source-system.md).
 | `ccp unlink <profile> <path>` | Unlink a hub item | `ccp unlink quickfix skills/vue-dev` |
 | `ccp auto [--path]` | Profile from `.ccp.yaml` (hidden) | `ccp auto --path` |
 | `ccp session [<profile>]` | Shell with the profile active, optionally under an account (`auto` picks among the profile's accounts; `auto:<pool>` among pool members already linked to the profile, never a relink) (hidden) | `ccp session --account work2` |
-| `ccp run [<profile>] [--style <name\|none>] [--account <name>\|auto\|auto:<pool>] [-- [<cmd>] [args...]]` | Run `claude`, `agy`, `opencode`, `omp`, `pi`, or any command with a profile active (when `<profile>` and `--account` are omitted, reads `CCP_<H>_PROFILE` for the target harness; isolates `agy`, `opencode`, `omp`, `pi` via per-session renders when needed; `--style` overrides output style; hidden) | `ccp run dev --style concise -- agy` |
+| `ccp run [<profile>] [--style <name\|none>] [--account <name>\|auto\|auto:<pool>] [-- [<cmd>] [args...]]` | Run `claude`, `agy`, `codex`, `opencode`, `omp`, `pi`, or any command with a profile active (when `<profile>` and `--account` are omitted, reads `CCP_<H>_PROFILE` for the target harness; isolates `agy`, `codex`, `opencode`, `omp`, `pi` via per-session renders when needed; `--style` overrides output style; hidden) | `ccp run dev --style concise -- agy` |
 
 # omp (hidden)
 
@@ -151,6 +151,16 @@ Behavior: [opencode integration](/features/opencode.md).
 | `ccp hook-adapt agy <event> <hooks-file>` | Run by agy, not by hand: runs the profile's Claude Code hooks for an agy hook event and prints their answer in agy's format | — |
 
 Behavior: [agy integration](/features/agy.md).
+
+# codex (hidden)
+
+| Command | Description | Example |
+|---------|-------------|---------|
+| `ccp codex sync [profile]` | Mirror `AGENTS.md` (merged context + rules + style), linked `skills/` and `prompts/`, TOML `agents/*.toml`, and `hooks.json` (`0600`) into `CODEX_HOME` (default `~/.codex`); never writes global `config.toml`; opts in to following | `ccp codex sync` |
+| `ccp codex status` (or `list`) | Show the synced profile and managed copies/links under `CODEX_HOME` | `ccp codex status` |
+| `ccp codex remove` | Remove ccp-owned copies, links, style carrier, and follow state for `codex` | `ccp codex remove` |
+
+Behavior: [codex integration](/features/codex.md).
 
 # pi (hidden)
 

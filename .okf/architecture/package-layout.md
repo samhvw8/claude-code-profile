@@ -27,7 +27,10 @@ internal/
 ├── hub/          # Hub scanning, item management, settings templates, bundles, item-name validation
 ├── migration/    # Init, reset, legacy YAML/flatten/fragment & account login migrations
 ├── picker/       # Bubble Tea multi-select TUI with fuzzy search
-├── profile/      # Profile CRUD, manifest, settings generation, sync, drift, harness & omp sync/render
+├── profile/      # Profile CRUD, manifest, settings generation, sync, drift, harness & omp/agy/codex/opencode/pi sync/render
+│   ├── codex.go          # Global CODEX_HOME sync, TOML agent conversion, merged AGENTS.md + style
+│   ├── codex_accounts.go # Codex account metadata and codex-home/auth.json isolation
+│   └── render_codex.go   # Per-session CODEX_HOME render, mcp.json -> config.toml injection, auth link
 ├── source/       # Unified source system (providers, registries, installer, shadow links)
 └── symlink/      # Platform-specific symlink operations (unix/windows build tags)
 

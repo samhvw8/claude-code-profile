@@ -24,10 +24,11 @@ Settled choices with their rationale. Do not re-open one without a user request;
 
 # Other harnesses
 
+* [codex harness integration and file-backed multi-account isolation](codex-harness-and-accounts.md) - 2026-12-09: Built-in `codex` harness mirrors profiles via `CODEX_HOME`, never mutates global `config.toml` on sync, injects MCP in isolated renders, isolates accounts via `auth.json` symlink + `cli_auth_credentials_store = "file"`, and selects pools by LRU.
 * [pi: merge CLAUDE.md and rules into AGENTS.md from an embedded built-in manifest](pi-merged-context-and-builtin-manifests.md) - 2026-12-04: `[context] mode = "merge"` writes `CLAUDE.md` + harness-filtered rules into `AGENTS.md` through the copy ledger (upgrading ccp-profile symlinks only), `pi.toml` lives under `//go:embed harnesses/*.toml` with anti-shadowing, and `prompts/` command linking was verified against `pi` 1.8.0.
 * [agy: hooks, commands and MCP servers travel in a plugin ccp owns](agy-hooks-commands-plugin.md) - 2026-11-29: ccp agy sync writes plugins/ccp/: the profile's Claude Code hooks, unchanged, run through 'ccp hook-adapt' (Claude Code's hook contract is the shared form), its commands as skills, and the mcp.json servers agy does not already have (mode 0600); supersedes "hooks and commands are not mirrored".
 * [Custom harness plugins use TOML manifests or JSON exec plugins](harness-plugins-toml-and-exec.md) - 2026-11-22: Hybrid non-JS harness extensibility via `~/.ccp/harnesses/<id>.toml` or `ccp-harness-<id>` executables producing a validated `HarnessPlan` applied by ccp's shared copy/link/style ledgers.
-* [agy accounts use file token mode](agy-accounts-file-token-mode.md) - 2026-11-20: Account bindings gain harness = "agy"; each agy account runs with --app_data_dir, SSH_CLIENT and (since 2026-11-28) AGY_CLI_FORCE_FILE_TOKEN_STORAGE, merged settings.json; since 2026-11-28 no agy usage reads (picked by least recent use).
+* [agy accounts use file token mode](agy-accounts-file-token-mode.md) - 2026-11-20 (updated 2026-12-09): Account bindings gain harness = "agy"; each agy account runs with --app_data_dir, SSH_CLIENT and AGY_CLI_FORCE_FILE_TOKEN_STORAGE, merged settings.json; since 2026-12-09 reads live quota via official 'agy usage --json'.
 * [agy: converted copies, skill links, GEMINI.md](agy-copies-links-and-gemini-md.md) - Why ccp agy sync converts agents and rules, links skills and CLAUDE.md, writes the output style to GEMINI.md, and (until 2026-11-29) mirrored no hooks or commands.
 
 # omp integration (oldest first)

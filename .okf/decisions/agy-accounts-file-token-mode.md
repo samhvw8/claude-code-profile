@@ -1,7 +1,7 @@
 ---
 type: Decision
 title: "agy accounts use file-based token storage with --app_data_dir, SSH_CLIENT and the force variable"
-description: "2026-11-20: Account bindings gain harness = \"agy\" (default claude). Each agy account runs in ~/.gemini/antigravity-cli-ccp-<name>/ with SSH_CLIENT and AGY_CLI_FORCE_FILE_TOKEN_STORAGE set (the second since 2026-11-28: agy 1.5.16+ ignores SSH_CLIENT while the Keychain is unlocked). Since 2026-11-28 ccp reads no agy usage (agy accounts are picked by least recent use), passes the merged main settings with --settings instead of writing agy's settings.json, and warns when agy's shared config holds another profile."
+description: "2026-11-20 (updated 2026-12-09): Account bindings gain harness = \"agy\" (default claude). Each agy account runs in ~/.gemini/antigravity-cli-ccp-<name>/ with SSH_CLIENT and AGY_CLI_FORCE_FILE_TOKEN_STORAGE set, and merged settings passed via --settings. Since 2026-12-09 (agy 1.5.27), ccp reads live quota via the official 'agy usage --json' subcommand (cached in .ccp-usage.json) and supports global ~/.ccp/bin/agy account rules via 'ccp account use --harness agy'."
 tags: [decision, agy, accounts, activation]
 decided: 2026-11-20
 generated: { by: claude-code/claude-fable-5-2, at: 2026-11-28T16:40:00Z }
@@ -47,8 +47,28 @@ and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` together ([why](#the-force-variable-202
   it ([below](#session-settings-and-profile-content-2026-11-28)). Without a main file there is no
   session file and no flag. A `--settings` given after `--` is refused, like `--app_data_dir`.
 - Sign-in (`internal/accountusage`): an agy account counts as signed in when
-  `antigravity-oauth-token` exists and is non-empty; the file is never read and agy is never run.
-  ccp reads **no agy usage** ([below](#no-agy-usage-reads-2026-11-28)).
+  `antigravity-oauth-token` exists and is non-empty. Since 2026-12-09 (superseding the
+  2026-11-28 no-usage decision), `ccp` reads live quota via `agy [--app_data_dir=...] usage --json`
+  and falls back to LRU (`.ccp-last-used`) if unavailable.
+
+# Official `agy usage --json` quota restored (2026-12-09, agy 1.5.27)
+
+Antigravity CLI 1.5.27 added the built-in `agy usage --json` command, removing the need for
+unsupported `-p /usage` prompts (`antigravity-cli#1045`). Because `agy usage --json` is an
+official subcommand that reads account quota cleanly and returns `Error: Please sign in...` when
+signed out:
+
+- `internal/accountusage` restores `ReadAgy` (`fetchAgy` invoking `ResolveRealBinary("agy")` with
+  `--app_data_dir=antigravity-cli-ccp-<name> usage --json`, `CCP_BYPASS=1`, cached in
+  `.ccp-usage.json` under the TTL).
+- `ReadOtherLogins` includes un-managed plain `agy` (`OtherKindAgyPlain`) by running `agy usage
+  --json` without `--app_data_dir` when plain Antigravity credentials exist.
+- `Pick` selects `--account auto` / `auto:<pool>` for `agy` using lowest 5h/7d quota utilization
+  first, breaking ties and missing-quota states by oldest `.ccp-last-used`.
+- `ccp account use <name|auto|auto:<pool>> --profile <p> --harness agy` stores `account_agy` in
+  `profile.toml` and maintains the `~/.ccp/bin/agy` shim.
+
+# No agy usage reads (2026-11-28, superseded 2026-12-09 by `agy usage --json`)
 
 # Session settings and profile content (2026-11-28)
 

@@ -4,7 +4,7 @@ title: profile.toml manifest
 description: Schema of the per-profile manifest that declares which hub items and settings template a profile uses.
 resource: internal/profile/manifest.go
 tags: [reference, schema, profiles]
-generated: { by: claude-code/claude-opus-5, at: 2026-09-14T00:50:10Z }
+generated: { by: google-antigravity/gemini-4-neon, at: 2026-12-09T15:00:00Z }
 sources:
   - id: ccp-spec
     resource: "docs/ccp-spec.md (removed 2026-09-14 by the OKF migration)"
@@ -23,7 +23,9 @@ sources:
 | `name` | string | Profile name, matches the directory |
 | `description` | string | Optional |
 | `settings-template` | string | Optional [settings template](/reference/settings-templates.md) name |
-| `account` | string | Optional [account rule](/decisions/profile-account-rule.md): an account name, `auto` or `auto:<pool>`; set with `ccp account use` |
+| `account` | string | Optional Claude [account rule](/decisions/profile-account-rule.md): an account name, `auto` or `auto:<pool>`; set with `ccp account use` |
+| `account_agy` | string | Optional agy [account rule](/features/agy.md): an account name, `auto` or `auto:<pool>`; set with `ccp account use --harness agy` |
+| `account_codex` | string | Optional codex [account rule](/features/codex.md): an account name, `auto` or `auto:<pool>`; set with `ccp account use --harness codex` |
 | `created`, `updated` | datetime | Timestamps |
 | `[hub].skills/agents/hooks/rules/commands/output-styles` | string list | Hub item names to link; `output-styles` makes a style selectable by `outputStyle` |
 | `[hub].bundles` | string list | [Bundle](/features/bundles.md) names only; members are not recorded |

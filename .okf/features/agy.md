@@ -1,10 +1,15 @@
 ---
 type: Feature
 title: "agy (Antigravity CLI) integration"
-description: "Mirroring a profile into Antigravity CLI's ~/.gemini/config: context link, GEMINI.md style, converted rules and agents, skill links, hooks, commands and MCP servers in a ccp plugin, ownership, and following."
+description: "Mirroring a profile into Antigravity CLI's ~/.gemini/config: context link, GEMINI.md style, converted rules and agents, skill links, hooks, commands and MCP servers in a ccp plugin, agy 1.5.27 usage/probe/rule upgrades, ownership, and following."
 resource: internal/profile/agy.go
+covers:
+  - internal/profile/agy.go
+  - internal/profile/agy_plugin.go
+  - internal/hookadapt/agy.go
+  - internal/accountusage/accountusage.go
 tags: [feature, integration, agy]
-generated: { by: claude-code/claude-fable-5-2, at: 2026-11-29T03:40:00Z }
+generated: { by: google-antigravity/gemini-4-neon, at: 2026-12-09T15:00:00Z }
 sources:
   - id: agy-loader-tests
     resource: "Hands-on tests of agy v1.5.6's global config loading (orchestrator session, 2026-11-12)"
@@ -40,11 +45,12 @@ ignored. The body is kept; the frontmatter becomes:
 | Claude Code rule | agy rule |
 |------------------|----------|
 | `paths:` (string or list) | `trigger: glob` and `globs:` — one comma-separated string; brace sets expanded (`**/*.{ts,tsx}` → `**/*.ts, **/*.tsx`); relative globs prefixed with `**/` because agy matches absolute paths |
+| `alwaysApply: false` + non-empty `description` (no `paths:`) | `trigger: model_decision`, keeping `description` |
 | anything else | `trigger: always_on`, as Claude Code loads it |
 | `description` | kept |
-| `alwaysApply`, other keys | dropped |
+| `alwaysApply`, other keys | dropped (after inspecting `alwaysApply: false`) |
 
-agy truncates a rule file at 24,000 bytes; a larger rule is still written and reported.
+agy truncates a rule file at 24,000 bytes; a larger rule is still written and reported. `ccp agy sync` also warns when total active always-on context exceeds `20,000` tokens (`agyRulesTokenBudget`).
 
 # Agent conversion
 
@@ -53,9 +59,9 @@ agy truncates a rule file at 24,000 bytes; a larger rule is still written and re
 | `name` | kept, else the file stem; a built-in agy name (`self`, `browser`, `research`, `deepagent`, `review-agent`) gets a `claude-` prefix. The file is `agents/<name>.md` |
 | `description` | kept; an agent without one is skipped and reported |
 | — | `subagent: true`, `mainAgent: false` |
-| `tools` (comma string or list) | mapped and deduplicated: Read/Glob/Grep/LS/NotebookRead → `read_file`; Edit/MultiEdit/NotebookEdit → `edit_file`; Write → `write_file`; Bash/BashOutput/KillShell → `run_command` + `manage_task`; WebSearch/WebFetch → `search_web`; the rest (Task, TodoWrite, Skill, `mcp__*`) dropped — agy adds MCP and messaging tools to every agent |
-| no `tools` | all six agy tools, minus those a bare-name `disallowedTools` entry removes (Read, Edit, Write, Bash; `search_web` only when both WebSearch and WebFetch are disallowed). `Bash(rm:*)` narrows a tool and removes nothing |
-| `model` | `haiku` → `flash`, `opus` → `pro`; anything else omitted |
+| `tools` (comma string or list) | mapped and deduplicated: Read/Glob/Grep/LS/NotebookRead → `read_file`; Edit/MultiEdit/NotebookEdit → `edit_file`; Write → `write_file`; Bash/BashOutput/KillShell → `run_command` + `manage_task`; WebSearch/WebFetch → `search_web`; AskUserQuestion → `ask_question`; Task/Agent → `invoke_subagent`; TodoWrite, Skill, `mcp__*` dropped — agy adds MCP and messaging tools to every agent |
+| no `tools` | all eight mapped agy tools, minus those a bare-name `disallowedTools` entry removes (`Read`, `Edit`, `Write`, `Bash`, `AskUserQuestion`, `Task`/`Agent`, and `search_web` only when both `WebSearch` and `WebFetch` are disallowed). `Bash(rm:*)` narrows a tool and removes nothing |
+| `model` | `haiku` → `flash`, `opus` → `pro`; native `flash`, `flash_lite`, `pro`, `inherit` pass through unchanged; anything else omitted |
 | `color`, `effort`, `maxTurns`, others | dropped |
 
 `tools` is always written, even as `[]`: an agy agent without the field gets a small read-only
@@ -72,7 +78,7 @@ user's `hooks.json`, `mcp_config.json`, or pre-existing user plugins
 
 - `ccp hook-adapt agy <event> <claude-hooks.json>` (hidden) reads agy's payload, runs the matching
   Claude Code hooks with the payload they expect (`tool_name`, `tool_input`, `prompt`, `cwd`,
-  `stop_hook_active`, plus `harness: "agy"`), and prints their merged answer in agy's format.
+  `stop_hook_active` from `continuationActive || executionNum > 0`, plus `harness: "agy"`), and prints their merged answer in agy's 1.5.27 format (`PreToolUse` `"allow"` + `updatedInput` → `overwrite`).
 - Context from a tool hook waits in `~/.ccp/state/agy-hooks/<conversationId>.ctx` until the next
   model call.
 - Not ported, and named in the report: hooks on an event agy lacks (`SubagentStop`), a hook whose
@@ -83,9 +89,13 @@ user's `hooks.json`, `mcp_config.json`, or pre-existing user plugins
   notes it, and places its commands in `plugins/ccp/`.
 - A command's `argument-hint` and `$ARGUMENTS` get one explaining line each; `allowed-tools` is
   dropped; links relative to the command file become absolute.
-- MCP servers: `url` becomes `serverUrl`; `headers`, `command`, `args`, `env` are kept. Not
+- MCP servers: `url` becomes `serverUrl`; `headers`, `command`, `args`, `env` are kept. Server names
+  must match `^[A-Za-z0-9_-]+$` and fit within agy's 64-character `mcp_ccp_<name>_` tool-prefix limit
+  (servers at or above 48 chars emit a warning; `>= 64` or invalid names are skipped and reported). Not
   ported, and named in the report: a server whose name is in the user's own `mcp_config.json` or
   in another plugin, and a server that uses `${VAR}`.
+- `ccp doctor --probe agy` checks `VerifyAgyHelpContract` and runs `agy plugin validate <dir> --json`
+  (`CCP_BYPASS=1`) on rendered plugins.
 - When a plugin folder has nothing left to carry, ccp removes it cleanly without removing `plugins/`.
 
 # Ownership and safety
@@ -129,8 +139,12 @@ items in `permissions.{allow,deny,ask}` and `trustedWorkspaces`; ccp never write
 already holds the requested profile and its `GEMINI.md` matches (and no `--style` override is
 given), `ccp run` launches against `~/.gemini/config` directly; otherwise it renders an isolated
 `--gemini_dir` under `~/.ccp/state/render/agy/<key>/` and passes a relative `--app_data_dir` so
-the account's login and history stay in `~/.gemini/antigravity-cli-ccp-<name>/`. ccp reads no agy
-quota (since 2026-11-28); `--account auto` picks agy accounts by least recent use. Rationale and limits:
+the account's login and history stay in `~/.gemini/antigravity-cli-ccp-<name>/`. Since
+2026-12-09 (agy 1.5.27), `ccp` reads live agy quota through the official `agy [--app_data_dir=...] usage --json`
+subcommand (cached in `.ccp-usage.json`), reports plain un-managed `agy` under `Other logins`, and
+ranks `--account auto` / `auto:<pool>` by lowest quota utilization first (falling back to LRU when
+usage fails). `ccp account use [<name>|auto|auto:<pool>] --profile <p> --harness agy` persists
+`account_agy` in `profile.toml` and installs the `~/.ccp/bin/agy` shim. Rationale and limits:
 [agy accounts decision](/decisions/agy-accounts-file-token-mode.md).
 
 [^agy-loader-tests]: agy v1.5.6 loads `AGENTS.md`/`GEMINI.md` always-on without frontmatter, `rules/*.md` only with `trigger` frontmatter, `skills/<name>/SKILL.md` with a non-empty description, and `agents/<name>.md` with `name`, `description`, `tools`, `subagent`, `mainAgent`, `model`.

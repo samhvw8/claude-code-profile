@@ -11,4 +11,5 @@
 * [omp (oh-my-pi)](omp/) - Mirroring a profile into omp's own agent directory: what is linked, global context, switching, health, teardown.
 * [opencode](opencode.md) - Mirroring a profile into opencode: what opencode already reads, what ccp converts and writes, ownership, and when it follows automatically.
 * [agy (Antigravity CLI)](agy.md) - Mirroring a profile into ~/.gemini/config: context link, GEMINI.md style, converted rules and agents, skill links, ownership, and following.
+* [codex (OpenAI Codex CLI)](codex.md) - Mirroring a profile into CODEX_HOME: merged AGENTS.md, skills, prompts, TOML agents, hooks.json, isolated session MCP injection, and multi-account auth.
 * pi - `ccp pi sync` carries the output style only; see [output styles](output-styles.md).

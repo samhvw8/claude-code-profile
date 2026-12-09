@@ -53,7 +53,12 @@ Command-surface cleanup, `ccp why`, `ccp ls`, global `--json` contract, and addi
   applies `settings.json`, and syncs opted-in global harnesses; `ccp run --style <name|none>` overrides style
   per session across `claude`, `agy`, `opencode`, `omp`, and `pi`; `agy` also receives `plugins/ccp/skills/output-style/SKILL.md`
   (`/output-style`) when the profile links output styles.
-- **`ccp doctor --probe [harness]`:** Non-model check verifying required launch flags on `PATH` and temp-rendering the active profile.
+- **`ccp doctor --probe [harness]`:** Non-model check verifying required launch flags on `PATH` and temp-rendering the active profile (plus `agy plugin validate --json` for `agy` and `codex mcp list --json` no-leak check for `codex`).
+
+## Addendum (2026-12-09): Built-in `codex` harness & per-harness `ccp account use`
+
+- **Built-in `codex` support:** Added `codex` to `ccp run`, `ccp use --harness codex` (`CCP_CODEX_PROFILE`), `ccp codex sync|status|remove`, `ccp profile sync --harness codex`, `ccp account --harness codex`, and `ccp doctor --probe codex` ([codex decision](/decisions/codex-harness-and-accounts.md)).
+- **Per-harness global account shims:** `ccp account use [<name>|auto|auto:<pool>] --profile <p> --harness <claude|agy|codex>` stores `account`, `account_agy`, or `account_codex` in `profile.toml`, creates `~/.ccp/bin/{claude,agy,codex}`, and auto-applies the rule during `ccp run` when `--account` is omitted.
 
 ## TOS-safe boundary
 
