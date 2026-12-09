@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-09
+* 11:16 **Update**: Release v0.67.0: per-source agy command plugins, per-project harness shims, contract probes, and package consolidation
 * 10:58 **Update**: Split agy command sync into per-source plugins under plugins/<source>/ while keeping hooks, MCP, local commands, and output-style in plugins/ccp/
 
 ## 2026-12-08
