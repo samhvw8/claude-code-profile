@@ -1,11 +1,11 @@
 ---
 name: ccp
-description: "Use and manage ccp (Claude Code Profile Manager CLI). Use when switching or creating profiles, configuring per-project profiles or per-harness shims (`ccp use --harness`), running isolated harness sessions (`ccp run`, `--style`), switching output styles (`ccp profile style`), running `ccp doctor --probe`, linking hub items or project-only skills (`ccp project install --link`), managing Claude or agy accounts/pools/tokens (`ccp account`, `--account auto`), or initializing/migrating ccp. For Go development of ccp itself, use `ccp-dev`."
+description: "Use and manage ccp (Claude Code Profile Manager CLI). Use when switching or creating profiles, configuring per-project profiles or per-harness shims (`ccp use --harness`), running isolated harness sessions (`ccp run`, `--style`), switching output styles (`ccp profile style`), running `ccp doctor --probe`, linking hub items or project-only skills (`ccp project install --link`), managing Claude, agy, or codex accounts/pools/tokens (`ccp account`, `--account auto`), finding or resuming conversations/sessions across profiles, accounts, or harnesses, or initializing/migrating ccp. For Go development of ccp itself, use `ccp-dev`."
 ---
 
 # ccp — Claude Code Profile Manager
 
-Manage Claude Code and multi-harness configurations (`claude`, `agy`, `opencode`, `omp`, `pi`) from one central hub (`~/.ccp/hub/`).
+Manage Claude Code and multi-harness configurations (`claude`, `agy`, `codex`, `opencode`, `omp`, `pi`) from one central hub (`~/.ccp/hub/`).
 
 ## Installation & Init
 
@@ -154,6 +154,67 @@ ccp account remove ca1 [--all] [--force]   # Log out account (--all also removes
 - **Auto pick order:** Claude accounts read 5h/7d usage cached 5 minutes (`agy` rotates by `.ccp-last-used`), preferring seats under 80% (5h) and 95% (7d), lowest usage first, then least recently used.
 - **Migrate existing logins:** run `ccp migrate --accounts [--dry-run]` from a plain terminal (no Claude Code running on those logins) to convert profile logins into named accounts, then bind `ccp account use default --profile default`.
 
+## Finding & Resuming Sessions Across Harnesses
+
+### 1. Check Active Context First
+
+Run these in the target directory to identify the active profile and any per-harness account rule (`account`, `account_agy`, `account_codex`):
+
+```bash
+ccp which                                  # Active profile & account (or ccp which --all in newer builds)
+ccp use --show                             # Global profile and active CCP_*_PROFILE overrides
+ccp account                                # Managed accounts and profile account rules
+```
+
+### 2. Per-Harness Session Storage & Isolation
+
+| Harness | Where sessions live | Shared or isolated | How to list / resume |
+|---|---|---|---|
+| `claude` | `~/.ccp/profiles/shared/projects/<encoded-cwd>/*.jsonl` (or `~/.ccp/profiles/<profile>/projects/` when `projects` is `isolated` in `ccp.toml`; token runs symlink `projects` from the profile) | Shared across profiles & Claude accounts by default | `claude -c` / `claude --resume [id]`, or `ccp run <profile> -- claude --resume` when isolated |
+| `agy` | Default login: `~/.gemini/antigravity-cli/`; managed accounts: `~/.gemini/antigravity-cli-ccp-<account>/` (`conversations/`, `brain/<id>/.system_generated/logs/transcript.jsonl`, `conversation_summaries.db`, `history.jsonl`) | **Isolated per account** (`--app_data_dir` isolates both auth token and conversations; profiles without `account_agy` share default login) | Default login: `CCP_BYPASS=1 agy conversations list`, `CCP_BYPASS=1 agy -c`, `CCP_BYPASS=1 agy -r <id>`; managed account: `ccp run --account <name> -- agy conversations list`, `ccp run --account <name> -- agy -r <id>` |
+| `codex` | Default login (and renders without `--account`): `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (`history.jsonl`, `state_5.sqlite`); managed accounts: `~/.ccp/accounts/<account>/codex-home/sessions/YYYY/MM/DD/rollout-*.jsonl` | Shared across profiles on default login; **isolated per managed account** | `codex resume`, `codex resume --last`, `codex resume --all` (all CWDs); use `CCP_BYPASS=1 codex resume --all` for default login or `ccp run --account <name> -- codex resume --all` for a managed account |
+| `omp` | `~/.omp/agent/sessions/<encoded-cwd>/*.jsonl` | **Shared across `ccp` profiles** (isolated only with `OMP_PROFILE`/`--profile` or `--session-dir`) | `omp -c` / `omp -r [id-or-path]`; import sessions via `omp --from-claude`, `omp --from-codex`, `omp --from-agy` |
+| `opencode` | `~/.local/share/opencode/opencode.db` (SQLite) | **Shared across `ccp` profiles** (`OPENCODE_CONFIG_DIR` isolates config only) | `opencode session list`, `opencode -c`, `opencode -s <session-id>`, `opencode session export <id>` |
+| `pi` | `~/.pi/agent/sessions/<encoded-cwd>/*.jsonl` | **Shared across `ccp` profiles** (`ccp` passes `--session-dir ~/.pi/agent/sessions` / `PI_CODING_AGENT_SESSION_DIR`) | `pi -c`, `pi -r`, `pi --session <path|id>`, `pi --fork <path|id>` |
+
+### 3. Cross-Account & Cross-Session Search Recipes (Read-Only)
+
+- **`agy` workspace/title lookup across every account folder:**
+  ```bash
+  for db in ~/.gemini/antigravity-cli*/conversation_summaries.db; do
+    echo "=== $db ==="
+    q="SELECT conversation_id, last_modified_time, title, workspace_uris FROM conversation_summaries WHERE workspace_uris LIKE '%<folder>%' ORDER BY last_modified_time DESC LIMIT 10;"
+    sqlite3 -readonly "$db" "$q" 2>/dev/null || sqlite3 -readonly "file:$db?immutable=1" "$q"
+  done
+  ```
+- **`agy` full-text grep across compact transcripts:**
+  ```bash
+  rg --hidden -l "<term>" ~/.gemini/antigravity-cli*/brain/*/.system_generated/logs/transcript.jsonl
+  ```
+  - Paths under `antigravity-cli/` belong to the default login (`CCP_BYPASS=1 agy -r <id>`).
+  - Paths under `antigravity-cli-ccp-<name>/` belong to managed account `<name>` (`ccp run --account <name> -- agy -r <id>`).
+  - On macOS, reading `~/.gemini/antigravity-cli/` from inside a sandboxed `agy` session may require bypassing the sandbox.
+- **`claude`:**
+  ```bash
+  rg -l "<term>" ~/.ccp/profiles/shared/projects ~/.ccp/profiles/*/projects
+  ```
+- **`codex`:**
+  ```bash
+  rg -l "<term>" ~/.codex/sessions ~/.ccp/accounts/*/codex-home/sessions
+  ```
+- **`omp` and `pi`:**
+  ```bash
+  rg -l "<term>" ~/.omp/agent/sessions
+  rg -l "<term>" ~/.pi/agent/sessions
+  ```
+- **`opencode`:**
+  ```bash
+  opencode session list
+  sqlite3 -readonly ~/.local/share/opencode/opencode.db "SELECT id, title, directory, time_updated FROM session ORDER BY time_updated DESC LIMIT 10;"
+  ```
+
+> **Never** symlink or merge `conversation_summaries.db` or `conversations/` between two `agy` accounts: concurrent sessions corrupt the SQLite/protobuf state, and conversation auth is tied to the signed-in Google account.
+
 ## Project-Only Skills (Linked)
 
 Link skills from a private or team repo into one project without polluting `~/.ccp/ccp.toml`:
@@ -182,3 +243,4 @@ ccp project remove skills/a                # Remove link; leaves source clone in
 | Shared MCP missing on another account | Put shared servers in `<profile>/mcp.json` (`ccp doctor --fix` collects account-only MCP drift) |
 | Legacy `ccp use <p> --accounts` | Deprecated in favor of `ccp account use auto[:<pool>]` |
 | `ccp` shim blocks real binary | Set `CCP_BYPASS=1` for one invocation to run the underlying binary untouched |
+| Conversations missing after switching `agy`/`codex` account | `agy` (`--app_data_dir`) and `codex` (`codex-home`) isolate conversations per account; nothing is deleted. Use `CCP_BYPASS=1 agy -c` / `CCP_BYPASS=1 codex resume --all` for default login, or `ccp run --account <name> -- agy conversations list` / `codex resume --all` for a managed account |
