@@ -131,19 +131,9 @@ func runUse(_ *cobra.Command, args []string) error {
 				fmt.Println(line)
 			}
 		}
-		if wsProfile != "" || len(overrides) > 0 {
-			globalName := "none"
-			if active != nil {
-				globalName = active.Name
-			}
-			fmt.Println("Effective profiles:")
-			for _, h := range globalShimmedHarnesses {
-				prof, src := resolveEffectiveHarnessProfile(paths, h)
-				if prof == "" {
-					prof, src = globalName, "global ~/.claude"
-				}
-				fmt.Printf("  %s: %s (%s)\n", h, prof, src)
-			}
+		fmt.Println("Effective profiles:")
+		for _, e := range resolveAllHarnessWhich(paths) {
+			fmt.Printf("  %s: %s (%s)\n", e.Harness, e.Profile, e.Source)
 		}
 		return nil
 	}

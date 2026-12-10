@@ -298,6 +298,19 @@ func ompSyncStampPath(paths *config.Paths) string {
 	return filepath.Join(paths.CcpDir, "state", "omp-sync-stamp.json")
 }
 
+// OmpSyncedProfile returns the last profile synced to ~/.omp/agent, or "" if unknown.
+func OmpSyncedProfile(paths *config.Paths) string {
+	data, err := os.ReadFile(ompSyncStampPath(paths))
+	if err != nil {
+		return ""
+	}
+	var stamp ompSyncStamp
+	if json.Unmarshal(data, &stamp) != nil {
+		return ""
+	}
+	return strings.TrimSpace(stamp.Profile)
+}
+
 func ompSyncHasConflict(r *OmpLinkResult) bool {
 	return containsAnySubstr(r.Notes, "occupied", "cannot read") ||
 		containsAnySubstr(r.Context, "occupied", "not a directory")

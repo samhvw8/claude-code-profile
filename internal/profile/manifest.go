@@ -52,12 +52,14 @@ func (m *Manifest) AccountForHarness(harness string) string {
 		return ""
 	}
 	switch DefaultHarness(harness) {
+	case HarnessClaude:
+		return m.Account
 	case HarnessAgy:
 		return m.AccountAgy
 	case HarnessCodex:
 		return m.AccountCodex
 	default:
-		return m.Account
+		return ""
 	}
 }
 
@@ -66,12 +68,12 @@ func (m *Manifest) SetAccountForHarness(harness, rule string) {
 		return
 	}
 	switch DefaultHarness(harness) {
+	case HarnessClaude:
+		m.Account = rule
 	case HarnessAgy:
 		m.AccountAgy = rule
 	case HarnessCodex:
 		m.AccountCodex = rule
-	default:
-		m.Account = rule
 	}
 }
 
