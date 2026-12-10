@@ -1,6 +1,11 @@
 # Update Log
 
+## 2026-12-10
+* 18:08 **Update**: Released v0.70.0.
+* 07:37 **Update**: Added ccp which --all/-a, --harness/-H, and --json to inspect effective profiles, sources, account rules, and shim status per harness in the current folder.
+
 ## 2026-12-09
+* 17:06 **Update**: Added mise run verify harness (scripts/verify.sh) and TLA+ formal verification skill (verify-account-pool-locks via everystate).
 * 17:02 **Update**: Released v0.69.0.
 * 16:49 **Update**: Added cascading workspace profile inheritance across all 6 harnesses via global ~/.ccp/bin shims, auto-created on ccp init and migrated via ccp migrate.
 * 16:21 **Update**: Released v0.68.1.
