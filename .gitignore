@@ -34,5 +34,8 @@ __debug_bin*
 coverage.out
 coverage.html
 
+# Verification harness artifacts
+dev/out/verify/
+
 # Claude Code plans
 .claude/plans/

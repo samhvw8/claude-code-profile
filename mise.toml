@@ -51,3 +51,7 @@ run = "go install ./cmd/ccp"
 [tasks.check]
 description = "Run all checks (fmt, test, build)"
 depends = ["fmt", "test", "build"]
+
+[tasks.verify]
+description = "Run end-to-end verification harness"
+run = "bash scripts/verify.sh"
