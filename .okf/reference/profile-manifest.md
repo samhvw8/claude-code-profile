@@ -26,6 +26,7 @@ sources:
 | `account` | string | Optional Claude [account rule](/decisions/profile-account-rule.md): an account name, `auto` or `auto:<pool>`; set with `ccp account use` |
 | `account_agy` | string | Optional agy [account rule](/features/agy.md): an account name, `auto` or `auto:<pool>`; set with `ccp account use --harness agy` |
 | `account_codex` | string | Optional codex [account rule](/features/codex.md): an account name, `auto` or `auto:<pool>`; set with `ccp account use --harness codex` |
+| `[agy].custom_agents` | bool | Optional agy override (defaults to `true`); when `false`, `ccp` skips/prunes `agents/*.md` in agy and blocks `define_subagent` and non-built-in `invoke_subagent` calls via `plugins/ccp/hooks.json` ([agy](/features/agy.md)) |
 | `created`, `updated` | datetime | Timestamps |
 | `[hub].skills/agents/hooks/rules/commands/output-styles` | string list | Hub item names to link; `output-styles` makes a style selectable by `outputStyle` |
 | `[hub].bundles` | string list | [Bundle](/features/bundles.md) names only; members are not recorded |
@@ -48,6 +49,9 @@ hooks = ["pre-commit-lint"]
 rules = ["minimal-change"]
 commands = ["quick-test"]
 bundles = ["impeccable"]
+
+[agy]
+custom_agents = false
 ```
 
 # Validation

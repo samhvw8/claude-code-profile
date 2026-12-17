@@ -68,6 +68,9 @@ agy truncates a rule file at 24,000 bytes; a larger rule is still written and re
 default instead of what the Claude agent had. Frontmatter that is not valid YAML (prose
 descriptions) is read line by line, as for omp.
 
+Setting `[agy] custom_agents = false` in `profile.toml` skips mirroring `agents/*.md` into agy
+(and prunes ccp-owned copies) in both `ccp agy sync` and isolated `ccp run` renders.
+
 # Hooks, commands and MCP servers: ccp plugins
 
 agy loads every folder under `plugins/` with no install step and prefixes its skills as
@@ -94,6 +97,10 @@ user's `hooks.json`, `mcp_config.json`, or pre-existing user plugins
   (servers at or above 48 chars emit a warning; `>= 64` or invalid names are skipped and reported). Not
   ported, and named in the report: a server whose name is in the user's own `mcp_config.json` or
   in another plugin, and a server that uses `${VAR}`.
+- `ccp hook-adapt agy block-custom-agents` (hidden) is registered under `ccp-no-custom-agents` in
+  `plugins/ccp/hooks.json` when `profile.toml` sets `[agy] custom_agents = false`, denying
+  `define_subagent` and any non-built-in `invoke_subagent` `TypeName` (`self`, `research`,
+  `image-generator` stay allowed) fail-closed.
 - `ccp doctor --probe agy` checks `VerifyAgyHelpContract` and runs `agy plugin validate <dir> --json`
   (`CCP_BYPASS=1`) on rendered plugins.
 - When a plugin folder has nothing left to carry, ccp removes it cleanly without removing `plugins/`.

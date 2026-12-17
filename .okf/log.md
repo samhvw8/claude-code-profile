@@ -1,5 +1,8 @@
 # Update Log
 
+## 2026-12-17
+* 19:43 **Creation**: Added [agy] custom_agents = false TOML config in profile.toml and cut release v0.71.0.
+
 ## 2026-12-10
 * 18:08 **Update**: Released v0.70.0.
 * 07:37 **Update**: Added ccp which --all/-a, --harness/-H, and --json to inspect effective profiles, sources, account rules, and shim status per harness in the current folder.
