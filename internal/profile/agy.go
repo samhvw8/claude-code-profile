@@ -122,7 +122,9 @@ func agySyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride st
 	if tokens := alwaysOnBytes / 4; tokens > agyRulesTokenBudget {
 		result.Notes = append(result.Notes, fmt.Sprintf("always-on context + rules (~%d tokens) exceed agy's %d-token rules budget; agy demotes excess rules to path pointers", tokens, agyRulesTokenBudget))
 	}
-	if !refused[string(config.HubAgents)] {
+	if !p.Manifest.AgyCustomAgentsEnabled() {
+		result.Notes = append(result.Notes, "agents: disabled by profile.toml [agy] custom_agents = false")
+	} else if !refused[string(config.HubAgents)] {
 		for _, name := range agyProfileFiles(p, config.HubAgents) {
 			ref := string(config.HubAgents) + "/" + name
 			data, err := os.ReadFile(filepath.Join(p.Path, string(config.HubAgents), name))

@@ -506,3 +506,77 @@ func TestAgySync_SourceOutputStyleCommandSuppressesGenerated(t *testing.T) {
 		t.Errorf("generated output-style should be suppressed when source command exists")
 	}
 }
+
+func TestAgySync_CustomAgentsDisabledEmitsPreToolUseHook(t *testing.T) {
+	for _, withClaudeHook := range []bool{false, true} {
+		name := "no-claude-hooks"
+		if withClaudeHook {
+			name = "with-claude-hooks"
+		}
+		t.Run(name, func(t *testing.T) {
+			paths, mgr, dir := setupAgyTest(t)
+			orig := agyAdapterBinary
+			agyAdapterBinary = func() string { return "/opt/ccp" }
+			t.Cleanup(func() { agyAdapterBinary = orig })
+
+			if withClaudeHook {
+				mustWrite(t, filepath.Join(paths.HubItemPath(config.HubHooks, "remind"), "hooks.json"),
+					`{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/scripts/remind.sh","timeout":5}]}]}}`)
+				if err := mgr.LinkHubItem("p", config.HubHooks, "remind"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mustWrite(t, paths.HubItemPath(config.HubAgents, "reviewer.md"), "---\ndescription: Reviews code\n---\nYou review code.\n")
+			if err := mgr.LinkHubItem("p", config.HubAgents, "reviewer.md"); err != nil {
+				t.Fatal(err)
+			}
+
+			p, _ := mgr.Get("p")
+			disabled := false
+			p.Manifest.Agy = &AgyConfig{CustomAgents: &disabled}
+			if err := p.Manifest.SaveTOML(p.Path); err != nil {
+				t.Fatal(err)
+			}
+			p, _ = mgr.Get("p")
+
+			if _, err := AgySync(paths, p); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "plugin.json")); err != nil {
+				t.Fatalf("plugins/ccp/plugin.json missing: %v", err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "plugins", "ccp", "hooks.json"))
+			if err != nil {
+				t.Fatalf("plugins/ccp/hooks.json missing: %v", err)
+			}
+			var doc map[string]map[string][]map[string]any
+			if err := json.Unmarshal(data, &doc); err != nil {
+				t.Fatalf("parse hooks.json: %v\n%s", err, data)
+			}
+			if withClaudeHook && len(doc["ccp"]) == 0 {
+				t.Errorf("expected ported ccp hooks alongside ccp-no-custom-agents: %v", doc)
+			}
+			gate := doc["ccp-no-custom-agents"]["PreToolUse"]
+			if len(gate) != 1 || gate[0]["matcher"] != "^(define_subagent|invoke_subagent)$" {
+				t.Fatalf("unexpected ccp-no-custom-agents gate: %+v", gate)
+			}
+			handler := gate[0]["hooks"].([]any)[0].(map[string]any)
+			if handler["command"] != "/opt/ccp hook-adapt agy block-custom-agents" {
+				t.Errorf("command = %v, want /opt/ccp hook-adapt agy block-custom-agents", handler["command"])
+			}
+
+			// Isolated render also omits agents/*.md and includes the hook.
+			renderRoot := filepath.Join(t.TempDir(), "render")
+			if _, err := RenderAgySessionAt(paths, p, "", renderRoot); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Lstat(filepath.Join(renderRoot, "config", "agents", "reviewer.md")); !os.IsNotExist(err) {
+				t.Errorf("isolated render should not contain custom agent")
+			}
+			rdata, err := os.ReadFile(filepath.Join(renderRoot, "config", "plugins", "ccp", "hooks.json"))
+			if err != nil || !strings.Contains(string(rdata), "ccp-no-custom-agents") {
+				t.Errorf("isolated render missing ccp-no-custom-agents hook: err=%v\n%s", err, rdata)
+			}
+		})
+	}
+}

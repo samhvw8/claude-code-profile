@@ -20,6 +20,26 @@ const (
 	ManifestVersionV2 = 2
 )
 
+// AgyConfig holds agy-specific overrides in profile.toml ([agy]).
+type AgyConfig struct {
+	// CustomAgents controls whether ccp mirrors profile agents/*.md into agy
+	// and allows define_subagent / non-built-in invoke_subagent calls.
+	// Nil (omitted) defaults to true.
+	CustomAgents *bool `toml:"custom_agents,omitempty" yaml:"-"`
+}
+
+func (a *AgyConfig) Clone() *AgyConfig {
+	if a == nil {
+		return nil
+	}
+	out := &AgyConfig{}
+	if a.CustomAgents != nil {
+		v := *a.CustomAgents
+		out.CustomAgents = &v
+	}
+	return out
+}
+
 // Manifest represents profile.toml.
 type Manifest struct {
 	Version          int                 `toml:"version" yaml:"-"`
@@ -31,9 +51,17 @@ type Manifest struct {
 	Account          string              `toml:"account,omitempty" yaml:"-"`
 	AccountAgy       string              `toml:"account_agy,omitempty" yaml:"-"`
 	AccountCodex     string              `toml:"account_codex,omitempty" yaml:"-"`
+	Agy              *AgyConfig          `toml:"agy,omitempty" yaml:"-"`
 	Created          time.Time           `toml:"created" yaml:"created"`
 	Hub              HubLinks            `toml:"hub" yaml:"hub"`
 	Hooks            []config.HookConfig `toml:"hooks,omitempty" yaml:"hooks,omitempty"`
+}
+
+func (m *Manifest) AgyCustomAgentsEnabled() bool {
+	if m == nil || m.Agy == nil || m.Agy.CustomAgents == nil {
+		return true
+	}
+	return *m.Agy.CustomAgents
 }
 
 // HubLinks defines which hub items are linked to this profile.

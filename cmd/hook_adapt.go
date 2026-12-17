@@ -21,17 +21,26 @@ import (
 )
 
 var hookAdaptCmd = &cobra.Command{
-	Use:    "hook-adapt agy <event> <hooks-file>",
+	Use:    "hook-adapt agy <event> [hooks-file]",
 	Short:  "Run a profile's Claude Code hooks for another harness's hook event",
 	Hidden: true,
 	Long: `Run by a harness, not by hand. 'ccp agy sync' registers it in agy's hooks: it
 reads agy's hook payload on stdin, runs the Claude Code hooks in <hooks-file>
 that match the event with the payload they expect, and prints their answer in
 agy's format.`,
-	Args: cobra.ExactArgs(3),
+	Args: cobra.RangeArgs(2, 3),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if args[0] != "agy" {
 			return fmt.Errorf("unknown harness %q: only agy has an adapter", args[0])
+		}
+		if args[1] == "block-custom-agents" {
+			if len(args) != 2 {
+				return fmt.Errorf("hook-adapt agy block-custom-agents takes no hooks-file argument")
+			}
+			return blockAgyCustomAgents(os.Stdin, os.Stdout)
+		}
+		if len(args) != 3 {
+			return fmt.Errorf("hook-adapt agy %s requires <hooks-file>", args[1])
 		}
 		paths, err := config.ResolvePaths()
 		if err != nil {
@@ -187,4 +196,40 @@ func runClaudeHooks(entries []config.HookEntry, subject string, input []byte, cw
 		}
 	}
 	return results
+}
+
+func blockAgyCustomAgents(stdin io.Reader, stdout io.Writer) error {
+	writeDecision := func(decision, reason string) error {
+		out := map[string]string{"decision": decision}
+		if reason != "" {
+			out["reason"] = reason
+		}
+		return json.NewEncoder(stdout).Encode(out)
+	}
+
+	raw, err := io.ReadAll(stdin)
+	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
+		return writeDecision("deny", "ccp: invalid PreToolUse payload")
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return writeDecision("deny", "ccp: invalid PreToolUse payload")
+	}
+	call, _ := payload["toolCall"].(map[string]any)
+	toolName, _ := call["name"].(string)
+	switch toolName {
+	case "define_subagent":
+		return writeDecision("deny", "Custom subagents are disabled by profile.toml [agy] custom_agents = false; use built-in invoke_subagent with TypeName self, research, or image-generator.")
+	case "invoke_subagent":
+		args, _ := call["args"].(map[string]any)
+		typeName, _ := args["TypeName"].(string)
+		switch typeName {
+		case "self", "research", "image-generator":
+			return writeDecision("allow", "")
+		default:
+			return writeDecision("deny", fmt.Sprintf("Custom subagent '%s' is disabled by profile.toml [agy] custom_agents = false; use built-in TypeName self, research, or image-generator.", typeName))
+		}
+	default:
+		return writeDecision("allow", "")
+	}
 }

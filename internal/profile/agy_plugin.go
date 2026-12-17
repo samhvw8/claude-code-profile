@@ -51,11 +51,31 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir string, state *copyStat
 		return true
 	}
 	hasCcpFiles := false
+	hooksDoc := map[string]any{}
 	if hooks := agyPortedHooks(paths, p, dir, result); len(hooks.Hooks) > 0 {
 		if put(agyPluginDir, agyPluginHooksFile, hooks) {
 			hasCcpFiles = true
 		}
-		if put(agyPluginDir, "hooks.json", map[string]any{"ccp": agyHookHandlers(hooks, filepath.Join(dir, agyPluginDir, agyPluginHooksFile))}) {
+		hooksDoc["ccp"] = agyHookHandlers(hooks, filepath.Join(dir, agyPluginDir, agyPluginHooksFile))
+	}
+	if !p.Manifest.AgyCustomAgentsEnabled() {
+		hooksDoc["ccp-no-custom-agents"] = map[string]any{
+			"PreToolUse": []any{
+				map[string]any{
+					"matcher": "^(define_subagent|invoke_subagent)$",
+					"hooks": []any{
+						map[string]any{
+							"type":    "command",
+							"command": shellQuote(agyAdapterBinary()) + " hook-adapt agy block-custom-agents",
+							"timeout": 5,
+						},
+					},
+				},
+			},
+		}
+	}
+	if len(hooksDoc) > 0 {
+		if put(agyPluginDir, "hooks.json", hooksDoc) {
 			hasCcpFiles = true
 		}
 	}

@@ -432,3 +432,93 @@ func TestAgySync_StyleGoesToGeminiMd(t *testing.T) {
 		t.Errorf("GEMINI.md not recorded in the carrier ledger: %v", owned)
 	}
 }
+
+func TestManifest_AgyCustomAgentsConfig(t *testing.T) {
+	dir := t.TempDir()
+	m := NewManifest("p", "")
+	if !m.AgyCustomAgentsEnabled() {
+		t.Fatal("omitted [agy] should default custom_agents to true")
+	}
+	if err := m.SaveTOML(dir); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "profile.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "[agy]") {
+		t.Errorf("omitted [agy] should not be written:\n%s", raw)
+	}
+
+	disabled := false
+	m.Agy = &AgyConfig{CustomAgents: &disabled}
+	if err := m.SaveTOML(dir); err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile(filepath.Join(dir, "profile.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "[agy]") || !strings.Contains(string(raw), "custom_agents = false") {
+		t.Errorf("expected [agy] custom_agents = false in TOML:\n%s", raw)
+	}
+	loaded, err := LoadManifest(filepath.Join(dir, "profile.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.AgyCustomAgentsEnabled() {
+		t.Fatal("loaded manifest should have AgyCustomAgentsEnabled() == false")
+	}
+	cloned := loaded.Agy.Clone()
+	*cloned.CustomAgents = true
+	if loaded.AgyCustomAgentsEnabled() {
+		t.Fatal("Clone must deep-copy CustomAgents pointer")
+	}
+}
+
+func TestAgySync_CustomAgentsDisabledSkipsAndPrunes(t *testing.T) {
+	paths, mgr, dir := setupAgyTest(t)
+	mustWrite(t, paths.HubItemPath(config.HubAgents, "reviewer.md"), "---\ndescription: Reviews code\n---\nYou review code.\n")
+	if err := mgr.LinkHubItem("p", config.HubAgents, "reviewer.md"); err != nil {
+		t.Fatal(err)
+	}
+
+	p, _ := mgr.Get("p")
+	if _, err := AgySync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	agentPath := filepath.Join(dir, "agents", "reviewer.md")
+	if _, err := os.Stat(agentPath); err != nil {
+		t.Fatalf("expected agent before disabling: %v", err)
+	}
+
+	disabled := false
+	p.Manifest.Agy = &AgyConfig{CustomAgents: &disabled}
+	if err := p.Manifest.SaveTOML(p.Path); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = mgr.Get("p")
+	r, err := AgySync(paths, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(agentPath); !os.IsNotExist(err) {
+		t.Fatalf("ccp-owned agent should be pruned when custom_agents = false, err=%v", err)
+	}
+	if !slices.ContainsFunc(r.Notes, func(n string) bool { return strings.Contains(n, "custom_agents = false") }) {
+		t.Errorf("expected disabled note, got: %v", r.Notes)
+	}
+
+	// Re-enabling restores the agent.
+	p.Manifest.Agy = nil
+	if err := p.Manifest.SaveTOML(p.Path); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = mgr.Get("p")
+	if _, err := AgySync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(agentPath); err != nil {
+		t.Fatalf("expected agent restored after re-enabling: %v", err)
+	}
+}

@@ -517,6 +517,7 @@ func computeRenderFingerprint(harness string, paths *config.Paths, p *Profile, c
 	switch harness {
 	case HarnessAgy:
 		fmt.Fprintf(h, "agybin:%s\n", agyAdapterBinary())
+		fmt.Fprintf(h, "agy-custom-agents:%v\n", p.Manifest.AgyCustomAgentsEnabled())
 		if globalDir := AgyConfigDir(); globalDir != "" {
 			for _, name := range agyAllowlistEntries {
 				fp := filepath.Join(globalDir, name)

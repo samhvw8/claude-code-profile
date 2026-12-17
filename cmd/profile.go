@@ -243,6 +243,9 @@ func runProfileCreate(_ *cobra.Command, args []string) error {
 		if createTemplate == "" && src.Manifest.SettingsTemplate != "" {
 			manifest.SettingsTemplate = src.Manifest.SettingsTemplate
 		}
+		if src.Manifest.Agy != nil {
+			manifest.Agy = src.Manifest.Agy.Clone()
+		}
 		if createDescription == "" {
 			manifest.Description = fmt.Sprintf("Created from %s", createFrom)
 		}

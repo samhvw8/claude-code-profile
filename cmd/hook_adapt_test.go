@@ -121,3 +121,88 @@ func TestAdaptAgyHook_BadInputFails(t *testing.T) {
 		t.Error("a missing hooks file must fail")
 	}
 }
+
+func TestBlockAgyCustomAgents(t *testing.T) {
+	cases := []struct {
+		name         string
+		payload      string
+		wantDecision string
+		wantReason   string
+	}{
+		{
+			name:         "define_subagent denied",
+			payload:      `{"toolCall":{"name":"define_subagent","args":{"Name":"foo"}}}`,
+			wantDecision: "deny",
+			wantReason:   "custom_agents = false",
+		},
+		{
+			name:         "invoke custom code-reviewer denied",
+			payload:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"code-reviewer"}}}`,
+			wantDecision: "deny",
+			wantReason:   "code-reviewer",
+		},
+		{
+			name:         "invoke custom gatherer denied",
+			payload:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"gatherer"}}}`,
+			wantDecision: "deny",
+			wantReason:   "gatherer",
+		},
+		{
+			name:         "invoke empty TypeName denied",
+			payload:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":""}}}`,
+			wantDecision: "deny",
+			wantReason:   "custom_agents = false",
+		},
+		{
+			name:         "invoke self allowed",
+			payload:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"self"}}}`,
+			wantDecision: "allow",
+		},
+		{
+			name:         "invoke research allowed",
+			payload:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"research"}}}`,
+			wantDecision: "allow",
+		},
+		{
+			name:         "invoke image-generator allowed",
+			payload:      `{"toolCall":{"name":"invoke_subagent","args":{"TypeName":"image-generator"}}}`,
+			wantDecision: "allow",
+		},
+		{
+			name:         "unrelated tool allowed",
+			payload:      `{"toolCall":{"name":"read_file","args":{"Path":"/tmp/x"}}}`,
+			wantDecision: "allow",
+		},
+		{
+			name:         "malformed json fail-closed deny",
+			payload:      `not json`,
+			wantDecision: "deny",
+			wantReason:   "invalid PreToolUse payload",
+		},
+		{
+			name:         "empty payload fail-closed deny",
+			payload:      `   `,
+			wantDecision: "deny",
+			wantReason:   "invalid PreToolUse payload",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			if err := blockAgyCustomAgents(strings.NewReader(tc.payload), &out); err != nil {
+				t.Fatalf("blockAgyCustomAgents returned error (must exit 0 / fail-closed): %v", err)
+			}
+			var got map[string]string
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("stdout is not JSON: %q (%v)", out.String(), err)
+			}
+			if got["decision"] != tc.wantDecision {
+				t.Errorf("decision = %q, want %q (full: %v)", got["decision"], tc.wantDecision, got)
+			}
+			if tc.wantReason != "" && !strings.Contains(got["reason"], tc.wantReason) {
+				t.Errorf("reason = %q, want substring %q", got["reason"], tc.wantReason)
+			}
+		})
+	}
+}
