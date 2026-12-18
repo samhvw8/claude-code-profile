@@ -35,7 +35,7 @@ case_proof() {
     agy-sync-and-hook-adapt) echo "model_decision trigger, 64-char MCP limit, and PreToolUse allow+overwrite JSON output" ;;
     workspace-shim-inheritance) echo "CCP_<H>_PROFILE > CLAUDE_CONFIG_DIR > global default + CCP_BYPASS=1 on fake real binaries" ;;
     account-pools-and-isolation) echo "Codex account auth.json symlink + isolated CODEX_HOME config.toml MCP + agy account use" ;;
-    property-and-formal) echo "TestMisePathEntry_Property + everystate verify/formal/AccountPoolLock.tla pass (398 states)" ;;
+    property-and-formal) echo "TestMisePathEntry_Property + everystate TLA+ (2 specs) + Lean 4 (2 proofs)" ;;
   esac
 }
 
@@ -269,7 +269,7 @@ run_case_account_pools_and_isolation() {
     "$CCP_BIN" init >/dev/null
   HOME="$r/home" CCP_DIR="$r/home/.ccp" "$CCP_BIN" profile create work --empty >/dev/null
   printf '{"mcpServers":{"demo_srv":{"command":"/bin/echo","args":["hi"]}}}\n' > "$r/home/.ccp/profiles/work/mcp.json"
-  HOME="$r/home" CCP_DIR="$r/home/.ccp" "$CCP_BIN" account add cx1 work --harness codex --pool p1 >/dev/null
+  HOME="$r/home" CCP_DIR="$r/home/.ccp" "$CCP_BIN" account add cx1 --harness codex --pool p1 >/dev/null
   HOME="$r/home" CCP_DIR="$r/home/.ccp" "$CCP_BIN" account use cx1 --profile work --harness codex >/dev/null
   cat > "$r/fakebin/codex" <<'EOF'
 #!/bin/sh
@@ -290,7 +290,16 @@ EOF
 run_case_property_and_formal() {
   (cd "$ROOT_DIR" && go test ./cmd -run TestMisePathEntry_Property)
   (cd "$ROOT_DIR" && go test ./internal/profile -run TestCodexSync_SymlinkedSkillMDUsesHopLink)
-  "$EVERYSTATE_BIN" "$ROOT_DIR/verify/formal/AccountPoolLock.tla" | tee "$OUT_DIR/everystate.txt"
+  : > "$OUT_DIR/everystate.txt"
+  for spec in ImmutableRenderAndAccount OwnedSyncAndReset; do
+    echo "=== $spec ===" >> "$OUT_DIR/everystate.txt"
+    "$EVERYSTATE_BIN" -config "$ROOT_DIR/verify/formal/${spec}.cfg" "$ROOT_DIR/verify/formal/${spec}.tla" | tee -a "$OUT_DIR/everystate.txt"
+  done
+  local lean_bin="/Users/samhv/.local/share/mise/installs/http-lean/4.34.1/bin/lean"
+  if [[ -x "$lean_bin" ]]; then
+    "$lean_bin" -E warning "$ROOT_DIR/verify/formal/lean/PlanAndPickProofs.lean" >> "$OUT_DIR/everystate.txt"
+    "$lean_bin" -E warning "$ROOT_DIR/verify/formal/lean/TreeAndIsolationProofs.lean" >> "$OUT_DIR/everystate.txt"
+  fi
 }
 
 main() {
@@ -329,7 +338,7 @@ main() {
   if [[ "$mode" == "fuzz" ]]; then
     echo "=== Fuzz & Property Verification ==="
     (cd "$ROOT_DIR" && go test ./cmd -run TestMisePathEntry_Property -count=5)
-    "$EVERYSTATE_BIN" -simulate num=5000 "$ROOT_DIR/verify/formal/AccountPoolLock.tla" | tee "$OUT_DIR/everystate-fuzz.txt"
+    "$EVERYSTATE_BIN" -simulate num=5000 "$ROOT_DIR/verify/formal/ImmutableRenderAndAccount.tla" | tee "$OUT_DIR/everystate-fuzz.txt"
     echo "Fuzz passed."
     exit 0
   fi

@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "title": "OwnedSyncer Write-Ahead Pending, Crash Recovery and Reset",
+  "state": "disk:{diskState} op:{op}\ntracked:{tracked} pending:{pending}",
+  "group": [
+    { "when": "op == \"crashed\"", "group": "Crashed (Recoverable)" },
+    { "when": "diskState == \"user_edit\"", "group": "User Edited (Protected)" },
+    { "when": "op == \"reset_done\"", "group": "Reset Done" },
+    { "when": "pending == \"v2\"", "group": "Write-Ahead Pending" },
+    { "when": "op == \"synced\"", "group": "Synced" },
+    { "default": "Initial" }
+  ],
+  "colors": {
+    "Initial": "tan",
+    "Write-Ahead Pending": "yellow",
+    "Crashed (Recoverable)": "orange",
+    "Synced": "teal",
+    "User Edited (Protected)": "blue",
+    "Reset Done": "purple"
+  },
+  "steps": {
+    "WriteAheadPending": "persist Pending=v2",
+    "WriteDiskV2": "write file v2",
+    "CrashBeforeFinalSave": "crash!",
+    "RecoverPromotePending": "promote Pending->Files",
+    "FinalizeSyncState": "save Files=v2",
+    "UserHandEdits": "user edits file",
+    "SyncSkipsUserEdit": "skip Edited",
+    "ResetFiles": "ResetFiles",
+    "Done": null
+  }
+}

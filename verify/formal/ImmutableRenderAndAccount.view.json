@@ -1,0 +1,33 @@
+{
+  "version": 2,
+  "title": "Immutable Snapshot Materialization and Sibling Account Lock",
+  "state": "snap:{snapPresent} pub:{pubPC}\nlock:{lockHolder} acct:{acctAlive}\nrun:{runPC} rem:{remPC}",
+  "group": [
+    { "when": "acctAlive == false", "group": "Account Removed" },
+    { "when": "lockHolder == \"remover\"", "group": "Remover Locked" },
+    { "when": "runPC == \"starting\"", "group": "Starting Child (Locked)" },
+    { "when": "lockHolder == \"runner\"", "group": "Runner Locked" },
+    { "when": "snapPresent == true", "group": "Snapshot Ready" },
+    { "default": "Staging" }
+  ],
+  "colors": {
+    "Staging": "tan",
+    "Snapshot Ready": "blue",
+    "Runner Locked": "yellow",
+    "Starting Child (Locked)": "teal",
+    "Remover Locked": "orange",
+    "Account Removed": "purple"
+  },
+  "steps": {
+    "StageSnapshot": "stage tmp dir",
+    "AtomicPublish": "os.Rename publish",
+    "FastStatHit": "O(1) stat hit",
+    "RunnerAcquireLock": "flock runner",
+    "RunnerCheckAndStart": "check alive",
+    "RunnerReleaseLock": "unlock after start",
+    "RemoverAcquireLock": "flock remover",
+    "RemoverDeleteAndUnlock": "rm account, unlock",
+    "PruneIdleSnapshot": "PruneStale",
+    "Done": null
+  }
+}
