@@ -3,7 +3,7 @@
 <img src="docs/assets/hero.png" alt="ccp - One Hub. Six Harnesses. Zero Drift." width="100%" />
 
 <p>
-  <a href="https://github.com/samhvw8/claude-code-profile/releases/tag/v0.72.0"><img src="https://img.shields.io/badge/release-v0.72.0-E07A5F?style=flat-square" alt="Release v0.72.0" /></a>
+  <a href="https://github.com/samhvw8/claude-code-profile/releases/tag/v0.72.1"><img src="https://img.shields.io/badge/release-v0.72.1-E07A5F?style=flat-square" alt="Release v0.72.1" /></a>
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/go-1.27.1-38BDF8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27.1" /></a>
   <a href="verify/formal/"><img src="https://img.shields.io/badge/verified-TLA%2B%20%26%20Lean%204-2EA043?style=flat-square" alt="TLA+ and Lean 4 Verified" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8B949E?style=flat-square" alt="MIT License" /></a>

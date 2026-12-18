@@ -1,6 +1,7 @@
 # Update Log
 
 ## 2026-12-18
+* 07:13 **Update**: Fixed hook-adapt process-group timeout hang on Linux and hermetic test PATH; cut release v0.72.1.
 * 07:07 **Update**: Rebased onto v0.71.0 preserving [agy] custom_agents, bumped v0.72.0 across CLAUDE.md, plugin.json, and release-history.
 * 06:54 **Update**: Fixed 6 bugs uncovered by red-team fuzzing and simulated E2E: Codex render fingerprint version+binary invalidation, Codex PreToolUse additionalContext preservation, PostToolUse IR block preservation (Codex native block + Agy stash lowering), mixed apply_patch Write/Edit matching + string tool_input handling, and flocked agy stash append/drain race.
 * 00:17 **Update**: Implemented two-layer canonical Hook IR (internal/hookadapt/ir.go) with AgyCodec and 14-event CodexCodec; generalized ccp hook-adapt <harness>; wired codex and agy sync/immutable renders through IR compilation and tests.
