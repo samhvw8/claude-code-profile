@@ -579,26 +579,31 @@ func TestStyleCarriers_CorruptLedgerRepaired(t *testing.T) {
 	}
 }
 
-// Two ccp processes never update the ledger at once; a lock left by a killed
-// process is taken over.
+// Two ccp processes serialize ledger updates via flock.
 func TestStyleCarriers_Lock(t *testing.T) {
 	paths, _, _ := outputStyleTestProfile(t, "STE Lite")
-	old := carrierLockWait
-	carrierLockWait = 100 * time.Millisecond
-	defer func() { carrierLockWait = old }()
-
-	lock := carrierLedgerPath(paths) + ".lock"
-	mustWrite(t, lock, "")
-	if _, err := updateCarrierLedger(paths, func(*carrierLedger) error { return nil }); err == nil || !strings.Contains(err.Error(), "another ccp") {
-		t.Errorf("update with a held lock = %v", err)
+	unlock, err := lockCarrierLedger(paths)
+	if err != nil {
+		t.Fatal(err)
 	}
-	stale := time.Now().Add(-2 * time.Minute)
-	os.Chtimes(lock, stale, stale)
-	if _, err := updateCarrierLedger(paths, func(*carrierLedger) error { return nil }); err != nil {
-		t.Errorf("stale lock not taken over: %v", err)
+	done := make(chan error, 1)
+	go func() {
+		_, uerr := updateCarrierLedger(paths, func(*carrierLedger) error { return nil })
+		done <- uerr
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("concurrent ledger update did not wait for flock: %v", err)
+	case <-time.After(100 * time.Millisecond):
 	}
-	if _, err := os.Stat(lock); !os.IsNotExist(err) {
-		t.Error("lock not released")
+	unlock()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("after unlock: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("ledger update stayed blocked after unlock")
 	}
 }
 

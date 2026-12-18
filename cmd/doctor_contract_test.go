@@ -18,7 +18,7 @@ func TestDoctorHarnessShimsCheck(t *testing.T) {
 		doctorFix = false
 		doctorProbe = ""
 	})
-	if err := ensureHarnessShims(paths); err != nil {
+	if _, err := ensureAllGlobalShims(paths); err != nil {
 		t.Fatal(err)
 	}
 
@@ -27,12 +27,12 @@ func TestDoctorHarnessShimsCheck(t *testing.T) {
 		checkHarnessShims(paths, &issues, &fixed)
 		return nil
 	})
-	if err != nil || issues != 0 || !strings.Contains(out, "Checking harness shims... OK (5)") {
+	if err != nil || issues != 0 || !strings.Contains(out, "Checking harness shims... OK (6)") {
 		t.Fatalf("healthy checkHarnessShims: issues=%d out=%q err=%v", issues, out, err)
 	}
 
 	// Corrupt one shim and verify check catches it, then repairs with --fix.
-	agyShim := filepath.Join(paths.HarnessBinDir(), "agy")
+	agyShim := filepath.Join(globalBinDir(paths), "agy")
 	if err := os.WriteFile(agyShim, []byte("#!/bin/sh\necho stale\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +106,10 @@ func TestRunProfileStyleAndClaudeStyleFlag_MissingProfile(t *testing.T) {
 
 func TestCLIFlagContracts(t *testing.T) {
 	topExpected := []string{
-		"account", "agy", "bundle", "codex", "config", "doctor", "env", "find",
-		"harness", "hub", "init", "install", "link", "migrate", "omp",
-		"opencode", "pi", "plugin", "profile", "project", "reset", "run",
-		"session", "source", "status", "template", "unlink", "usage",
+		"account", "agy", "codex", "doctor", "find",
+		"hub", "init", "install", "link", "migrate", "omp",
+		"opencode", "pi", "profile", "reset", "run",
+		"source", "status", "template", "unlink",
 		"use", "which",
 	}
 	for _, name := range topExpected {
@@ -123,7 +123,7 @@ func TestCLIFlagContracts(t *testing.T) {
 		flags []string
 	}{
 		{[]string{"hub", "add"}, []string{"from-profile", "replace"}},
-		{[]string{"use"}, []string{"harness", "local", "clear", "global", "show"}},
+		{[]string{"use"}, []string{"harness", "clear", "global", "show"}},
 		{[]string{"doctor"}, []string{"probe", "fix"}},
 		{[]string{"profile", "style"}, []string{"profile"}},
 	}

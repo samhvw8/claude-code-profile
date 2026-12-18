@@ -59,11 +59,8 @@ func TestProfileSync_HarnessFlagAndOptedInHarnesses(t *testing.T) {
 	if err := mgr.LinkHubItem("work", config.HubSkills, "s1"); err != nil {
 		t.Fatal(err)
 	}
-	targetRoot := filepath.Join(filepath.Dir(paths.GlobalClaudeDir), ".custom-tool")
-	os.MkdirAll(paths.HarnessesDir(), 0755)
-	os.WriteFile(filepath.Join(paths.HarnessesDir(), "custom.toml"), []byte(
-		"root = \""+targetRoot+"\"\n[skills]\nmode = \"link\"\ndir = \"skills\"\n",
-	), 0644)
+	piRoot := filepath.Join(filepath.Dir(paths.GlobalClaudeDir), ".pi-test-sync")
+	t.Setenv("PI_CODING_AGENT_DIR", piRoot)
 	t.Cleanup(func() { syncHarnesses = nil; syncAll = false })
 	run := func(args ...string) (string, error) {
 		syncHarnesses, syncAll = nil, false
@@ -79,12 +76,12 @@ func TestProfileSync_HarnessFlagAndOptedInHarnesses(t *testing.T) {
 	}
 
 	ompSkill := filepath.Join(profile.OmpAgentDir(), "skills", "s1")
-	customSkill := filepath.Join(targetRoot, "skills", "s1")
-	out, err := run("--harness", "omp,custom")
+	piSkill := filepath.Join(piRoot, "skills", "s1")
+	out, err := run("--harness", "omp,pi")
 	if err != nil {
-		t.Fatalf("--harness omp,custom: %v\n%s", err, out)
+		t.Fatalf("--harness omp,pi: %v\n%s", err, out)
 	}
-	for _, p := range []string{ompSkill, customSkill} {
+	for _, p := range []string{ompSkill, piSkill} {
 		if _, err := os.Lstat(p); err != nil {
 			t.Fatalf("%s missing after --harness: %v\n%s", p, err, out)
 		}
@@ -98,7 +95,7 @@ func TestProfileSync_HarnessFlagAndOptedInHarnesses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plain sync: %v\n%s", err, out)
 	}
-	for _, p := range []string{ompSkill, customSkill} {
+	for _, p := range []string{ompSkill, piSkill} {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			t.Errorf("%s survived a plain sync of the active profile (%v)\n%s", p, err, out)
 		}

@@ -103,7 +103,6 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 	if doctorVerifyOmp {
 		issues += checkVerifyOmpWriter(os.Stdout, paths)
 	}
-	issues += checkCustomHarnessesWriter(os.Stdout, paths)
 	checkHarnessShims(paths, &issues, &fixed)
 	if probeTarget != "" {
 		out, pi := runDoctorProbeCollect(paths, probeTarget, nil)
@@ -168,7 +167,6 @@ func runDoctorFast(paths *config.Paths, probeTarget string) error {
 	if doctorVerifyOmp {
 		launch(func() { slots[8].issues += checkVerifyOmpWriter(&slots[8].buf, paths) })
 	}
-	launch(func() { slots[9].issues += checkCustomHarnessesWriter(&slots[9].buf, paths) })
 	launch(func() { slots[10].issues, _ = checkHarnessShimsWriter(&slots[10].buf, paths, false) })
 	if probeTarget != "" {
 		launch(func() {
@@ -451,39 +449,6 @@ func checkVerifyOmpWriter(w io.Writer, paths *config.Paths) int {
 	return issues
 }
 
-func checkCustomHarnessesWriter(w io.Writer, paths *config.Paths) int {
-	plugins, err := profile.DiscoverHarnesses(paths)
-	if err != nil {
-		fmt.Fprintf(w, "Checking custom harnesses... FAIL\n  → %v\n", err)
-		return 1
-	}
-	var customCount int
-	var bad []string
-	for _, pl := range plugins {
-		if pl.Builtin {
-			if pl.OptedIn && pl.Err != nil {
-				bad = append(bad, fmt.Sprintf("%s: %v", pl.ID, pl.Err))
-			}
-			continue
-		}
-		customCount++
-		if pl.Err != nil {
-			bad = append(bad, fmt.Sprintf("%s: %v", pl.ID, pl.Err))
-		}
-	}
-	if len(bad) > 0 {
-		fmt.Fprintf(w, "Checking custom harnesses... FAIL (%d invalid)\n", len(bad))
-		for _, b := range bad {
-			fmt.Fprintf(w, "  → %s\n", b)
-		}
-		return len(bad)
-	}
-	if customCount > 0 {
-		fmt.Fprintf(w, "Checking custom harnesses... OK (%d)\n", customCount)
-	}
-	return 0
-}
-
 func runDoctorProbeCollect(paths *config.Paths, target string, activeProfile *profile.Profile) (string, int) {
 	all := []string{profile.HarnessAgy, profile.HarnessCodex, "opencode", "omp", "pi"}
 	var targets []string
@@ -523,7 +488,7 @@ func runDoctorProbeCollect(paths *config.Paths, target string, activeProfile *pr
 			defer wg.Done()
 			hRoot := filepath.Join(probeRoot, harness)
 			_ = os.MkdirAll(hRoot, 0755)
-			exe, err := exec.LookPath(resolveOutsideHarnessShims(harness, paths.HarnessBinDir()))
+			exe, err := exec.LookPath(resolveOutsideHarnessShims(harness, globalBinDir(paths)))
 			if err == nil && isCcpShimDir(filepath.Dir(exe), paths) {
 				err = fmt.Errorf("only shim present in %s", filepath.Dir(exe))
 			}
@@ -590,13 +555,13 @@ func checkHarnessShims(paths *config.Paths, issues, fixed *int) {
 }
 
 func checkHarnessShimsWriter(w io.Writer, paths *config.Paths, fix bool) (issues, fixed int) {
-	dir := paths.HarnessBinDir()
+	dir := globalBinDir(paths)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
 		return 0, 0
 	}
 	var bad []string
-	for _, h := range profile.ShimmedHarnesses {
-		shim := filepath.Join(dir, h)
+	for _, h := range globalShimmedHarnesses {
+		shim := globalShimPathFor(paths, h)
 		sInfo, statErr := os.Stat(shim)
 		switch {
 		case statErr != nil:
@@ -604,18 +569,20 @@ func checkHarnessShimsWriter(w io.Writer, paths *config.Paths, fix bool) (issues
 		case sInfo.Mode().Perm()&0111 == 0:
 			bad = append(bad, fmt.Sprintf("%s: not executable", h))
 		default:
-			if data, readErr := os.ReadFile(shim); readErr != nil || string(data) != harnessShimScript(h) {
+			if data, readErr := os.ReadFile(shim); readErr != nil || string(data) != globalShimScriptFor(h) {
 				bad = append(bad, fmt.Sprintf("%s: stale script", h))
 			}
 		}
 	}
 	if len(bad) == 0 {
-		fmt.Fprintf(w, "Checking harness shims... OK (%d)\n", len(profile.ShimmedHarnesses))
+		fmt.Fprintf(w, "Checking harness shims... OK (%d)\n", len(globalShimmedHarnesses))
 		return 0, 0
 	}
-	if fix && ensureHarnessShims(paths) == nil {
-		fmt.Fprintf(w, "Checking harness shims... FIXED (%d refreshed)\n", len(bad))
-		return 0, 1
+	if fix {
+		if _, err := ensureAllGlobalShims(paths); err == nil {
+			fmt.Fprintf(w, "Checking harness shims... FIXED (%d refreshed)\n", len(bad))
+			return 0, 1
+		}
 	}
 	fmt.Fprintf(w, "Checking harness shims... FAIL (%s)\n", strings.Join(bad, ", "))
 	return len(bad), 0
@@ -1071,12 +1038,8 @@ func accountNotes(paths *config.Paths) []string {
 }
 
 func accountNotesFrom(paths *config.Paths, accounts []profile.Account) []string {
-	mgr := profile.NewManager(paths)
 	var notes []string
 	for _, a := range accounts {
-		if a.Err == nil && (a.Harness == profile.HarnessAgy || a.Harness == profile.HarnessCodex) && !mgr.Exists(a.Profile) {
-			notes = append(notes, fmt.Sprintf("%s account %s defaults to missing profile '%s'; it runs on the current profile (or the one named), and 'ccp run <profile> --account %s --relink' sets a new default", a.Harness, a.Name, a.Profile, a.Name))
-		}
 		if a.Harness == profile.HarnessAgy || profile.IsAgyAccountDir(a.Name, a.Dir) {
 			if note := agyStaleLoginNote(a); note != "" {
 				notes = append(notes, note)
@@ -1166,22 +1129,20 @@ func checkAccountsFrom(paths *config.Paths, accounts []profile.Account, err erro
 	for _, a := range accounts {
 		switch {
 		case a.Err != nil:
-			relinkCmd := fmt.Sprintf("ccp env <profile> --account %s --relink", a.Name)
+			fixCmd := fmt.Sprintf("fix %s", filepath.Join(a.Dir, profile.AccountFile))
 			if profile.OnlyPoolInvalid(a.Dir) {
-				relinkCmd = fmt.Sprintf("ccp account pool %s --clear", a.Name)
+				fixCmd = fmt.Sprintf("run 'ccp account pool %s --clear'", a.Name)
 			} else if profile.IsAgyAccountDir(a.Name, a.Dir) {
-				relinkCmd = fmt.Sprintf("ccp run <profile> --account %s --relink -- agy", a.Name)
+				fixCmd = fmt.Sprintf("fix %s (ensure harness = %q)", filepath.Join(a.Dir, profile.AccountFile), profile.HarnessAgy)
 			} else if profile.IsCodexAccountDir(a.Dir) {
-				relinkCmd = fmt.Sprintf("ccp run <profile> --account %s --relink -- codex", a.Name)
+				fixCmd = fmt.Sprintf("fix %s (ensure harness = %q)", filepath.Join(a.Dir, profile.AccountFile), profile.HarnessCodex)
 			}
-			problems = append(problems, fmt.Sprintf("account %s: %v; run '%s'", a.Name, a.Err, relinkCmd))
+			problems = append(problems, fmt.Sprintf("account %s: %v; %s", a.Name, a.Err, fixCmd))
+			continue
+		case profile.IsProfilelessHarness(a.Harness):
 			continue
 		case !mgr.Exists(a.Profile):
-			if a.Harness != profile.HarnessAgy && a.Harness != profile.HarnessCodex {
-				problems = append(problems, fmt.Sprintf("account %s is linked to missing profile '%s'; run 'ccp env <profile> --account %s --relink'", a.Name, a.Profile, a.Name))
-			}
-			continue
-		case a.Harness == profile.HarnessAgy || a.Harness == profile.HarnessCodex:
+			problems = append(problems, fmt.Sprintf("account %s is linked to missing profile '%s'; remove it with 'ccp account remove %s --all'", a.Name, a.Profile, a.Name))
 			continue
 		}
 		entries, err := os.ReadDir(a.Dir)
@@ -1198,7 +1159,33 @@ func checkAccountsFrom(paths *config.Paths, accounts []profile.Account, err erro
 			}
 		}
 		if len(broken) > 0 {
-			problems = append(problems, fmt.Sprintf("account %s has %d broken link(s) (%s); run 'ccp env %s --account %s' to relink", a.Name, len(broken), strings.Join(broken, ", "), a.Profile, a.Name))
+			problems = append(problems, fmt.Sprintf("account %s has %d broken link(s) (%s); run 'ccp profile sync %s'", a.Name, len(broken), strings.Join(broken, ", "), a.Profile))
+		}
+	}
+	if paths != nil {
+		harnesses := []string{profile.HarnessClaude, profile.HarnessAgy, profile.HarnessCodex}
+		if cfg, cfgErr := config.LoadCcpConfig(paths.CcpDir); cfgErr == nil && cfg != nil {
+			for _, h := range harnesses {
+				if rule := cfg.GlobalAccountRule(h); rule != "" {
+					if rErr := validateAccountRuleForHarness(paths, "", rule, h); rErr != nil {
+						problems = append(problems, fmt.Sprintf("global %s account rule %q: %v; run 'ccp account use --global --harness %s --clear'", h, rule, rErr, h))
+					}
+				}
+			}
+		}
+		if profiles, listErr := mgr.List(); listErr == nil {
+			for _, p := range profiles {
+				if p == nil || p.Manifest == nil {
+					continue
+				}
+				for _, h := range harnesses {
+					if rule := p.Manifest.AccountForHarness(h); rule != "" {
+						if rErr := validateAccountRuleForHarness(paths, p.Name, rule, h); rErr != nil {
+							problems = append(problems, fmt.Sprintf("profile %s (%s) account rule %q: %v; run 'ccp account use --profile %s --harness %s --clear'", p.Name, h, rule, rErr, p.Name, h))
+						}
+					}
+				}
+			}
 		}
 	}
 	return problems
@@ -1264,15 +1251,6 @@ func knownConfigDirHashes(paths *config.Paths) map[string]struct{} {
 				sub := filepath.Join(base.dir, e.Name())
 				if info, err := os.Stat(sub); err == nil && info.IsDir() {
 					addDir(sub)
-				}
-			}
-		}
-	}
-	if accts, err := os.ReadDir(paths.TokenRunsDir()); err == nil {
-		for _, e := range accts {
-			if dirs, err := profile.TokenRunDirs(paths, e.Name()); err == nil {
-				for _, d := range dirs {
-					addDir(d)
 				}
 			}
 		}

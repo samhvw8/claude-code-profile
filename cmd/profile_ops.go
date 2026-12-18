@@ -398,20 +398,10 @@ func runProfileSync(_ *cobra.Command, args []string) error {
 	return nil
 }
 
-func checkHarnessIDs(paths *config.Paths, ids []string) error {
-	valid := slices.Clone(builtinHarnesses)
-	plugins, err := profile.DiscoverHarnesses(paths)
-	if err != nil {
-		return err
-	}
-	for _, pl := range plugins {
-		if pl.Err == nil && !slices.Contains(valid, pl.ID) {
-			valid = append(valid, pl.ID)
-		}
-	}
+func checkHarnessIDs(_ *config.Paths, ids []string) error {
 	for _, id := range ids {
-		if !slices.Contains(valid, id) {
-			return fmt.Errorf("unknown harness %q: use one of %s (Claude Code always syncs)", id, strings.Join(valid, ", "))
+		if !slices.Contains(builtinHarnesses, id) {
+			return fmt.Errorf("unknown harness %q: use one of %s (Claude Code always syncs)", id, strings.Join(builtinHarnesses, ", "))
 		}
 	}
 	return nil
@@ -457,11 +447,7 @@ func syncNamedHarnesses(paths *config.Paths, p *profile.Profile, ids []string) e
 				fmt.Println("  already up to date")
 			}
 		default:
-			r, err := profile.HarnessSync(paths, id, p)
-			if err != nil {
-				return fmt.Errorf("%s: %w", id, err)
-			}
-			reportHarnessResult(r, true)
+			return fmt.Errorf("unknown harness %q", id)
 		}
 	}
 	return nil

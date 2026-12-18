@@ -26,7 +26,7 @@ func TestAccountRemove_AllDeletesAgySessionSettings(t *testing.T) {
 		}
 	}
 	writeFileT()
-	installAccountRemoveSeams(t, "darwin", store, nil, &fakeLister{}, &fakeAgyLister{}, false)
+	installAccountRemoveSeams(t, "darwin", store, nil, false)
 
 	out, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "a1", "--all", "--force", "--json") })
 	if err != nil {

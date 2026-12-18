@@ -90,42 +90,21 @@ func IsAgyAccountDir(account, accountDir string) bool {
 	return false
 }
 
-func RelinkAgyAccount(paths *config.Paths, account, profileName string, relink bool) (string, error) {
-	_, dir, err := resolveValidAccountTarget(paths, account, profileName)
-	if err != nil {
-		return "", err
-	}
-	existing, err := readBinding(dir)
-	return relinkAgyAccountDir(dir, account, profileName, existing, err, relink)
-}
-
-func relinkAgyAccountDir(dir, account, profileName string, existing accountBinding, err error, relink bool) (string, error) {
-	switch {
-	case err == nil && existing.Profile == profileName:
-		return dir, nil
-	case err != nil && !relink:
-		return "", fmt.Errorf("%w; fix the file or rerun with --relink", err)
-	case !relink:
-		return "", fmt.Errorf("account %q is linked to profile %q; close its agy sessions, then rerun with --relink", account, existing.Profile)
-	}
-	if err := writeAccountBinding(dir, rebound(existing, profileName, HarnessAgy)); err != nil {
-		return "", fmt.Errorf("failed to record account binding: %w", err)
-	}
-	return dir, nil
-}
-
 func AgyLaunch(account string) (flagArg string, env []string) {
 	return "--app_data_dir=" + AgyAppDataDirName(account), []string{"SSH_CLIENT=ccp 0 0", AgyForceFileTokenEnv + "=1"}
 }
 
-func CreateAgyAccount(paths *config.Paths, account, profileName string) (string, error) {
-	_, dir, err := resolveValidAccountTarget(paths, account, profileName)
-	if err != nil {
+func CreateAgyAccount(paths *config.Paths, account string) (string, error) {
+	if err := ValidateAccountName(account); err != nil {
 		return "", err
 	}
+	dir := absClean(paths.AccountDir(account))
 	if _, err := os.Stat(dir); err == nil {
 		bound, _ := AccountProfile(dir)
-		return "", fmt.Errorf("account %q already exists (profile %q)", account, bound)
+		if bound != "" {
+			return "", fmt.Errorf("account %q already exists (profile %q)", account, bound)
+		}
+		return "", fmt.Errorf("account %q already exists", account)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
@@ -156,7 +135,7 @@ func CreateAgyAccount(paths *config.Paths, account, profileName string) (string,
 		return "", fmt.Errorf("failed to create agy data folder: %w", err)
 	}
 	createdDataDir = dataDirStatErr != nil
-	if err := writeAccountBinding(dir, accountBinding{Profile: profileName, Harness: HarnessAgy}); err != nil {
+	if err := writeAccountBinding(dir, accountBinding{Harness: HarnessAgy}); err != nil {
 		return "", fmt.Errorf("failed to record account binding: %w", err)
 	}
 	committed = true

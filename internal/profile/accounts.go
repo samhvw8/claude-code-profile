@@ -32,6 +32,13 @@ func DefaultHarness(h string) string {
 	return h
 }
 
+// IsProfilelessHarness reports whether accounts for harness run on any
+// profile without profile-folder symlinks or a profile binding.
+func IsProfilelessHarness(h string) bool {
+	h = DefaultHarness(h)
+	return h == HarnessAgy || h == HarnessCodex
+}
+
 func NormalizeHarness(h string) (string, error) {
 	switch h {
 	case "", HarnessClaude:
@@ -49,10 +56,15 @@ var accountNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 func ValidateProfileName(name string) error {
 	if name == "" || name == "shared" || name == "." || name == ".." ||
-		strings.HasPrefix(name, ".") ||
+		strings.HasPrefix(name, ".") || strings.HasPrefix(name, "-") ||
 		strings.ContainsAny(name, `/\:;`+" \t\r\n") ||
 		filepath.Base(name) != name {
 		return fmt.Errorf("invalid profile name %q", name)
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x20 || name[i] == 0x7f {
+			return fmt.Errorf("invalid profile name %q", name)
+		}
 	}
 	return nil
 }
@@ -71,7 +83,41 @@ func ValidateAccountName(name string) error {
 	if name == AutoAccount {
 		return fmt.Errorf("account name %q is reserved: --account auto picks an account", name)
 	}
+	if strings.Contains(name, "--acct-") {
+		return fmt.Errorf("invalid account name %q: cannot contain \"--acct-\"", name)
+	}
 	return nil
+}
+
+// CodexRenderDirAccount extracts the account name from a codex render directory
+// basename formatted as "<profile>--acct-<account>" using the first "--acct-" separator
+// so even legacy account names containing "--acct-" never collide with another account.
+func CodexRenderDirAccount(base string) (string, bool) {
+	if i := strings.LastIndex(base, "--"); i > 0 {
+		tail := base[i+2:]
+		if len(tail) == 12 && isLowerHex(tail) {
+			base = base[:i]
+		}
+	}
+	idx := strings.Index(base, "--acct-")
+	if idx <= 0 {
+		return "", false
+	}
+	acct := base[idx+len("--acct-"):]
+	if acct == "" {
+		return "", false
+	}
+	return acct, true
+}
+
+func isLowerHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }
 
 func ValidatePoolName(name string) error {
@@ -119,11 +165,10 @@ func resolveValidAccountTarget(paths *config.Paths, account, profileName string)
 }
 
 type accountBinding struct {
-	Profile      string `toml:"profile"`
+	Profile      string `toml:"profile,omitempty"`
 	Harness      string `toml:"harness,omitempty"`
 	MigratedFrom string `toml:"migrated_from,omitempty"`
 	Pool         string `toml:"pool,omitempty"`
-	TokenCreated string `toml:"token_created,omitempty"`
 }
 
 func readBinding(accountDir string) (accountBinding, error) {
@@ -145,11 +190,16 @@ func readBindingPool(accountDir string, checkPool bool) (accountBinding, error) 
 		return b, fmt.Errorf("%s: %w", path, err)
 	}
 	b.Harness = harness
-	if b.Profile == "" {
-		return b, fmt.Errorf("%s names no profile", path)
-	}
-	if err := validateBoundProfile(b.Profile); err != nil {
-		return b, fmt.Errorf("%s: %w", path, err)
+	if IsProfilelessHarness(b.Harness) {
+		// Unbound harnesses ignore any legacy profile field cleanly.
+		b.Profile = ""
+	} else {
+		if b.Profile == "" {
+			return b, fmt.Errorf("%s names no profile", path)
+		}
+		if err := validateBoundProfile(b.Profile); err != nil {
+			return b, fmt.Errorf("%s: %w", path, err)
+		}
 	}
 	if b.Pool != "" && checkPool {
 		if err := ValidatePoolName(b.Pool); err != nil {
@@ -220,15 +270,6 @@ func SetAccountPool(accountDir, pool string) error {
 	return updateBinding(accountDir, false, func(b *accountBinding) { b.Pool = pool })
 }
 
-func AccountTokenCreated(accountDir string) string {
-	b, _ := readBindingPool(accountDir, false)
-	return b.TokenCreated
-}
-
-func SetAccountTokenCreated(accountDir, day string) error {
-	return updateBinding(accountDir, day != "", func(b *accountBinding) { b.TokenCreated = day })
-}
-
 func AccountMigratedFrom(accountDir string) (string, error) {
 	b, err := readBinding(accountDir)
 	return b.MigratedFrom, err
@@ -240,9 +281,6 @@ func SetAccountMigratedFrom(accountDir, key string) error {
 
 func ConfigDirProfile(paths *config.Paths, dir string) (profileName, account string) {
 	clean := absClean(dir)
-	if acct, prof, ok := TokenRunInfo(paths, clean); ok {
-		return prof, acct
-	}
 	if filepath.Dir(clean) == absClean(paths.AccountsDir()) {
 		acct := filepath.Base(clean)
 		prof, _ := AccountProfile(clean)
@@ -253,13 +291,10 @@ func ConfigDirProfile(paths *config.Paths, dir string) (profileName, account str
 
 func CcpConfigDirProfile(paths *config.Paths, dir string) (profileName string, ok bool) {
 	clean := absClean(dir)
-	if _, prof, ok := TokenRunInfo(paths, clean); ok {
-		return prof, true
-	}
 	switch filepath.Dir(clean) {
 	case absClean(paths.AccountsDir()):
 		name, err := AccountProfile(clean)
-		return name, err == nil
+		return name, err == nil && name != ""
 	case absClean(paths.ProfilesDir):
 		if name := filepath.Base(clean); name != "shared" {
 			return name, true
@@ -284,13 +319,12 @@ func InsideCcp(paths *config.Paths, dir string) bool {
 }
 
 type Account struct {
-	Name         string
-	Dir          string
-	Profile      string
-	Harness      string
-	Pool         string
-	TokenCreated string
-	Err          error
+	Name    string
+	Dir     string
+	Profile string
+	Harness string
+	Pool    string
+	Err     error
 }
 
 func ReadAccount(paths *config.Paths, name string) Account {
@@ -306,7 +340,7 @@ func ReadAccountDir(dir string) Account {
 		a.Err = err
 		return a
 	}
-	a.Profile, a.Harness, a.Pool, a.TokenCreated = b.Profile, b.Harness, b.Pool, b.TokenCreated
+	a.Profile, a.Harness, a.Pool = b.Profile, b.Harness, b.Pool
 	return a
 }
 
@@ -345,34 +379,33 @@ func AccountsBoundTo(paths *config.Paths, profileName string) ([]Account, error)
 	return filterAccounts(paths, func(a Account) bool { return a.Profile == profileName })
 }
 
+// AccountsByHarness returns all readable accounts whose harness matches target.
+func AccountsByHarness(paths *config.Paths, harness string) ([]Account, error) {
+	want := DefaultHarness(harness)
+	return filterAccounts(paths, func(a Account) bool { return DefaultHarness(a.Harness) == want })
+}
+
 func AccountsInPool(paths *config.Paths, pool string) ([]Account, error) {
 	return filterAccounts(paths, func(a Account) bool { return pool != "" && a.Pool == pool })
 }
 
 func RefreshAccounts(paths *config.Paths, profileName string) {
-	if _, err := RelinkAccounts(paths, profileName, ""); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not relink accounts of '%s': %v\n", profileName, err)
-	}
-	if err := refreshTokenRuns(paths, profileName); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not relink token-run folders of '%s': %v\n", profileName, err)
+	if _, err := RefreshProfileAccounts(paths, profileName); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not refresh accounts of '%s': %v\n", profileName, err)
 	}
 }
 
-func RelinkAccounts(paths *config.Paths, profileName, newName string) (warnings []string, err error) {
+func RefreshProfileAccounts(paths *config.Paths, profileName string) (warnings []string, err error) {
 	accounts, err := AccountsBoundTo(paths, profileName)
 	if err != nil {
 		return nil, err
 	}
-	target, rebind := profileName, false
-	if newName != "" {
-		target, rebind = newName, true
-	}
 	var errs []error
 	for _, a := range accounts {
-		if a.Harness == HarnessAgy && newName == "" {
+		if IsProfilelessHarness(a.Harness) {
 			continue
 		}
-		_, w, err := LinkAccount(paths, a.Name, target, rebind)
+		_, w, err := LinkAccount(paths, a.Name, profileName)
 		warnings = append(warnings, w...)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("account %q: %w", a.Name, err))
@@ -381,23 +414,27 @@ func RelinkAccounts(paths *config.Paths, profileName, newName string) (warnings 
 	return warnings, errors.Join(errs...)
 }
 
-func LinkAccount(paths *config.Paths, account, profileName string, relink bool) (dir string, warnings []string, err error) {
+func LinkAccount(paths *config.Paths, account, profileName string) (dir string, warnings []string, err error) {
 	profileDir, dir, err := resolveValidAccountTarget(paths, account, profileName)
 	if err != nil {
 		return "", nil, err
 	}
 	writeBinding := false
 	existing, err := readBinding(dir)
-	if existing.Harness == HarnessAgy || (err != nil && !errors.Is(err, os.ErrNotExist) && IsAgyAccountDir(account, dir)) {
-		d, relinkErr := relinkAgyAccountDir(dir, account, profileName, existing, err, relink)
-		return d, nil, relinkErr
+	switch {
+	case IsProfilelessHarness(existing.Harness):
+		return "", nil, fmt.Errorf("%s account %q is not linked to a profile; run it with 'ccp run --account %s'", existing.Harness, account, account)
+	case err != nil && !errors.Is(err, os.ErrNotExist) && IsAgyAccountDir(account, dir):
+		return "", nil, fmt.Errorf("agy account %q is not linked to a profile; run it with 'ccp run --account %s'", account, account)
+	case err != nil && !errors.Is(err, os.ErrNotExist) && IsCodexAccountDir(dir):
+		return "", nil, fmt.Errorf("codex account %q is not linked to a profile; run it with 'ccp run --account %s'", account, account)
 	}
 	switch {
 	case err == nil && existing.Profile == profileName:
-	case err == nil && !relink:
+	case err == nil:
 		return "", nil, &LinkedElsewhereError{Account: account, Profile: existing.Profile}
-	case err != nil && !errors.Is(err, os.ErrNotExist) && !relink:
-		return "", nil, fmt.Errorf("%w; fix the file or rerun with --relink", err)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return "", nil, err
 	default:
 		writeBinding = true
 	}
@@ -427,7 +464,7 @@ func LinkAccount(paths *config.Paths, account, profileName string, relink bool) 
 type LinkedElsewhereError struct{ Account, Profile string }
 
 func (e *LinkedElsewhereError) Error() string {
-	return fmt.Sprintf("account %q is linked to profile %q; close its Claude sessions, then rerun with --relink", e.Account, e.Profile)
+	return fmt.Sprintf("account %q is linked to profile %q", e.Account, e.Profile)
 }
 
 func linkProfileEntries(paths *config.Paths, dir, profileDir, profileName string, seed []byte, owner string) (warnings []string, err error) {

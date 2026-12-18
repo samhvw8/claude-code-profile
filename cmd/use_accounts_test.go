@@ -61,29 +61,6 @@ func TestUseAccounts_Mise(t *testing.T) {
 	}
 }
 
-func TestUseAccounts_EnvrcAndGitExclude(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
-	accountCmdEnv(t, "work")
-	t.Chdir(t.TempDir())
-	if out, err := exec.Command("git", "init", "-q").CombinedOutput(); err != nil {
-		t.Fatalf("git init: %v %s", err, out)
-	}
-	os.WriteFile(".envrc", []byte("export FOO=1"), 0o644)
-	for range 2 {
-		if err := useAccounts(t, "use", "work", "--accounts"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if got := readFile(t, ".envrc"); strings.Count(got, "PATH_add .ccp/bin") != 1 || !strings.Contains(got, "export FOO=1") {
-		t.Errorf(".envrc:\n%s", got)
-	}
-	if got := readFile(t, ".git/info/exclude"); strings.Count(got, ".ccp/") != 1 {
-		t.Errorf("exclude:\n%s", got)
-	}
-}
-
 func TestUseAccounts_Refusals(t *testing.T) {
 	accountCmdEnv(t, "work")
 	t.Chdir(t.TempDir())
@@ -159,7 +136,7 @@ func TestRunOrProfile(t *testing.T) {
 	if got := run(); got != paths.ProfileDir("dev") {
 		t.Errorf("empty pool: ran in %q, want the profile", got)
 	}
-	acct, _, err := profile.LinkAccount(paths, "w1", "dev", false)
+	acct, _, err := profile.LinkAccount(paths, "w1", "dev")
 	if err != nil {
 		t.Fatal(err)
 	}

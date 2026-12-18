@@ -86,11 +86,11 @@ func runReset(cmd *cobra.Command, args []string) error {
 	if len(codexLinks) > 0 {
 		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(codexLinks), profile.CodexHomeDir())
 	}
-	customHarnessLinks := profile.HarnessManagedLinks(paths)
+	customHarnessLinks := profile.PiManagedLinks(paths)
 	for _, root := range sortedKeys(customHarnessLinks) {
 		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(customHarnessLinks[root]), root)
 	}
-	customHarnessCopies := profile.HarnessManagedCopies(paths)
+	customHarnessCopies := profile.PiManagedCopies(paths)
 	for _, root := range sortedKeys(customHarnessCopies) {
 		fmt.Printf("  Will remove: %d ccp generated file(s) in %s (unless hand-edited)\n", len(customHarnessCopies[root]), root)
 	}
@@ -123,64 +123,69 @@ func runReset(cmd *cobra.Command, args []string) error {
 	fmt.Println("Executing reset...")
 
 	resetter := migration.NewResetter(paths)
-	if err := resetter.Execute(); err != nil {
-		return fmt.Errorf("reset failed: %w", err)
-	}
-
-	// Only once the reset has actually happened: tearing down first would
-	// destroy the omp integration even when the reset aborts. Broken links still
-	// resolve by target path, so this works after ~/.ccp is gone.
-	if len(ompManaged) > 0 {
-		removed, err := profile.OmpTeardown(paths)
-		if err != nil {
-			fmt.Printf("Warning: could not remove omp links: %v\n", err)
-		} else {
-			fmt.Printf("Removed %d ccp link(s) from %s\n", len(removed), profile.OmpAgentDir())
+	// Clean up external harness links/copies after ~/.claude is restored and before ~/.ccp is deleted,
+	// so harness teardown still has access to ~/.ccp/state while keeping failure recovery safe.
+	resetter.BeforeRemoveCcp = func() {
+		if len(ompManaged) > 0 {
+			removed, err := profile.OmpTeardown(paths)
+			if err != nil {
+				fmt.Printf("Warning: could not remove omp links: %v\n", err)
+			} else {
+				fmt.Printf("Removed %d ccp link(s) from %s\n", len(removed), profile.OmpAgentDir())
+			}
 		}
-	}
 
-	agyRemoved := 0
-	for _, link := range agyLinks {
-		if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
-			fmt.Printf("Warning: could not remove %s: %v\n", link, err)
-			continue
-		}
-		agyRemoved++
-	}
-	if agyRemoved > 0 {
-		fmt.Printf("Removed %d ccp link(s) from %s\n", agyRemoved, profile.AgyConfigDir())
-	}
-	codexRemoved := 0
-	for _, link := range codexLinks {
-		if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
-			fmt.Printf("Warning: could not remove %s: %v\n", link, err)
-			continue
-		}
-		codexRemoved++
-	}
-	if codexRemoved > 0 {
-		fmt.Printf("Removed %d ccp link(s) from %s\n", codexRemoved, profile.CodexHomeDir())
-	}
-
-	for _, root := range sortedKeys(customHarnessLinks) {
-		n := 0
-		for _, link := range customHarnessLinks[root] {
-			if !profile.HarnessLinkUnchanged(link) {
+		agyRemoved := 0
+		for _, link := range agyLinks {
+			if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
+				fmt.Printf("Warning: could not remove %s: %v\n", link, err)
 				continue
 			}
-			if err := os.Remove(link.Path); err != nil && !os.IsNotExist(err) {
-				fmt.Printf("Warning: could not remove %s: %v\n", link.Path, err)
+			agyRemoved++
+		}
+		if agyRemoved > 0 {
+			fmt.Printf("Removed %d ccp link(s) from %s\n", agyRemoved, profile.AgyConfigDir())
+		}
+		codexRemoved := 0
+		for _, link := range codexLinks {
+			if err := os.Remove(link); err != nil && !os.IsNotExist(err) {
+				fmt.Printf("Warning: could not remove %s: %v\n", link, err)
 				continue
 			}
-			n++
+			codexRemoved++
 		}
-		if n > 0 {
-			fmt.Printf("Removed %d ccp link(s) from %s\n", n, root)
+		if codexRemoved > 0 {
+			fmt.Printf("Removed %d ccp link(s) from %s\n", codexRemoved, profile.CodexHomeDir())
 		}
-	}
 
-	for _, root := range sortedKeys(customHarnessCopies) {
-		removed, kept := profile.RemoveHarnessCopies(customHarnessCopies[root])
+		for _, root := range sortedKeys(customHarnessLinks) {
+			n := 0
+			for _, link := range customHarnessLinks[root] {
+				if !profile.HarnessLinkUnchanged(link) {
+					continue
+				}
+				if err := os.Remove(link.Path); err != nil && !os.IsNotExist(err) {
+					fmt.Printf("Warning: could not remove %s: %v\n", link.Path, err)
+					continue
+				}
+				n++
+			}
+			if n > 0 {
+				fmt.Printf("Removed %d ccp link(s) from %s\n", n, root)
+			}
+		}
+
+		for _, root := range sortedKeys(customHarnessCopies) {
+			removed, kept := profile.RemoveHarnessCopies(customHarnessCopies[root])
+			for _, path := range removed {
+				fmt.Printf("Removed %s\n", path)
+			}
+			for _, path := range kept {
+				fmt.Printf("Kept %s: it changed since ccp wrote it\n", path)
+			}
+		}
+
+		removed, kept := profile.RemoveStyleCarriers(styleCarriers)
 		for _, path := range removed {
 			fmt.Printf("Removed %s\n", path)
 		}
@@ -188,13 +193,8 @@ func runReset(cmd *cobra.Command, args []string) error {
 			fmt.Printf("Kept %s: it changed since ccp wrote it\n", path)
 		}
 	}
-
-	removed, kept := profile.RemoveStyleCarriers(styleCarriers)
-	for _, path := range removed {
-		fmt.Printf("Removed %s\n", path)
-	}
-	for _, path := range kept {
-		fmt.Printf("Kept %s: it changed since ccp wrote it\n", path)
+	if err := resetter.Execute(); err != nil {
+		return fmt.Errorf("reset failed: %w", err)
 	}
 
 	fmt.Println()

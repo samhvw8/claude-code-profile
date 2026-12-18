@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"os/exec"
@@ -22,8 +21,7 @@ func TestParseRunArgs(t *testing.T) {
 	}{
 		{args: []string{"dev", "--", "claude", "-p", "hi"}, want: runArgs{profile: "dev", command: []string{"claude", "-p", "hi"}}},
 		{args: []string{"default", "--account", "work1", "--", "claude"}, want: runArgs{profile: "default", account: "work1", command: []string{"claude"}}},
-		{args: []string{"--account=work1", "--relink", "default", "--", "claude", "--account", "x"}, want: runArgs{profile: "default", account: "work1", relink: true, command: []string{"claude", "--account", "x"}}},
-		{args: []string{"dev", "--relink", "--", "claude"}, wantErr: true},
+		{args: []string{"--account=work1", "default", "--", "claude", "--account", "x"}, want: runArgs{profile: "default", account: "work1", command: []string{"claude", "--account", "x"}}},
 		{args: []string{"dev", "--account", "--", "claude"}, wantErr: true},
 		{args: []string{"dev", "--bogus", "--", "claude"}, wantErr: true},
 		{args: []string{"dev", "extra", "--", "claude"}, wantErr: true},
@@ -47,7 +45,7 @@ func TestParseRunArgs(t *testing.T) {
 		if tt.wantErr {
 			continue
 		}
-		if got.profile != tt.want.profile || got.account != tt.want.account || got.relink != tt.want.relink || !slices.Equal(got.command, tt.want.command) {
+		if got.profile != tt.want.profile || got.account != tt.want.account || !slices.Equal(got.command, tt.want.command) {
 			t.Errorf("parseRunArgs(%q) = %+v, want %+v", tt.args, got, tt.want)
 		}
 	}
@@ -56,37 +54,12 @@ func TestParseRunArgs(t *testing.T) {
 func TestActivationDir_EmptyAccountFlag(t *testing.T) {
 	paths := &config.Paths{CcpDir: t.TempDir()}
 	paths.ProfilesDir = filepath.Join(paths.CcpDir, "profiles")
-	if _, err := activationDir(paths, "dev", "", true, false); err == nil || !strings.Contains(err.Error(), "invalid account name") {
+	if _, err := activationDir(paths, "dev", "", true); err == nil || !strings.Contains(err.Error(), "invalid account name") {
 		t.Errorf("--account= gave err %v, want invalid account name", err)
 	}
-	dir, err := activationDir(paths, "dev", "", false, false)
+	dir, err := activationDir(paths, "dev", "", false)
 	if err != nil || dir != paths.ProfileDir("dev") {
 		t.Errorf("no flag: %q, %v", dir, err)
-	}
-}
-
-func TestEnvCmd_EmptyAccountFlag(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("HOME", filepath.Join(root, "home"))
-	t.Setenv("CCP_DIR", filepath.Join(root, "ccp"))
-	os.MkdirAll(filepath.Join(root, "ccp", "hub"), 0755)
-	mgr := profile.NewManager(must(config.ResolvePaths()))
-	if _, err := mgr.Create("dev", profile.NewManifest("dev", "")); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&out)
-	t.Cleanup(func() {
-		rootCmd.SetOut(nil)
-		rootCmd.SetErr(nil)
-		rootCmd.SetArgs(nil)
-		envAccount = ""
-		envCmd.Flags().Lookup("account").Changed = false
-	})
-	rootCmd.SetArgs([]string{"env", "dev", "--account="})
-	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "invalid account name") {
-		t.Errorf("ccp env dev --account= gave err %v", err)
 	}
 }
 
@@ -110,7 +83,7 @@ func TestActivationProfile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := profile.LinkAccount(paths, "ca1", "companyA", false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, "ca1", "companyA"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,39 +120,11 @@ func TestChooseAccount_EmptyPool(t *testing.T) {
 	if _, err := profile.NewManager(paths).Create("dev", profile.NewManifest("dev", "")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := chooseAccount(paths, "dev", "auto", false, profile.HarnessClaude); err == nil || !strings.Contains(err.Error(), "no account is linked") {
+	if _, err := chooseAccount(paths, "dev", "auto", profile.HarnessClaude); err == nil || !strings.Contains(err.Error(), "no account is linked") {
 		t.Errorf("empty pool: %v", err)
 	}
-	if _, err := chooseAccount(paths, "dev", "auto", true, profile.HarnessClaude); err == nil || !strings.Contains(err.Error(), "--relink") {
-		t.Errorf("auto with --relink: %v", err)
-	}
-	if got, err := chooseAccount(paths, "dev", "w1", false, profile.HarnessClaude); err != nil || got != "w1" {
+	if got, err := chooseAccount(paths, "dev", "w1", profile.HarnessClaude); err != nil || got != "w1" {
 		t.Errorf("named account passes through: %q, %v", got, err)
-	}
-}
-
-func TestEnvCmd_AutoOnlyForShell(t *testing.T) {
-	root := t.TempDir()
-	t.Setenv("HOME", filepath.Join(root, "home"))
-	t.Setenv("CCP_DIR", filepath.Join(root, "ccp"))
-	os.MkdirAll(filepath.Join(root, "ccp", "hub"), 0755)
-	if _, err := profile.NewManager(must(config.ResolvePaths())).Create("dev", profile.NewManifest("dev", "")); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	rootCmd.SetOut(&out)
-	rootCmd.SetErr(&out)
-	t.Cleanup(func() {
-		rootCmd.SetOut(nil)
-		rootCmd.SetErr(nil)
-		rootCmd.SetArgs(nil)
-		envAccount, envFormat = "", "shell"
-		envCmd.Flags().Lookup("account").Changed = false
-		envCmd.Flags().Lookup("format").Changed = false
-	})
-	rootCmd.SetArgs([]string{"env", "dev", "--account", "auto", "--format", "mise"})
-	if err := rootCmd.Execute(); err == nil || !strings.Contains(err.Error(), "picks once") {
-		t.Errorf("auto into mise.toml: %v", err)
 	}
 }
 
@@ -207,7 +152,7 @@ func TestRun_AgyAccountsAndAuto(t *testing.T) {
 	os.MkdirAll(filepath.Dir(mainSettings), 0755)
 	os.WriteFile(mainSettings, []byte(`{"theme":"dark","trustedWorkspaces":["/main"]}`), 0644)
 
-	if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 		t.Fatal(err)
 	}
 	dataDir, _ := profile.AgyAccountDataDir("agy1")
@@ -215,17 +160,25 @@ func TestRun_AgyAccountsAndAuto(t *testing.T) {
 	// Give agy1 a cached usage so --account auto needs no live /usage call.
 	os.WriteFile(filepath.Join(paths.AccountDir("agy1"), ".ccp-usage.json"), []byte(`{"last":{"fetched_at":"2099-01-01T00:00:00Z","five_hour":{"utilization":10},"seven_day":{"utilization":20}}}`), 0644)
 	// Also add a Claude account to verify pools stay separated by harness.
-	if _, _, err := profile.LinkAccount(paths, "ca1", "work", false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, "ca1", "work"); err != nil {
 		t.Fatal(err)
 	}
 
 	sessionSettings, _ := profile.AgySessionSettingsPath(paths, "agy1")
 	settingsArg := " --settings=" + sessionSettings
-	renderRoot := paths.RenderDir(profile.HarnessAgy, "work")
+	workProfile, err := profile.NewManager(paths).Get("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderRoot, err := profile.RenderAgySession(paths, workProfile, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	relAppData, _ := filepath.Rel(renderRoot, dataDir)
 	prefixArgs := "--gemini_dir=" + renderRoot + " --app_data_dir=" + relAppData
 
-	// 1. Named agy account with no '--' defaults to agy, isolates --gemini_dir when global agy is not synced to work, inserts relative --app_data_dir and --settings, sets SSH_CLIENT, keeps CLAUDE_CONFIG_DIR on profile.
+	// 1. Named agy account with a current profile isolates --gemini_dir, inserts relative --app_data_dir and --settings, sets SSH_CLIENT, keeps CLAUDE_CONFIG_DIR on profile.
+	t.Setenv("CLAUDE_CONFIG_DIR", paths.ProfileDir("work"))
 	if err := runCcp(t, "run", "--account", "agy1"); err != nil {
 		t.Fatalf("run --account agy1: %v", err)
 	}
@@ -285,10 +238,10 @@ func TestRun_AgyAccountsAndAuto(t *testing.T) {
 
 func TestRun_MissingAgyErrorsOnlyForAgyAccount(t *testing.T) {
 	paths := accountCmdEnv(t, "work")
-	if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := profile.LinkAccount(paths, "ca1", "work", false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, "ca1", "work"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", "/usr/bin:/bin")
@@ -301,35 +254,6 @@ func TestRun_MissingAgyErrorsOnlyForAgyAccount(t *testing.T) {
 	}
 }
 
-func TestEnvAndSession_RefuseAgyAccount(t *testing.T) {
-	paths := accountCmdEnv(t, "work")
-	if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		envAccount, envFormat = "", "shell"
-		envCmd.Flags().Lookup("account").Changed = false
-		envCmd.Flags().Lookup("format").Changed = false
-		sessionAccount = ""
-		sessionCmd.Flags().Lookup("account").Changed = false
-	})
-	if err := runCcp(t, "env", "--account", "agy1"); err == nil || !strings.Contains(err.Error(), "ccp run --account agy1 -- agy") {
-		t.Errorf("env --account agy1: %v", err)
-	}
-	if err := runCcp(t, "session", "--account", "agy1"); err == nil || !strings.Contains(err.Error(), "ccp run --account agy1 -- agy") {
-		t.Errorf("session --account agy1: %v", err)
-	}
-
-	// Broken-profile agy binding is still refused by env/session (never relinked to Claude).
-	os.WriteFile(filepath.Join(paths.AccountDir("agy1"), profile.AccountFile), []byte("harness = \"agy\"\n"), 0644)
-	if err := runCcp(t, "env", "work", "--account", "agy1", "--relink"); err == nil || !strings.Contains(err.Error(), "ccp run --account agy1 -- agy") {
-		t.Errorf("env --relink on broken agy binding: %v", err)
-	}
-	if _, err := os.Lstat(filepath.Join(paths.AccountDir("agy1"), ".claude.json")); err == nil {
-		t.Error("env --relink created .claude.json inside agy account")
-	}
-}
-
 func TestRun_AgyEdgeCases(t *testing.T) {
 	paths := accountCmdEnv(t, "work", "other")
 	binDir := filepath.Join(t.TempDir(), "bin")
@@ -338,7 +262,7 @@ func TestRun_AgyEdgeCases(t *testing.T) {
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 	t.Setenv("SSH_CLIENT", "old-ssh 1 2")
 
-	if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 		t.Fatal(err)
 	}
 	dataDir, _ := profile.AgyAccountDataDir("agy1")
@@ -360,43 +284,30 @@ func TestRun_AgyEdgeCases(t *testing.T) {
 		}
 	}
 
-	// 3. --relink moves agy1 to profile other without creating symlinks, and replaces existing SSH_CLIENT.
+	// 3. Running agy1 on another profile works directly without --relink, and --relink is refused.
 	os.WriteFile(filepath.Join(paths.ProfileDir("other"), "CLAUDE.md"), []byte("hi"), 0644)
-	if err := runCcp(t, "run", "other", "--account", "agy1", "--relink"); err != nil {
-		t.Fatalf("relink agy1: %v", err)
+	if err := runCcp(t, "run", "other", "--account", "agy1"); err != nil {
+		t.Fatalf("run other agy1: %v", err)
 	}
 	bound, harness, err := profile.AccountInfo(paths.AccountDir("agy1"))
-	if err != nil || bound != "other" || harness != profile.HarnessAgy {
-		t.Errorf("after relink: %q %q %v", bound, harness, err)
+	if err != nil || bound != "" || harness != profile.HarnessAgy {
+		t.Errorf("after run on other: %q %q %v", bound, harness, err)
 	}
 	if _, err := os.Lstat(filepath.Join(paths.AccountDir("agy1"), "CLAUDE.md")); err == nil {
-		t.Error("relink created CLAUDE.md symlink in agy account")
+		t.Error("run created CLAUDE.md symlink in agy account")
 	}
 	got, _ := os.ReadFile(record)
 	if !strings.Contains(string(got), "SSH=ccp 0 0\n") || !strings.Contains(string(got), "CCD="+paths.ProfileDir("other")+"\n") {
-		t.Errorf("relinked run output:\n%s", got)
+		t.Errorf("run on other output:\n%s", got)
 	}
 
-	// 4. Corrupt TOML on agy account with --relink -- agy restores harness = "agy" with no symlinks.
-	os.WriteFile(filepath.Join(paths.AccountDir("agy1"), profile.AccountFile), []byte("profile = [\n"), 0644)
-	if err := runCcp(t, "run", "work", "--account", "agy1", "--relink", "--", "agy"); err != nil {
-		t.Fatalf("relink corrupt agy1: %v", err)
-	}
-	bound, harness, err = profile.AccountInfo(paths.AccountDir("agy1"))
-	if err != nil || bound != "work" || harness != profile.HarnessAgy {
-		t.Errorf("after corrupt relink: %q %q %v", bound, harness, err)
-	}
-	if _, err := os.Lstat(filepath.Join(paths.AccountDir("agy1"), "CLAUDE.md")); err == nil {
-		t.Error("corrupt relink created symlink")
-	}
-
-	// 5. --account auto with explicit '-- claude' on an agy-only profile keeps the Claude error.
+	// 4. --account auto with explicit '-- claude' on an agy-only profile keeps the Claude error.
 	if err := runCcp(t, "run", "work", "--account", "auto", "--", "claude"); err == nil || !strings.Contains(err.Error(), "no account is linked") {
 		t.Errorf("explicit claude auto on agy-only profile: %v", err)
 	}
 
 	// 6. --account auto --or-profile -- agy ignores CLAUDE_CONFIG_DIR pointing to a Claude account.
-	claudeDir, _, err := profile.LinkAccount(paths, "ca1", "work", false)
+	claudeDir, _, err := profile.LinkAccount(paths, "ca1", "work")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -406,7 +317,7 @@ func TestRun_AgyEdgeCases(t *testing.T) {
 		t.Fatalf("auto --or-profile -- agy: %v", err)
 	}
 	got, _ = os.ReadFile(record)
-	renderRoot := paths.RenderDir(profile.HarnessAgy, "work")
+	renderRoot := paths.RenderDir(profile.HarnessAgy, "work") + "--"
 	if !strings.Contains(string(got), "--gemini_dir="+renderRoot) || !strings.Contains(string(got), "/antigravity-cli-ccp-agy1\n") {
 		t.Errorf("expected agy1 launch, got:\n%s", got)
 	}
@@ -446,10 +357,10 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		binDir := filepath.Join(t.TempDir(), "bin")
 		installFakeAgy(t, binDir, filepath.Join(t.TempDir(), "unused"))
 		t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
-		if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+		if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := profile.CreateAgyAccount(paths, "agy2", "work"); err != nil {
+		if _, err := profile.CreateAgyAccount(paths, "agy2"); err != nil {
 			t.Fatal(err)
 		}
 		installFakeUsage(t, map[string]float64{"agy1": 50, "agy2": 10}, nil)
@@ -461,7 +372,7 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		if filepath.Base(cmd.Path) != profile.HarnessAgy {
 			t.Errorf("cmd.Path = %q, want agy", cmd.Path)
 		}
-		if !slices.Contains(cmd.Args[1:], "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "work")) ||
+		if !strings.Contains(strings.Join(cmd.Args[1:], " "), "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "work")+"--") ||
 			!strings.Contains(strings.Join(cmd.Args[1:], " "), "/antigravity-cli-ccp-agy2") {
 			t.Errorf("cmd.Args = %v, want --gemini_dir and .../antigravity-cli-ccp-agy2", cmd.Args)
 		}
@@ -488,10 +399,10 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		binDir := filepath.Join(t.TempDir(), "bin")
 		installFakeAgy(t, binDir, filepath.Join(t.TempDir(), "unused"))
 		t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
-		if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+		if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := profile.CreateAgyAccount(paths, "agy2", "other"); err != nil {
+		if _, err := profile.CreateAgyAccount(paths, "agy2"); err != nil {
 			t.Fatal(err)
 		}
 		if err := profile.SetAccountPool(paths.AccountDir("agy1"), "gp"); err != nil {
@@ -509,7 +420,7 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		if filepath.Base(cmd.Path) != profile.HarnessAgy {
 			t.Errorf("cmd.Path = %q, want agy", cmd.Path)
 		}
-		if !slices.Contains(cmd.Args[1:], "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "other")) ||
+		if !strings.Contains(strings.Join(cmd.Args[1:], " "), "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "other")+"--") ||
 			!strings.Contains(strings.Join(cmd.Args[1:], " "), "/antigravity-cli-ccp-agy1") {
 			t.Errorf("cmd.Args = %v, want --gemini_dir and .../antigravity-cli-ccp-agy1", cmd.Args)
 		}
@@ -527,10 +438,10 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 
 	t.Run("mixed pool stays claude", func(t *testing.T) {
 		paths := accountCmdEnv(t, "work")
-		if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+		if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := profile.LinkAccount(paths, "c1", "work", false); err != nil {
+		if _, _, err := profile.LinkAccount(paths, "c1", "work"); err != nil {
 			t.Fatal(err)
 		}
 		if err := profile.SetAccountPool(paths.AccountDir("agy1"), "mix"); err != nil {
@@ -539,7 +450,6 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		if err := profile.SetAccountPool(paths.AccountDir("c1"), "mix"); err != nil {
 			t.Fatal(err)
 		}
-		installFakeLister(t, &fakeLister{})
 		installFakeUsage(t, map[string]float64{"agy1": 5, "c1": 25}, nil)
 
 		cmd, stderr, err := prep(t, paths, "work", "--account", "auto:mix")
@@ -559,13 +469,12 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 
 	t.Run("all-Claude stays claude", func(t *testing.T) {
 		paths := accountCmdEnv(t, "work")
-		if _, _, err := profile.LinkAccount(paths, "c1", "work", false); err != nil {
+		if _, _, err := profile.LinkAccount(paths, "c1", "work"); err != nil {
 			t.Fatal(err)
 		}
 		if err := profile.SetAccountPool(paths.AccountDir("c1"), "cp"); err != nil {
 			t.Fatal(err)
 		}
-		installFakeLister(t, &fakeLister{})
 		installFakeUsage(t, map[string]float64{"c1": 15}, nil)
 
 		for _, args := range [][]string{
@@ -606,7 +515,7 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 
 	t.Run("explicit -- claude on all-agy pool keeps today's error", func(t *testing.T) {
 		paths := accountCmdEnv(t, "work")
-		if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+		if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 			t.Fatal(err)
 		}
 		if err := profile.SetAccountPool(paths.AccountDir("agy1"), "gp"); err != nil {
@@ -627,7 +536,7 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		binDir := filepath.Join(t.TempDir(), "bin")
 		installFakeAgy(t, binDir, filepath.Join(t.TempDir(), "unused"))
 		t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
-		if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+		if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 			t.Fatal(err)
 		}
 		if err := profile.SetAccountPool(paths.AccountDir("agy1"), "gp"); err != nil {
@@ -666,13 +575,17 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 			t.Errorf("pool with unreadable stderr:\n%s", stderr)
 		}
 
-		// Profile with no readable accounts stays claude and returns today's error.
-		_, stderr, err = prep(t, paths, "onlybroken", "--account", "auto")
-		if !errors.Is(err, errNoUsableAccount) || !strings.Contains(err.Error(), `no account is linked to profile "onlybroken"`) {
-			t.Errorf("onlybroken err = %v", err)
+		// Unbound agy1 still serves onlybroken, while a pool with no readable accounts stays claude.
+		cmd, stderr, err = prep(t, paths, "onlybroken", "--account", "auto")
+		if err != nil || filepath.Base(cmd.Path) != profile.HarnessAgy {
+			t.Errorf("onlybroken with unbound agy1 = (%v, %v), stderr=%q", cmd, err, stderr)
+		}
+		_, stderr, err = prep(t, paths, "onlybroken", "--account", "auto:empty")
+		if !errors.Is(err, errNoUsableAccount) || !strings.Contains(err.Error(), `pool "empty" has no`) {
+			t.Errorf("empty pool err = %v", err)
 		}
 		if stderr != "" {
-			t.Errorf("onlybroken stderr = %q, want empty", stderr)
+			t.Errorf("empty pool stderr = %q, want empty", stderr)
 		}
 
 		// Direct check: allAgyAccounts ignores entries with Err != nil.
@@ -686,4 +599,51 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 			t.Error("allAgyAccounts returned true for only unreadable accounts")
 		}
 	})
+}
+
+func TestPrepareRunCmd_GlobalAgyRuleProfilelessAndEmptyProfileAutoGuard(t *testing.T) {
+	paths := accountCmdEnv(t, "work", "emptyprof")
+	binDir := filepath.Join(t.TempDir(), "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CCP_AGY_PROFILE", "")
+
+	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultCcpConfig()
+	cfg.SetGlobalAccountRule(profile.HarnessAgy, "agy1")
+	if err := cfg.Save(paths.CcpDir); err != nil {
+		t.Fatal(err)
+	}
+
+	ra, err := parseRunArgs([]string{"--", "agy"})
+	if err != nil {
+		t.Fatalf("parseRunArgs profileless global agy rule failed: %v", err)
+	}
+	execCmd, rel, err := prepareRunCmd(paths, ra)
+	if rel != nil {
+		defer rel()
+	}
+	if err != nil {
+		t.Fatalf("prepareRunCmd profileless global agy rule failed: %v", err)
+	}
+	if !strings.Contains(strings.Join(execCmd.Args, " "), "agy1") {
+		t.Errorf("expected agy1 args, got %v", execCmd.Args)
+	}
+
+	// Empty profile should NOT hijack --account auto to agy when any Claude account exists.
+	if _, _, err := profile.LinkAccount(paths, "c1", "work"); err != nil {
+		t.Fatal(err)
+	}
+	h, err := detectAutoHarness(paths, "emptyprof", "")
+	if err != nil || h != "" {
+		t.Errorf("detectAutoHarness on empty profile with existing claude account = %q (%v), want empty", h, err)
+	}
 }

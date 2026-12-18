@@ -69,10 +69,10 @@ func AgySync(paths *config.Paths, p *Profile) (AgyResult, error) {
 	if dir == "" {
 		return AgyResult{}, fmt.Errorf("cannot locate agy's config directory")
 	}
-	return agySyncTo(paths, p, dir, agyStatePath(paths), "", false)
+	return agySyncTo(paths, p, dir, dir, agyStatePath(paths), "", false)
 }
 
-func agySyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride string, renderMode bool) (AgyResult, error) {
+func agySyncTo(paths *config.Paths, p *Profile, dir, finalDir, statePath, styleOverride string, renderMode bool) (AgyResult, error) {
 	var result AgyResult
 	state, err := loadCopyState(statePath)
 	if err != nil {
@@ -149,15 +149,20 @@ func agySyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride st
 		}
 	}
 	if !refused["plugins"] {
-		for rel, data := range agyPluginFiles(paths, p, dir, state, &result) {
+		for rel, data := range agyPluginFiles(paths, p, dir, finalDir, state, &result) {
 			desired[rel] = data
 		}
 	}
 	frozen := func(rel string) bool { return refused[strings.SplitN(rel, "/", 2)[0]] }
-	copies, stateChanged, err := syncCopiesOpt(dir, state, desired, frozen, !renderMode, renderMode)
+	copies, stateChanged, err := syncCopiesPersist(dir, state, desired, frozen, !renderMode, renderMode, func(s *copyState) error {
+		return saveCopyStateOpt(statePath, s, !renderMode)
+	})
 	agyPruneEmptyDirs(dir, copies.Removed)
 	result.Written, result.Removed, result.Edited, result.Occupied = copies.Written, copies.Removed, copies.Edited, copies.Occupied
 	if err != nil {
+		if stateChanged {
+			_ = saveCopyStateOpt(statePath, state, !renderMode)
+		}
 		return result, err
 	}
 	if stateChanged || state.Profile != p.Name {

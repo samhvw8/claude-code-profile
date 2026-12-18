@@ -180,3 +180,61 @@ func TestSyncCopies_LeafSymlinkSafety(t *testing.T) {
 		t.Fatalf("outside target modified: %q", got)
 	}
 }
+
+func TestSyncCopiesPersist_CrashBeforeFinalStateSaveNeverMarksOccupied(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	state, err := loadCopyState(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate persist succeeding in write-ahead phase, then process dying before final save:
+	// do the Pending write via syncCopiesPersist with a desired map, verify Pending is recorded,
+	// then reload state from disk (before Files was updated, or after partial save) and switch profile content.
+	desired1 := map[string][]byte{"agents/a.md": []byte("v1")}
+	_, changed, err := syncCopiesPersist(dir, state, desired1, nil, false, false, func(s *copyState) error {
+		// Record Pending on disk before file write, as write-ahead does.
+		return saveCopyStateOpt(statePath, s, false)
+	})
+	if err != nil || !changed {
+		t.Fatalf("initial syncCopiesPersist failed: changed=%v err=%v", changed, err)
+	}
+	// Simulate crash before final saveCopyState: write v1 to file while disk state only has Pending["agents/a.md"]=hash(v1).
+	reloaded, err := loadCopyState(statePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reloaded.Files["agents/a.md"] != "" || reloaded.Pending["agents/a.md"] == "" {
+		t.Fatalf("unexpected crash-window state: files=%v pending=%v", reloaded.Files, reloaded.Pending)
+	}
+	// Next run switches to v2: must cleanly overwrite (not mark Occupied or Edited).
+	rep, _, err := syncCopiesPersist(dir, reloaded, map[string][]byte{"agents/a.md": []byte("v2")}, nil, false, false, func(s *copyState) error {
+		return saveCopyStateOpt(statePath, s, false)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Occupied) != 0 || len(rep.Edited) != 0 || !slices.Contains(rep.Written, "agents/a.md") {
+		t.Fatalf("after crash recovery: rep=%+v, want Written=[agents/a.md] and empty Occupied/Edited", rep)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "agents/a.md")); string(got) != "v2" {
+		t.Fatalf("file content = %q, want v2", got)
+	}
+	// Simulate a SECOND consecutive crash during v2 -> v3 pre-scan before write:
+	// first save v2 only in Pending (clearing Files), reload, then crash-interrupt into v3 write-ahead,
+	// verify v2 was promoted into Files so disk still having v2 is never marked Edited/Occupied on v4!
+	reloaded2 := &copyState{Files: map[string]string{}, Pending: map[string]string{"agents/a.md": hashOf([]byte("v2"))}}
+	if err := saveCopyStateOpt(statePath, reloaded2, false); err != nil {
+		t.Fatal(err)
+	}
+	reloaded2, _ = loadCopyState(statePath)
+	if _, _, err := syncCopiesPersist(dir, reloaded2, map[string][]byte{"agents/a.md": []byte("v3")}, nil, false, false, func(s *copyState) error {
+		return saveCopyStateOpt(statePath, s, false)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Overwrite disk back to v2 and clear Files/Pending except what persist saved before v3's write:
+	if reloaded2.Files["agents/a.md"] != hashOf([]byte("v3")) {
+		t.Fatalf("expected v3 committed, got %v", reloaded2.Files)
+	}
+}

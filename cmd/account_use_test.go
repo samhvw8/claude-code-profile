@@ -16,8 +16,8 @@ import (
 func accountUse(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	reset := func() {
-		accountUseProfile, accountUseHarness, accountUseClear = "", profile.HarnessClaude, false
-		for _, f := range []string{"profile", "harness", "clear"} {
+		accountUseProfile, accountUseHarness, accountUseGlobal, accountUseClear = "", profile.HarnessClaude, false, false
+		for _, f := range []string{"profile", "harness", "global", "clear"} {
 			accountUseCmd.Flags().Lookup(f).Changed = false
 		}
 	}
@@ -37,7 +37,7 @@ func ruleOf(t *testing.T, paths *config.Paths, name string) string {
 
 func TestAccountUse_SetShowClear(t *testing.T) {
 	paths := accountCmdEnv(t, "dev", "other")
-	if _, _, err := profile.LinkAccount(paths, "w1", "dev", false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, "w1", "dev"); err != nil {
 		t.Fatal(err)
 	}
 	out, err := accountUse(t, "w1", "--profile", "dev")
@@ -103,10 +103,10 @@ func TestAccountUse_CurrentProfile(t *testing.T) {
 
 func TestAccountUse_Refusals(t *testing.T) {
 	paths := accountCmdEnv(t, "dev", "other")
-	if _, _, err := profile.LinkAccount(paths, "w2", "other", false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, "w2", "other"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := profile.CreateAgyAccount(paths, "g1", "dev"); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, "g1"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -161,7 +161,7 @@ func TestRunProfileRule(t *testing.T) {
 	if got := run(); got != "" {
 		t.Errorf("auto, no account: CLAUDE_CONFIG_DIR = %q, want unset (the global login)", got)
 	}
-	acct, _, err := profile.LinkAccount(paths, "w1", "dev", false)
+	acct, _, err := profile.LinkAccount(paths, "w1", "dev")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestGlobalShim_Exec(t *testing.T) {
 
 func TestAccountUse_AgyHarnessRuleAndShim(t *testing.T) {
 	paths := accountCmdEnv(t, "dev", "other")
-	if _, err := profile.CreateAgyAccount(paths, "g1", "other"); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, "g1"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := accountUse(t, "g1", "--profile", "dev", "--harness", "agy"); err != nil {
@@ -278,7 +278,10 @@ func TestWorkspaceProfileInheritance_AllHarnesses(t *testing.T) {
 	if err := os.Symlink(paths.ProfileDir("default"), paths.GlobalClaudeDir); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", filepath.Dir(paths.CcpDir))
+	home := filepath.Dir(paths.CcpDir)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 
 	// Stub all harness binaries outside ~/.ccp/bin.
 	binDir := t.TempDir()
@@ -289,8 +292,8 @@ func TestWorkspaceProfileInheritance_AllHarnesses(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	// Create codex account cx1 bound to growtrics + set account_codex on growtrics.
-	if _, err := profile.CreateCodexAccount(paths, "cx1", "growtrics"); err != nil {
+	// Create unbound codex account cx1 + set account_codex on growtrics.
+	if _, err := profile.CreateCodexAccount(paths, "cx1"); err != nil {
 		t.Fatal(err)
 	}
 	m, err := profile.LoadManifest(profile.ManifestPath(paths.ProfileDir("growtrics")))
@@ -318,9 +321,9 @@ func TestWorkspaceProfileInheritance_AllHarnesses(t *testing.T) {
 	for _, h := range profile.ShimmedHarnesses {
 		t.Setenv(profile.HarnessProfileEnvVar(h), "")
 	}
-	raPlain, plain := applyProfileRule(paths, runArgs{profileRule: true, command: []string{"omp"}})
-	if !plain {
-		t.Fatalf("expected plain outside workspace, got %+v", raPlain)
+	raPlain, plain, err := applyProfileRule(paths, runArgs{profileRule: true, command: []string{"omp"}})
+	if err != nil || !plain {
+		t.Fatalf("expected plain outside workspace, got plain=%v err=%v (%+v)", plain, err, raPlain)
 	}
 
 	// 2. Inside growtrics workspace (CLAUDE_CONFIG_DIR): agy, codex (with account cx1),
@@ -421,5 +424,77 @@ func TestGlobalShims_AllHarnessesAndBypass(t *testing.T) {
 	cmdBypass.Env = profile.WithEnv(os.Environ(), "CCP_BYPASS=1")
 	if out, err := cmdBypass.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "REAL:codex ARGS:exec ok" {
 		t.Fatalf("codex CCP_BYPASS = %q (err=%v)", string(out), err)
+	}
+}
+
+func TestClearDanglingAccountRules_AndDoctorDetection(t *testing.T) {
+	paths := accountCmdEnv(t, "work")
+	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultCcpConfig()
+	cfg.SetGlobalAccountRule(profile.HarnessAgy, "agy1")
+	if err := cfg.Save(paths.CcpDir); err != nil {
+		t.Fatal(err)
+	}
+	mgr := profile.NewManager(paths)
+	p, err := mgr.Get("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Manifest.SetAccountForHarness(profile.HarnessAgy, "agy1")
+	if err := p.Manifest.Save(profile.ManifestPath(p.Path)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.RemoveAll(paths.AccountDir("agy1")); err != nil {
+		t.Fatal(err)
+	}
+	probs := checkAccounts(paths)
+	if len(probs) < 2 {
+		t.Fatalf("expected global and profile dangling rule warnings from doctor, got %v", probs)
+	}
+	clearDanglingAccountRules(paths, "agy1")
+	if after := checkAccounts(paths); len(after) != 0 {
+		t.Fatalf("expected 0 problems after clearDanglingAccountRules, got %v", after)
+	}
+}
+
+func TestApplyProfileRule_AgySyncedProfileAndMissingOverrideError(t *testing.T) {
+	paths := accountCmdEnv(t, "work", "synced")
+	if _, err := profile.CreateAgyAccount(paths, "agy_s"); err != nil {
+		t.Fatal(err)
+	}
+	mgr := profile.NewManager(paths)
+	sp, err := mgr.Get("synced")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp.Manifest.SetAccountForHarness(profile.HarnessAgy, "agy_s")
+	if err := sp.Manifest.Save(profile.ManifestPath(sp.Path)); err != nil {
+		t.Fatal(err)
+	}
+
+	home := filepath.Dir(paths.CcpDir)
+	t.Setenv("CCP_AGY_CONFIG_DIR", filepath.Join(home, ".gemini"))
+	t.Setenv("CCP_AGY_PROFILE", "")
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	_ = os.Remove(filepath.Join(home, ".claude"))
+	// Global ~/.claude points to "work" while agy is synced to "synced".
+	if err := os.Symlink(paths.ProfileDir("work"), filepath.Join(home, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := profile.AgySync(paths, sp); err != nil {
+		t.Fatal(err)
+	}
+
+	ra, plain, err := applyProfileRule(paths, runArgs{profileRule: true, command: []string{"agy"}})
+	if err != nil || plain || ra.profile != "synced" || ra.account != "agy_s" {
+		t.Fatalf("applyProfileRule agy global sync = (%+v, plain=%v, err=%v), want profile=synced account=agy_s", ra, plain, err)
+	}
+
+	t.Setenv("CCP_AGY_PROFILE", "ghost")
+	if _, _, err := applyProfileRule(paths, runArgs{profileRule: true, command: []string{"agy"}}); err == nil || !strings.Contains(err.Error(), "profile not found: ghost") {
+		t.Fatalf("nonexistent CCP_AGY_PROFILE err = %v, want profile not found", err)
 	}
 }

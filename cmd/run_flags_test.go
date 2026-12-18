@@ -74,7 +74,7 @@ func TestPrepareRunCmd_FlagsOnly(t *testing.T) {
 		t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 		usage := map[string]float64{}
 		for _, n := range names {
-			if _, err := profile.CreateAgyAccount(paths, n, "work"); err != nil {
+			if _, err := profile.CreateAgyAccount(paths, n); err != nil {
 				t.Fatal(err)
 			}
 			usage[n] = 10
@@ -90,18 +90,31 @@ func TestPrepareRunCmd_FlagsOnly(t *testing.T) {
 			t.Errorf("path = %q, want agy", path)
 		}
 		paths := must(config.ResolvePaths())
-		wantRender := paths.RenderDir(profile.HarnessAgy, "work")
-		if len(argv) < 5 || argv[1] != "--gemini_dir="+wantRender ||
+		wantPrefix := "--gemini_dir=" + paths.RenderDir(profile.HarnessAgy, "work") + "--"
+		if len(argv) < 5 || !strings.HasPrefix(argv[1], wantPrefix) ||
 			!strings.HasPrefix(argv[2], "--app_data_dir=") || !strings.HasSuffix(argv[2], "/antigravity-cli-ccp-agy1") ||
 			argv[3] != "--model" || argv[4] != "gemini-4-neon-medium" {
-			t.Errorf("args = %v, want [--gemini_dir=%s --app_data_dir=.../antigravity-cli-ccp-agy1 --model gemini-4-neon-medium]", argv[1:], wantRender)
+			t.Errorf("args = %v, want [%s... --app_data_dir=.../antigravity-cli-ccp-agy1 --model gemini-4-neon-medium]", argv[1:], wantPrefix)
 		}
 	}
 
 	t.Run("named agy account", func(t *testing.T) {
 		agyEnv(t, "agy1")
-		argv, path, err := prep(t, "--account", "agy1", "--", "--model", "gemini-4-neon-medium")
+		argv, path, err := prep(t, "work", "--account", "agy1", "--", "--model", "gemini-4-neon-medium")
 		wantAgy(t, argv, path, err)
+	})
+	t.Run("named agy account profileless", func(t *testing.T) {
+		agyEnv(t, "agy1")
+		argv, path, err := prep(t, "--account", "agy1", "--", "--model", "gemini-4-neon-medium")
+		if err != nil {
+			t.Fatalf("prepareRunCmd: %v", err)
+		}
+		if filepath.Base(path) != profile.HarnessAgy {
+			t.Errorf("path = %q, want agy", path)
+		}
+		if len(argv) < 4 || argv[1] != "--app_data_dir=antigravity-cli-ccp-agy1" || argv[2] != "--model" || argv[3] != "gemini-4-neon-medium" {
+			t.Errorf("args = %v, want [--app_data_dir=antigravity-cli-ccp-agy1 --model gemini-4-neon-medium]", argv[1:])
+		}
 	})
 	t.Run("auto, every account agy", func(t *testing.T) {
 		agyEnv(t, "agy1")
@@ -127,15 +140,6 @@ func TestPrepareRunCmd_FlagsOnly(t *testing.T) {
 		if argv[0] != "claude" || argv[len(argv)-1] != "--resume" {
 			t.Errorf("argv = %v, want claude ... --resume", argv)
 		}
-	})
-	t.Run("broken binding with relink", func(t *testing.T) {
-		agyEnv(t, "agy1")
-		paths := must(config.ResolvePaths())
-		if err := os.WriteFile(filepath.Join(paths.AccountDir("agy1"), ".ccp-account.toml"), []byte("not = [toml"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		argv, path, err := prep(t, "work", "--account", "agy1", "--relink", "--", "--model", "gemini-4-neon-medium")
-		wantAgy(t, argv, path, err)
 	})
 	t.Run("agy flag still refused", func(t *testing.T) {
 		agyEnv(t, "agy1")

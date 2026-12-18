@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/picker"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
 
@@ -20,7 +19,6 @@ var (
 	useAccountsFlag bool
 	useAccountsPool string
 	useHarnessFlag  string
-	useLocalFlag    bool
 	useClearFlag    bool
 )
 
@@ -30,29 +28,19 @@ var useCmd = &cobra.Command{
 	Short:   "Set or show the active profile",
 	Long: `Set which profile to use for the current project or globally.
 
-Without -g flag: Updates project environment (auto-detects mise.toml or .envrc).
+Without -g flag: Updates project mise.toml.
 With -g flag: Updates global ~/.claude symlink.
 With --harness <h>: Sets a project-scoped profile override (CCP_<H>_PROFILE)
-for agy, opencode, omp, pi, or claude in mise.local.toml (or .envrc) and enables
-shared pass-through shims in ~/.ccp/bin/harnesses via _.path. Plain binaries in
-that project then use that harness's profile automatically (set CCP_BYPASS=1
-to run the real binary untouched).
-
-Auto-detection order (default claude mode):
-  1. mise.toml exists → update it
-  2. .envrc exists → update it
-  3. mise command available → offer to create mise.toml
-  4. Otherwise → print shell export command
+for agy, opencode, omp, pi, or claude in mise.toml and enables global
+shims in ~/.ccp/bin via _.path. Plain binaries in that project then use that
+harness's profile automatically (set CCP_BYPASS=1 to run the real binary untouched).
 
 Examples:
-  ccp use dev                         # Auto-detect and update project env
-  ccp use dev --local                 # Write CLAUDE_CONFIG_DIR to mise.local.toml
+  ccp use dev                         # Update mise.toml (or create if mise available)
   ccp use default --harness agy       # Plain 'agy' here uses profile 'default'
   ccp use vlog --harness omp          # Plain 'omp' here uses profile 'vlog'
   ccp use --harness agy --clear       # Remove the agy override from this project
   ccp use dev -g                      # Update global ~/.claude symlink
-  ccp use                             # Interactive picker (project env)
-  ccp use -g                          # Interactive picker (global symlink)
   ccp use --show                      # Show active profile and harness overrides
 
 To run plain claude on an account wherever a profile loads, bind an account
@@ -67,7 +55,6 @@ func init() {
 	useCmd.Flags().BoolVar(&useShowFlag, "show", false, "Show current active profile")
 	useCmd.Flags().BoolVarP(&useGlobalFlag, "global", "g", false, "Update global ~/.claude symlink")
 	useCmd.Flags().StringVar(&useHarnessFlag, "harness", "", "Set project profile for a specific harness (claude, agy, codex, opencode, omp, pi)")
-	useCmd.Flags().BoolVar(&useLocalFlag, "local", false, "Write to mise.local.toml (gitignored local override)")
 	useCmd.Flags().BoolVar(&useClearFlag, "clear", false, "Remove a project per-harness profile override (requires --harness)")
 	useCmd.Flags().BoolVar(&useAccountsFlag, "accounts", false, "Project mode: claude here picks the profile's account with the most limit left")
 	useCmd.Flags().StringVar(&useAccountsPool, "pool", "", "With --accounts: pick from this account pool (auto:<pool>) instead")
@@ -97,8 +84,8 @@ func runUse(_ *cobra.Command, args []string) error {
 	mgr := profile.NewManager(paths)
 
 	if useShowFlag {
-		if useHarnessFlag != "" || useClearFlag || useLocalFlag {
-			return fmt.Errorf("--show cannot be combined with --harness, --local, or --clear")
+		if useHarnessFlag != "" || useClearFlag {
+			return fmt.Errorf("--show cannot be combined with --harness or --clear")
 		}
 		globalPaths := *paths
 		globalPaths.ClaudeDir = paths.GlobalClaudeDir
@@ -149,8 +136,6 @@ func runUse(_ *cobra.Command, args []string) error {
 		switch {
 		case useHarnessFlag != "":
 			return fmt.Errorf("--harness configures a project folder; for global sync run 'ccp %s sync <profile>'", useHarnessFlag)
-		case useLocalFlag:
-			return fmt.Errorf("--local writes mise.local.toml in a project folder; it cannot be used with -g")
 		case useClearFlag:
 			return fmt.Errorf("--clear removes a project override; it cannot be used with -g")
 		}
@@ -162,7 +147,7 @@ func runUse(_ *cobra.Command, args []string) error {
 		if len(args) > 0 {
 			return fmt.Errorf("--clear takes no profile argument")
 		}
-		return clearHarnessProjectUse(paths, useHarnessFlag, useLocalFlag)
+		return clearHarnessProjectUse(paths, useHarnessFlag)
 	}
 	if useAccountsFlag && useGlobalFlag {
 		return fmt.Errorf("--accounts sets up a project folder; it cannot be used with -g")
@@ -180,61 +165,20 @@ func runUse(_ *cobra.Command, args []string) error {
 	}
 
 	if len(args) == 0 {
-		return runUseInteractive(mgr, paths)
+		profiles, err := mgr.List()
+		if err != nil {
+			return fmt.Errorf("failed to list profiles: %w", err)
+		}
+		if len(profiles) == 0 {
+			return fmt.Errorf("no profiles found; create one with 'ccp profile create <name>'")
+		}
+		names := make([]string, len(profiles))
+		for i, p := range profiles {
+			names[i] = p.Name
+		}
+		return fmt.Errorf("specify a profile name (available: %s)", strings.Join(names, ", "))
 	}
 	return switchToProfile(mgr, paths, args[0], useGlobalFlag)
-}
-
-func runUseInteractive(mgr *profile.Manager, paths *config.Paths) error {
-	profiles, err := mgr.List()
-	if err != nil {
-		return fmt.Errorf("failed to list profiles: %w", err)
-	}
-
-	if len(profiles) == 0 {
-		fmt.Println("No profiles found. Create one with 'ccp profile create <name>'")
-		return nil
-	}
-
-	// Get active profile to mark it
-	active, _ := mgr.GetActive()
-	activeName := ""
-	if active != nil {
-		activeName = active.Name
-	}
-
-	// Build picker items
-	items := make([]picker.Item, len(profiles))
-	for i, p := range profiles {
-		label := p.Name
-		if p.Manifest.Description != "" {
-			desc := p.Manifest.Description
-			if len(desc) > 30 {
-				desc = desc[:27] + "..."
-			}
-			label = fmt.Sprintf("%s - %s", p.Name, desc)
-		}
-		if p.Name == activeName {
-			label = label + " (active)"
-		}
-		items[i] = picker.Item{
-			ID:       p.Name,
-			Label:    label,
-			Selected: p.Name == activeName,
-		}
-	}
-
-	selected, err := picker.RunSingle("Select profile", items)
-	if err != nil {
-		return fmt.Errorf("picker error: %w", err)
-	}
-
-	if selected == "" {
-		// User cancelled
-		return nil
-	}
-
-	return switchToProfile(mgr, paths, selected, useGlobalFlag)
 }
 
 func switchToProfile(mgr *profile.Manager, paths *config.Paths, profileName string, global bool) error {
@@ -268,15 +212,23 @@ func switchToProfile(mgr *profile.Manager, paths *config.Paths, profileName stri
 		}
 
 		globalMgr := profile.NewManager(&globalPaths)
+		unlockSwitch, lockErr := lockForFile(filepath.Join(globalPaths.CcpDir, "state", "global-switch.lock"))
+		if lockErr != nil {
+			return lockErr
+		}
+		defer unlockSwitch()
+
 		// Read the outgoing profile before the symlink moves: its manifest is
 		// what lets the omp follow-up retire exactly its items.
 		previous, _ := globalMgr.GetActive()
+		// Apply settings before updating the active symlink so concurrent readers never see stale settings.json.
+		uncaptured, settingsErr := profile.ApplySettings(paths, p.Path, p.Manifest, false)
 		if err := globalMgr.SetActive(profileName); err != nil {
 			return fmt.Errorf("failed to set active profile: %w", err)
 		}
 
-		if uncaptured, err := profile.ApplySettings(paths, p.Path, p.Manifest, false); err != nil {
-			fmt.Printf("Warning: failed to regenerate settings.json: %v\n", err)
+		if settingsErr != nil {
+			fmt.Printf("Warning: failed to regenerate settings.json: %v\n", settingsErr)
 		} else if len(uncaptured) > 0 {
 			noteUncaptured(p.Name, uncaptured)
 		}
@@ -303,9 +255,9 @@ func switchToProfile(mgr *profile.Manager, paths *config.Paths, profileName stri
 
 	// Project mode: per-harness override or default CLAUDE_CONFIG_DIR setup.
 	if useHarnessFlag != "" {
-		return configureHarnessProjectUse(paths, profileName, useHarnessFlag, useLocalFlag)
+		return configureHarnessProjectUse(paths, profileName, useHarnessFlag)
 	}
-	if err := updateProjectEnvFile(profilePath, profileName, useLocalFlag); err != nil {
+	if err := updateProjectEnv(profilePath, profileName); err != nil {
 		return err
 	}
 	if useAccountsFlag {
@@ -315,44 +267,13 @@ func switchToProfile(mgr *profile.Manager, paths *config.Paths, profileName stri
 }
 
 func updateProjectEnv(profilePath, profileName string) error {
-	return updateProjectEnvFile(profilePath, profileName, false)
-}
-
-func updateProjectEnvFile(profilePath, profileName string, localFlag bool) error {
 	envVars := map[string]string{"CLAUDE_CONFIG_DIR": profilePath}
 
-	applyEnvFile := func(target string, update func(map[string]string) error) error {
-		if err := update(envVars); err != nil {
+	if fileExists("mise.toml") {
+		if err := updateMiseTomlMulti(envVars); err != nil {
 			return err
 		}
-		return removeStaleAddDirEnv(target)
-	}
-
-	if localFlag {
-		target := "mise.local.toml"
-		if err := updateMiseTomlFile(target, envVars); err != nil {
-			return err
-		}
-		if fileExists(target) {
-			_ = removeStaleAddDirEnv(target)
-		}
-		if err := excludeIfUnignored(target); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: could not add %s to .git/info/exclude: %v\n", target, err)
-		}
-		fmt.Printf("Profile '%s' configured for this project in %s\n", profileName, target)
-		return nil
-	}
-
-	if _, err := os.Stat("mise.toml"); err == nil {
-		if err := applyEnvFile("mise.toml", updateMiseTomlMulti); err != nil {
-			return err
-		}
-		fmt.Printf("Profile '%s' configured for this project\n", profileName)
-		return nil
-	}
-
-	if _, err := os.Stat(".envrc"); err == nil {
-		if err := applyEnvFile(".envrc", updateEnvrcMulti); err != nil {
+		if err := removeStaleAddDirEnv("mise.toml"); err != nil {
 			return err
 		}
 		fmt.Printf("Profile '%s' configured for this project\n", profileName)
@@ -360,17 +281,12 @@ func updateProjectEnvFile(profilePath, profileName string, localFlag bool) error
 	}
 
 	if commandExists("mise") {
-		fmt.Printf("No mise.toml or .envrc found in current directory.\n")
+		fmt.Printf("No mise.toml found in current directory.\n")
 		fmt.Printf("Create mise.toml with Claude profile env vars? [Y/n] ")
 		var response string
 		fmt.Scanln(&response)
 		if response == "" || response == "y" || response == "Y" {
-			var content strings.Builder
-			content.WriteString("[env]\n")
-			for k, v := range envVars {
-				content.WriteString(fmt.Sprintf("%s = \"%s\"\n", k, v))
-			}
-			if err := os.WriteFile("mise.toml", []byte(content.String()), 0644); err != nil {
+			if err := updateMiseTomlFile("mise.toml", envVars); err != nil {
 				return fmt.Errorf("failed to create mise.toml: %w", err)
 			}
 			fmt.Printf("Created mise.toml with Claude profile env vars\n")
@@ -379,7 +295,7 @@ func updateProjectEnvFile(profilePath, profileName string, localFlag bool) error
 		}
 	}
 
-	fmt.Printf("No mise.toml or .envrc found.\n\n")
+	fmt.Printf("No mise.toml found.\n\n")
 	fmt.Printf("Add to your shell or run:\n")
 	for k, v := range envVars {
 		fmt.Printf("  export %s=\"%s\"\n", k, v)
@@ -444,37 +360,6 @@ if [ -z "${@ENV_VAR@:-}" ] && [ -z "${CLAUDE_CONFIG_DIR:-}" ]; then
 	exec "$real" "$@"
 fi
 exec ccp run --profile-rule -- "$real" "$@"
-`
-	harnessShimTemplate = `#!/bin/sh
-# Written by 'ccp use --harness'. Do not edit; re-run 'ccp use --harness' instead.
-here=$(cd "$(dirname "$0")" && pwd)
-real=$(mise which @HARNESS@ 2>/dev/null)
-case "$real" in
-	""|"$here/"*|*/.ccp/bin/*|*/.ccp/bin/harnesses/*|*/mise/shims/*)
-		real=""
-		;;
-esac
-if [ -n "$real" ] && [ ! -x "$real" ]; then
-	real=""
-fi
-if [ -z "$real" ]; then
-	clean_path=$(printf '%s\n' "$PATH" | tr : '\n' | grep -v -x -F "$here" | grep -v '/mise/shims$' | grep -v '/\.ccp/bin$' | grep -v '/\.ccp/bin/harnesses$' | paste -s -d : -)
-	real=$(PATH="$clean_path" command -v @HARNESS@)
-fi
-if [ -z "$real" ]; then
-	echo "@HARNESS@: not found on PATH (ccp shim in $here)" >&2
-	exit 127
-fi
-if [ -n "${CCP_BYPASS:-}" ]; then
-	exec "$real" "$@"
-fi
-if [ -n "${@ENV_VAR@:-}" ]; then
-	exec ccp run "$@ENV_VAR@" -- "$real" "$@"
-fi
-if [ -n "${CLAUDE_CONFIG_DIR:-}" ]; then
-	exec ccp run --profile-rule -- "$real" "$@"
-fi
-exec "$real" "$@"
 `
 )
 
@@ -565,10 +450,6 @@ func globalShimScriptFor(harness string) string {
 	return strings.NewReplacer("@HARNESS@", h, "@WRITER@", "ccp account use", accountShimPlaceholder, profileRuleFlag).Replace(accountShimTemplate)
 }
 
-func harnessShimScript(harness string) string {
-	return strings.NewReplacer("@HARNESS@", harness, "@ENV_VAR@", profile.HarnessProfileEnvVar(harness)).Replace(harnessShimTemplate)
-}
-
 func writeExecutableShim(path, content string) error {
 	if cur, err := os.ReadFile(path); err == nil && string(cur) == content {
 		return nil
@@ -587,17 +468,11 @@ func installAccountShim(pool string) error {
 	if err := writeExecutableShim(shim, accountShimScript(pool)); err != nil {
 		return err
 	}
-	switch {
-	case fileExists("mise.toml"):
-		if err := ensureMisePath("mise.toml"); err != nil {
-			return err
-		}
-	case fileExists(".envrc"):
-		if err := ensureEnvrcPath(".envrc"); err != nil {
-			return err
-		}
-	default:
-		return fmt.Errorf("--accounts needs mise.toml or .envrc to put %s on PATH; create one and run again", accountShimDir)
+	if !fileExists("mise.toml") {
+		return fmt.Errorf("--accounts needs mise.toml to put %s on PATH; create it and run again", accountShimDir)
+	}
+	if err := ensureMisePath("mise.toml"); err != nil {
+		return err
 	}
 	if err := excludeFromGit(".ccp/"); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: could not add .ccp/ to .git/info/exclude: %v\n", err)
@@ -611,33 +486,18 @@ func installAccountShim(pool string) error {
 	return nil
 }
 
-func ensureHarnessShims(paths *config.Paths) error {
-	dir := paths.HarnessBinDir()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	for _, h := range profile.ShimmedHarnesses {
-		if err := writeExecutableShim(filepath.Join(dir, h), harnessShimScript(h)); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func resolveOutsideHarnessShims(cmd, harnessBinDir string) string {
-	if strings.ContainsRune(cmd, os.PathSeparator) || harnessBinDir == "" {
+func resolveOutsideHarnessShims(cmd, binDir string) string {
+	if strings.ContainsRune(cmd, os.PathSeparator) || binDir == "" {
 		return cmd
 	}
-	ccpBinDir := filepath.Dir(harnessBinDir)
 	isShimPath := func(candidate string) bool {
 		dir := filepath.Dir(candidate)
-		if profile.SameDir(dir, harnessBinDir) || profile.SameDir(dir, ccpBinDir) {
+		if profile.SameDir(dir, binDir) {
 			return true
 		}
 		cleanDir := filepath.Clean(dir)
 		return strings.HasSuffix(cleanDir, string(os.PathSeparator)+"mise"+string(os.PathSeparator)+"shims") ||
-			strings.HasSuffix(cleanDir, string(os.PathSeparator)+".ccp"+string(os.PathSeparator)+"bin") ||
-			strings.HasSuffix(cleanDir, string(os.PathSeparator)+".ccp"+string(os.PathSeparator)+"bin"+string(os.PathSeparator)+"harnesses")
+			strings.HasSuffix(cleanDir, string(os.PathSeparator)+".ccp"+string(os.PathSeparator)+"bin")
 	}
 	found, err := exec.LookPath(cmd)
 	if err != nil || !isShimPath(found) {
@@ -668,52 +528,39 @@ func resolveOutsideHarnessShims(cmd, harnessBinDir string) string {
 	return cmd
 }
 
-func configureHarnessProjectUse(paths *config.Paths, profileName, harness string, localFlag bool) error {
+func configureHarnessProjectUse(paths *config.Paths, profileName, harness string) error {
 	h, err := profile.NormalizeUseHarness(harness)
 	if err != nil {
 		return err
 	}
 	if h == profile.HarnessClaude {
-		return updateProjectEnvFile(paths.ProfileDir(profileName), profileName, localFlag)
+		return updateProjectEnv(paths.ProfileDir(profileName), profileName)
 	}
-	if err := ensureHarnessShims(paths); err != nil {
+	if _, err := ensureAllGlobalShims(paths); err != nil {
 		return err
 	}
 	envVar := profile.HarnessProfileEnvVar(h)
-	binEntry := fmt.Sprintf("%q", paths.HarnessBinDir())
-	hasMiseLocal, hasMise, hasEnvrc := fileExists("mise.local.toml"), fileExists("mise.toml"), fileExists(".envrc")
-
-	switch {
-	case !localFlag && !hasMiseLocal && !hasMise && hasEnvrc:
-		if err := updateEnvrcFile(".envrc", map[string]string{envVar: profileName}); err != nil {
-			return err
-		}
-		if err := ensureEnvrcPathEntry(".envrc", paths.HarnessBinDir()); err != nil {
-			return err
-		}
-		fmt.Printf("Profile '%s' configured for %s in .envrc (%s)\n", profileName, h, envVar)
-	case localFlag || hasMiseLocal || hasMise || commandExists("mise"):
-		target := "mise.local.toml"
+	binDir := globalBinDir(paths)
+	binEntry := fmt.Sprintf("%q", binDir)
+	if fileExists("mise.toml") || commandExists("mise") {
+		target := "mise.toml"
 		if err := updateMiseTomlFile(target, map[string]string{envVar: profileName}); err != nil {
 			return err
 		}
 		if err := ensureMisePathEntry(target, binEntry); err != nil {
 			return err
 		}
-		if err := excludeIfUnignored(target); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: could not add %s to .git/info/exclude: %v\n", target, err)
-		}
 		fmt.Printf("Profile '%s' configured for %s in %s (%s)\n", profileName, h, target, envVar)
-	default:
-		fmt.Printf("No mise or .envrc found.\n\n")
-		fmt.Printf("Add to your shell or run:\n")
-		fmt.Printf("  export %s=%q\n", envVar, profileName)
-		fmt.Printf("  export PATH=%q\n", paths.HarnessBinDir()+":"+os.Getenv("PATH"))
+		return nil
 	}
+	fmt.Printf("No mise.toml found.\n\n")
+	fmt.Printf("Add to your shell or run:\n")
+	fmt.Printf("  export %s=%q\n", envVar, profileName)
+	fmt.Printf("  export PATH=%q\n", binDir+":"+os.Getenv("PATH"))
 	return nil
 }
 
-func clearHarnessProjectUse(paths *config.Paths, harness string, localFlag bool) error {
+func clearHarnessProjectUse(paths *config.Paths, harness string) error {
 	h, err := profile.NormalizeUseHarness(harness)
 	if err != nil {
 		return err
@@ -722,40 +569,18 @@ func clearHarnessProjectUse(paths *config.Paths, harness string, localFlag bool)
 	if h != profile.HarnessClaude {
 		key = profile.HarnessProfileEnvVar(h)
 	}
-	candidates := []string{"mise.local.toml", "mise.toml"}
-	if localFlag {
-		candidates = []string{"mise.local.toml"}
-	}
 	clearedAny := false
-	binQuoted := fmt.Sprintf("%q", paths.HarnessBinDir())
-	for _, f := range candidates {
-		if !fileExists(f) {
-			continue
-		}
-		removed, err := removeEnvKey(f, key, false)
+	binQuoted := fmt.Sprintf("%q", globalBinDir(paths))
+	if fileExists("mise.toml") {
+		removed, err := removeEnvKey("mise.toml", key)
 		if err != nil {
 			return err
 		}
 		if removed {
 			clearedAny = true
-			fmt.Printf("Removed %s (%s) from %s\n", h, key, f)
-			if h != profile.HarnessClaude && !fileHasAnyHarnessEnv(f) {
-				if err := removeMisePathEntry(f, binQuoted); err != nil {
-					return err
-				}
-			}
-		}
-	}
-	if !localFlag && fileExists(".envrc") {
-		removed, err := removeEnvKey(".envrc", key, true)
-		if err != nil {
-			return err
-		}
-		if removed {
-			clearedAny = true
-			fmt.Printf("Removed %s (%s) from .envrc\n", h, key)
-			if h != profile.HarnessClaude && !fileHasAnyHarnessEnv(".envrc") {
-				if err := removeEnvrcPathEntry(".envrc", paths.HarnessBinDir()); err != nil {
+			fmt.Printf("Removed %s (%s) from mise.toml\n", h, key)
+			if h != profile.HarnessClaude && !fileHasAnyHarnessEnv("mise.toml") {
+				if err := removeMisePathEntry("mise.toml", binQuoted); err != nil {
 					return err
 				}
 			}

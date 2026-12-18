@@ -110,7 +110,7 @@ func TestAccountAdd_AgyCreatesFoldersNoAgySettingsAndListsHarness(t *testing.T) 
 	os.WriteFile(mainSettings, []byte(`{"theme":"dark","trustedWorkspaces":["/ws/a"]}`), 0644)
 
 	t.Cleanup(func() { accountAddHarness = profile.HarnessClaude })
-	out, err := captureStdout(t, func() error { return runCcp(t, "account", "add", "agy1", "work", "--harness", "agy") })
+	out, err := captureStdout(t, func() error { return runCcp(t, "account", "add", "agy1", "--harness", "agy") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestAccountAdd_AgyCreatesFoldersNoAgySettingsAndListsHarness(t *testing.T) 
 		t.Errorf("add output did not mention sign-in command:\n%s", out)
 	}
 	bound, harness, err := profile.AccountInfo(paths.AccountDir("agy1"))
-	if err != nil || bound != "work" || harness != profile.HarnessAgy {
+	if err != nil || bound != "" || harness != profile.HarnessAgy {
 		t.Fatalf("AccountInfo = %q, %q, %v", bound, harness, err)
 	}
 	dataDir, _ := profile.AgyAccountDataDir("agy1")
@@ -141,7 +141,7 @@ func TestAccountAdd_AgyCreatesFoldersNoAgySettingsAndListsHarness(t *testing.T) 
 	// Mark agy1 logged in (non-empty token) and provide cached usage so status/list show "-" email without running agy.
 	os.WriteFile(filepath.Join(dataDir, "antigravity-oauth-token"), []byte("tok"), 0600)
 	os.WriteFile(filepath.Join(paths.AccountDir("agy1"), ".ccp-usage.json"), []byte(`{"last":{"fetched_at":"2099-01-01T00:00:00Z","five_hour":{"utilization":10},"seven_day":{"utilization":38.3},"scoped":[{"name":"Claude and GPT models","utilization":97}]}}`), 0644)
-	if _, _, err := profile.LinkAccount(paths, "ca1", "work", false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, "ca1", "work"); err != nil {
 		t.Fatal(err)
 	}
 	tableOut, err = captureStdout(t, func() error { return runCcp(t, "account", "list") })
@@ -192,11 +192,11 @@ func TestAccountAddAndRemove_Codex(t *testing.T) {
 		accountRemoveAll = false
 		accountListJSON = false
 	})
-	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "add", "cx1", "work", "--harness", "codex") }); err != nil {
+	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "add", "cx1", "--harness", "codex") }); err != nil {
 		t.Fatal(err)
 	}
 	bound, harness, err := profile.AccountInfo(paths.AccountDir("cx1"))
-	if err != nil || bound != "work" || harness != profile.HarnessCodex {
+	if err != nil || bound != "" || harness != profile.HarnessCodex {
 		t.Fatalf("AccountInfo = %q, %q, %v", bound, harness, err)
 	}
 	tokPath := profile.CodexTokenPath(paths, "cx1")
@@ -284,7 +284,7 @@ func testCredBytes(expires time.Time) []byte {
 
 func TestAccountList_OtherLoginsAndBoundaries(t *testing.T) {
 	paths := accountCmdEnv(t, "default", "work")
-	if _, _, err := profile.LinkAccount(paths, "ca1", "work", false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, "ca1", "work"); err != nil {
 		t.Fatal(err)
 	}
 	home := filepath.Dir(paths.GlobalClaudeDir)
@@ -351,7 +351,7 @@ func TestAccountList_OtherLoginsAndBoundaries(t *testing.T) {
 	}
 
 	// --account auto pools never include unmanaged logins.
-	if _, err := chooseAccount(paths, "default", profile.AutoAccount, false, profile.HarnessClaude); err == nil || !strings.Contains(err.Error(), "no account is linked") {
+	if _, err := chooseAccount(paths, "default", profile.AutoAccount, profile.HarnessClaude); err == nil || !strings.Contains(err.Error(), "no account is linked") {
 		t.Errorf("chooseAccount(default) = %v, want no account linked", err)
 	}
 }

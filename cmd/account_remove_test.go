@@ -66,39 +66,11 @@ func (f *fakeCredStore) Delete(key, acct string) (string, error) {
 	return f.warn, nil
 }
 
-type fakeAgyLister struct {
-	procs []migration.AgyProcess
-	err   error
-}
-
-// splitLister is the one process lister with a Claude half and an agy half;
-// a nil half stands for a scan that cannot run.
-type splitLister struct {
-	claude migration.ProcessLister
-	agy    *fakeAgyLister
-}
-
-func (s splitLister) ClaudeProcesses() ([]migration.ClaudeProcess, error) {
-	if s.claude == nil {
-		return nil, errors.New("no process lister on this system")
-	}
-	return s.claude.ClaudeProcesses()
-}
-
-func (s splitLister) AgyProcesses() ([]migration.AgyProcess, error) {
-	if s.agy == nil {
-		return nil, errors.New("no process lister on this system")
-	}
-	return s.agy.procs, s.agy.err
-}
-
 func installAccountRemoveSeams(
 	t *testing.T,
 	goos string,
 	claudeStore migration.CredentialStore,
 	agyStore migration.CredentialStore,
-	claudeLister migration.ProcessLister,
-	agyLister *fakeAgyLister,
 	isTTY bool,
 ) {
 	t.Helper()
@@ -123,13 +95,12 @@ func installAccountRemoveSeams(
 	} else {
 		newRemoveAgyStore = func() migration.CredentialStore { return migration.FileStore{} }
 	}
-	installFakeLister(t, splitLister{claude: claudeLister, agy: agyLister})
 	stdinIsTerminal = func() bool { return isTTY }
 }
 
 func setupClaudeAccount(t *testing.T, paths *config.Paths, name, prof, pool string, store *fakeCredStore, goos string, loggedIn bool) (accountDir, loginKey string) {
 	t.Helper()
-	if _, _, err := profile.LinkAccount(paths, name, prof, false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, name, prof); err != nil {
 		t.Fatal(err)
 	}
 	accountDir = filepath.Clean(paths.AccountDir(name))
@@ -155,7 +126,7 @@ func setupClaudeAccount(t *testing.T, paths *config.Paths, name, prof, pool stri
 
 func setupAgyAccount(t *testing.T, paths *config.Paths, name, prof, pool string, loggedIn bool) (accountDir, dataDir, tokenPath string) {
 	t.Helper()
-	if _, err := profile.CreateAgyAccount(paths, name, prof); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, name); err != nil {
 		t.Fatal(err)
 	}
 	accountDir = filepath.Clean(paths.AccountDir(name))
@@ -193,12 +164,6 @@ func TestAccountRemove_Table(t *testing.T) {
 		loggedIn         bool
 		corruptBinding   bool
 		args             []string
-		claudeProcs      []migration.ClaudeProcess
-		claudeScanErr    error
-		nilClaudeLister  bool
-		agyProcs         []migration.AgyProcess
-		agyScanErr       error
-		nilAgyLister     bool
 		isTTY            bool
 		deleteErr        error
 		wantErr          string
@@ -273,109 +238,6 @@ func TestAccountRemove_Table(t *testing.T) {
 			wantLoginExists:  false,
 			wantJSONMode:     "creds-only",
 			wantRemovedCount: 1,
-		},
-		{
-			name:             "busy_claude_refused_even_with_force",
-			goos:             "darwin",
-			harness:          profile.HarnessClaude,
-			loggedIn:         true,
-			args:             []string{"account", "remove", "c1", "--all", "--force"},
-			claudeProcs:      []migration.ClaudeProcess{{PID: 42, ConfigDir: "__ACCOUNT_DIR__", EnvKnown: true}},
-			wantErr:          "Claude Code session is running",
-			wantFolderExists: true,
-			wantLoginExists:  true,
-		},
-		{
-			name:             "busy_claude_creds_only_refused",
-			goos:             "darwin",
-			harness:          profile.HarnessClaude,
-			loggedIn:         true,
-			args:             []string{"account", "remove", "c1", "--force"},
-			claudeProcs:      []migration.ClaudeProcess{{PID: 42, ConfigDir: "__ACCOUNT_DIR__", EnvKnown: true}},
-			wantErr:          "Claude Code session is running",
-			wantFolderExists: true,
-			wantLoginExists:  true,
-		},
-		{
-			name:             "busy_agy_refused_even_with_force",
-			goos:             "darwin",
-			harness:          profile.HarnessAgy,
-			loggedIn:         true,
-			args:             []string{"account", "remove", "a1", "--all", "--force"},
-			agyProcs:         []migration.AgyProcess{{PID: 99, AppDataDir: profile.AgyAppDataDirName("a1"), ArgsKnown: true}},
-			wantErr:          "agy session is running",
-			wantFolderExists: true,
-			wantDataExists:   true,
-			wantLoginExists:  true,
-		},
-		{
-			name:             "scan_failure_claude_error",
-			goos:             "darwin",
-			harness:          profile.HarnessClaude,
-			loggedIn:         true,
-			args:             []string{"account", "remove", "c1", "--all", "--force"},
-			claudeScanErr:    errors.New("sysctl boom"),
-			wantErr:          "sysctl boom",
-			wantFolderExists: true,
-			wantLoginExists:  true,
-		},
-		{
-			name:             "scan_failure_claude_nil_lister",
-			goos:             "darwin",
-			harness:          profile.HarnessClaude,
-			loggedIn:         true,
-			args:             []string{"account", "remove", "c1", "--all", "--force"},
-			nilClaudeLister:  true,
-			wantErr:          "no process lister",
-			wantFolderExists: true,
-			wantLoginExists:  true,
-		},
-		{
-			name:             "scan_failure_claude_unknown_env",
-			goos:             "darwin",
-			harness:          profile.HarnessClaude,
-			loggedIn:         true,
-			args:             []string{"account", "remove", "c1", "--all", "--force"},
-			claudeProcs:      []migration.ClaudeProcess{{PID: 7, EnvKnown: false}},
-			wantErr:          "Claude Code session is running",
-			wantFolderExists: true,
-			wantLoginExists:  true,
-		},
-		{
-			name:             "scan_failure_agy_error",
-			goos:             "darwin",
-			harness:          profile.HarnessAgy,
-			loggedIn:         true,
-			args:             []string{"account", "remove", "a1", "--all", "--force"},
-			agyScanErr:       errors.New("proc boom"),
-			wantErr:          "proc boom",
-			wantFolderExists: true,
-			wantDataExists:   true,
-			wantLoginExists:  true,
-		},
-		{
-			name:             "scan_failure_agy_nil_lister",
-			goos:             "darwin",
-			harness:          profile.HarnessAgy,
-			loggedIn:         true,
-			args:             []string{"account", "remove", "a1", "--all", "--force"},
-			nilAgyLister:     true,
-			wantErr:          "no process lister",
-			wantFolderExists: true,
-			wantDataExists:   true,
-			wantLoginExists:  true,
-		},
-		{
-			name:             "scan_failure_agy_unknown_args",
-			goos:             "darwin",
-			harness:          profile.HarnessAgy,
-			loggedIn:         true,
-			args:             []string{"account", "remove", "a1", "--all", "--force"},
-			agyProcs:         []migration.AgyProcess{{PID: 8, ArgsKnown: false}},
-			wantErr:          "agy session is running",
-			wantFolderExists: true,
-			wantDataExists:   true,
-			wantLoginExists:  true,
 		},
 		{
 			name:             "no_tty_without_force_refused",
@@ -468,24 +330,7 @@ func TestAccountRemove_Table(t *testing.T) {
 				}
 			}
 
-			claudeProcs := make([]migration.ClaudeProcess, len(tc.claudeProcs))
-			copy(claudeProcs, tc.claudeProcs)
-			for i := range claudeProcs {
-				if claudeProcs[i].ConfigDir == "__ACCOUNT_DIR__" {
-					claudeProcs[i].ConfigDir = accountDir
-				}
-			}
-
-			var claudeLister migration.ProcessLister
-			if !tc.nilClaudeLister {
-				claudeLister = &fakeLister{procs: claudeProcs, err: tc.claudeScanErr}
-			}
-			var agyLister *fakeAgyLister
-			if !tc.nilAgyLister {
-				agyLister = &fakeAgyLister{procs: tc.agyProcs, err: tc.agyScanErr}
-			}
-
-			installAccountRemoveSeams(t, tc.goos, store, agyStore, claudeLister, agyLister, tc.isTTY)
+			installAccountRemoveSeams(t, tc.goos, store, agyStore, tc.isTTY)
 
 			out, err := captureStdout(t, func() error { return runCcp(t, tc.args...) })
 			if tc.wantErr != "" {
@@ -543,7 +388,7 @@ func TestAccountRemove_Table(t *testing.T) {
 
 func TestAccountRemove_UnknownAndInvalidName(t *testing.T) {
 	accountCmdEnv(t, "work")
-	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, true)
 
 	_, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "ghost", "--all", "--force") })
 	if err == nil || !strings.Contains(err.Error(), "ccp account") {
@@ -563,7 +408,7 @@ func TestAccountRemove_CredsOnlyShowsNotLoggedIn(t *testing.T) {
 
 	setupClaudeAccount(t, paths, "c1", "work", "team", store, "darwin", true)
 	setupAgyAccount(t, paths, "a1", "work", "team", true)
-	installAccountRemoveSeams(t, "darwin", store, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", store, nil, true)
 
 	// Confirm both start logged in via accountusage.Reader.
 	reader := &accountusage.Reader{Store: store, GOOS: "darwin", HomeDir: home}
@@ -613,7 +458,7 @@ func TestAccountRemove_InteractivePrompt(t *testing.T) {
 	paths := accountCmdEnv(t, "work")
 	store := &fakeCredStore{items: map[string]fakeCredItem{}}
 	accountDir, loginKey := setupClaudeAccount(t, paths, "c1", "work", "", store, "darwin", true)
-	installAccountRemoveSeams(t, "darwin", store, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", store, nil, true)
 
 	withStdin := func(input string, fn func() error) (string, error) {
 		r, w, err := os.Pipe()

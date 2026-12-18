@@ -6,14 +6,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/picker"
 )
 
 var (
@@ -21,7 +19,6 @@ var (
 	templateCreateFromFile string
 	templateExtractFrom    string
 	templateExtractKeys    []string
-	templateExtractPick    bool
 )
 
 var templateCmd = &cobra.Command{
@@ -86,13 +83,12 @@ var templateExtractCmd = &cobra.Command{
 Hooks are excluded from the template (they are managed separately).
 
 By default all top-level keys are included. Use --keys to cherry-pick
-specific keys, or --pick to select interactively.
+specific keys.
 
 Examples:
   ccp template extract my-template                               # All keys from active profile
   ccp template extract my-template --from=default               # From specific profile
-  ccp template extract base --keys=model,env,permissions         # Only listed keys
-  ccp template extract base --pick                               # Interactive picker`,
+  ccp template extract base --keys=model,env,permissions         # Only listed keys`,
 	Args: cobra.ExactArgs(1),
 	RunE: runTemplateExtract,
 }
@@ -102,7 +98,6 @@ func init() {
 	templateCreateCmd.Flags().StringVar(&templateCreateFromFile, "from-file", "", "Read settings from JSON file")
 	templateExtractCmd.Flags().StringVar(&templateExtractFrom, "from", "", "Profile to extract from (default: active profile)")
 	templateExtractCmd.Flags().StringSliceVar(&templateExtractKeys, "keys", nil, "Comma-separated top-level keys to include (default: all except hooks)")
-	templateExtractCmd.Flags().BoolVar(&templateExtractPick, "pick", false, "Interactively pick which keys to include")
 	templateCmd.AddCommand(templateListCmd, templateShowCmd, templateEditCmd, templateDeleteCmd, templateCreateCmd, templateExtractCmd)
 	rootCmd.AddCommand(templateCmd)
 }
@@ -235,9 +230,6 @@ func runTemplateCreate(_ *cobra.Command, args []string) error {
 
 func runTemplateExtract(_ *cobra.Command, args []string) error {
 	name := args[0]
-	if templateExtractPick && len(templateExtractKeys) > 0 {
-		return fmt.Errorf("--pick and --keys are mutually exclusive")
-	}
 	paths, mgr, err := requireProfileManager()
 	if err != nil {
 		return err
@@ -268,32 +260,6 @@ func runTemplateExtract(_ *cobra.Command, args []string) error {
 
 	settingsPath := filepath.Join(p.Path, "settings.json")
 	keys := templateExtractKeys
-	if templateExtractPick {
-		all, err := hub.ExtractFromSettings(settingsPath)
-		if err != nil {
-			return fmt.Errorf("failed to read settings: %w", err)
-		}
-		if len(all) == 0 {
-			fmt.Println("No settings found (or only hooks, which are managed separately)")
-			return nil
-		}
-		items := make([]picker.Item, 0, len(all))
-		for k := range all {
-			items = append(items, picker.Item{ID: k, Label: k, Selected: true})
-		}
-		sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
-		picked, err := picker.Run(fmt.Sprintf("Select keys for template '%s'", name), items)
-		if err != nil {
-			return fmt.Errorf("picker failed: %w", err)
-		}
-		if picked == nil {
-			return fmt.Errorf("cancelled")
-		}
-		if len(picked) == 0 {
-			return fmt.Errorf("no keys selected")
-		}
-		keys = picked
-	}
 
 	settings, err := hub.ExtractFromSettings(settingsPath, keys...)
 	if err != nil {

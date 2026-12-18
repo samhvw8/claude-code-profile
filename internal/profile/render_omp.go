@@ -30,14 +30,19 @@ var ompValueFlags = map[string]bool{
 	"approval-mode": true, "hook": true, "e": true, "extension": true, "skills": true,
 	"skill": true, "only-mcp": true, "export": true, "spinner-interval": true,
 	"max-fps": true, "motion": true, "prepaint": true, "plugin-dir": true,
+	"output-schema": true, "output-schema-mode": true,
 }
 
 func RenderOmpSession(paths *config.Paths, p *Profile, styleOverride string) (string, error) {
-	return renderSession(harnessOmp, paths, p, styleOverride, RenderOmpSessionAt)
+	return renderSessionStage(harnessOmp, paths, p, styleOverride, renderOmpSessionStage)
 }
 
 func RenderOmpSessionAt(paths *config.Paths, p *Profile, styleOverride, renderRoot string) (string, error) {
-	return renderWithCache(harnessOmp, paths, p, styleOverride, renderRoot, "", []string{".ccp-state.json", "overlay.yml", "APPEND_SYSTEM.md"}, func(root string) error {
+	return renderOmpSessionStage(paths, p, styleOverride, renderRoot, renderRoot)
+}
+
+func renderOmpSessionStage(paths *config.Paths, p *Profile, styleOverride, stageRoot, finalRoot string) (string, error) {
+	return renderWithCache(harnessOmp, paths, p, styleOverride, stageRoot, "", []string{".ccp-state.json", "overlay.yml", "APPEND_SYSTEM.md"}, func(root string) error {
 		desiredLinks := ompDesiredLinks(paths, p.Manifest)
 		for _, itemType := range OmpLinkTypes {
 			if err := syncRenderSymlinks(filepath.Join(root, string(itemType)), desiredLinks[itemType], paths.CcpDir); err != nil {
@@ -77,7 +82,7 @@ func RenderOmpSessionAt(paths *config.Paths, p *Profile, styleOverride, renderRo
 				return err
 			}
 		}
-		return writeOmpOverlay(root, globalDir, desiredLinks[config.HubAgents])
+		return writeOmpOverlay(root, finalRoot, globalDir, desiredLinks[config.HubAgents])
 	})
 }
 
@@ -144,7 +149,7 @@ func ensureOmpAlwaysApply(data []byte) ([]byte, error) {
 	return joinFrontmatter(fm, body)
 }
 
-func writeOmpOverlay(renderRoot, globalDir string, profileAgents map[string]string) error {
+func writeOmpOverlay(stageRoot, finalRoot, globalDir string, profileAgents map[string]string) error {
 	cfg := map[string]any{}
 	if globalDir != "" {
 		cfgPath := filepath.Join(globalDir, "config.yml")
@@ -162,7 +167,7 @@ func writeOmpOverlay(renderRoot, globalDir string, profileAgents map[string]stri
 		cfg = map[string]any{}
 	}
 	cfg["disabledProviders"] = mergeUniqueStrings(yamlStringSlice(cfg["disabledProviders"]), "native")
-	cfg["extensions"] = mergeUniqueStrings(yamlStringSlice(cfg["extensions"]), renderRoot, ".omp")
+	cfg["extensions"] = mergeUniqueStrings(yamlStringSlice(cfg["extensions"]), finalRoot, ".omp")
 
 	taskMap, _ := cfg["task"].(map[string]any)
 	if taskMap == nil {
@@ -192,7 +197,7 @@ func writeOmpOverlay(renderRoot, globalDir string, profileAgents map[string]stri
 	if err != nil {
 		return fmt.Errorf("marshal omp overlay.yml: %w", err)
 	}
-	return writeRenderFileIfChanged(filepath.Join(renderRoot, "overlay.yml"), out, 0o600)
+	return writeRenderFileIfChanged(filepath.Join(stageRoot, "overlay.yml"), out, 0o600)
 }
 
 func yamlStringSlice(v any) []string {

@@ -8,7 +8,71 @@ import (
 	"testing"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/claude-code-profile/internal/tree"
 )
+
+func setupHarnessTestEnv(t *testing.T) (*config.Paths, *Profile, string) {
+	t.Helper()
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	ccpDir := filepath.Join(root, "ccp")
+	t.Setenv("HOME", home)
+	t.Setenv("CCP_DIR", ccpDir)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+
+	if err := os.MkdirAll(home, 0755); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := config.ResolvePaths()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range config.AllHubItemTypes() {
+		if err := os.MkdirAll(paths.HubItemDir(it), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	skillDir := filepath.Join(paths.HubItemDir(config.HubSkills), "alpha")
+	if err := os.MkdirAll(skillDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: alpha\ndescription: Alpha skill\n---\nbody\n"), 0644)
+	os.WriteFile(filepath.Join(paths.HubItemDir(config.HubRules), "r1.md"), []byte("# Rule 1\nBe brief.\n"), 0644)
+	os.WriteFile(filepath.Join(paths.HubItemDir(config.HubRules), "r2.md"), []byte("# Rule 2\nVerify.\n"), 0644)
+	os.WriteFile(filepath.Join(paths.HubItemDir(config.HubAgents), "reviewer.md"), []byte("---\nname: reviewer\ndescription: Reviews code\n---\nReview carefully.\n"), 0644)
+	os.WriteFile(filepath.Join(paths.HubItemDir(config.HubCommands), "deploy.md"), []byte("---\ndescription: Deploy app\n---\nRun deploy.\n"), 0644)
+	os.WriteFile(filepath.Join(paths.HubItemDir(config.HubOutputStyles), "concise.md"), []byte("---\nname: Concise\n---\nKeep replies short.\n"), 0644)
+
+	mgr := NewManager(paths)
+	manifest := NewManifest("dev", "")
+	p, err := mgr.Create("dev", manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		t    config.HubItemType
+		name string
+	}{
+		{config.HubSkills, "alpha"},
+		{config.HubRules, "r1.md"},
+		{config.HubRules, "r2.md"},
+		{config.HubAgents, "reviewer.md"},
+		{config.HubCommands, "deploy.md"},
+		{config.HubOutputStyles, "concise.md"},
+	} {
+		if err := mgr.LinkHubItem("dev", item.t, item.name); err != nil {
+			t.Fatalf("LinkHubItem %s/%s: %v", item.t, item.name, err)
+		}
+	}
+	os.WriteFile(filepath.Join(p.Path, "CLAUDE.md"), []byte("# Dev Instructions\n"), 0644)
+	os.WriteFile(filepath.Join(p.Path, "settings.json"), []byte(`{"outputStyle":"Concise"}`), 0644)
+
+	p, err = mgr.Get("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return paths, p, home
+}
 
 func TestPiSync_MirrorsNativeDirsOnlyAndPrunes(t *testing.T) {
 	paths, p, home := setupHarnessTestEnv(t)
@@ -246,111 +310,34 @@ func TestPiSync_PreservesOccupiedSkillAndLegacyOptIn(t *testing.T) {
 	if !HarnessOptedIn(paths, "pi") {
 		t.Error("expected state/harnesses/pi.json to exist after PiFollowProfile")
 	}
-	if all := HarnessFollowAll(paths, p); len(all) != 0 {
-		t.Errorf("expected HarnessFollowAll to skip built-in pi, got %+v", all)
-	}
-	managed := HarnessManagedLinks(paths)
+	managed := PiManagedLinks(paths)
 	if len(managed[piDir]) != 1 || filepath.Base(managed[piDir][0].Path) != "deploy.md" {
-		t.Errorf("expected pi managed link prompts/deploy.md in HarnessManagedLinks, got %+v", managed)
+		t.Errorf("expected pi managed link prompts/deploy.md in PiManagedLinks, got %+v", managed)
 	}
 }
 
-func TestPiSync_BuiltinDiscoveryAndAntiShadowing(t *testing.T) {
+func TestPiSync_TargetEscapeRejectedAndSymlinkedCcpAllowed(t *testing.T) {
 	paths, p, home := setupHarnessTestEnv(t)
 	piDir := filepath.Join(home, ".pi", "agent")
 	t.Setenv("PI_CODING_AGENT_DIR", piDir)
 
-	// User creates ~/.ccp/harnesses/pi.toml trying to hijack pi's root.
-	os.MkdirAll(paths.HarnessesDir(), 0755)
-	hijackRoot := filepath.Join(home, ".hijack-pi")
-	os.WriteFile(filepath.Join(paths.HarnessesDir(), "pi.toml"), []byte("root = \""+hijackRoot+"\"\n"), 0644)
-
-	plugins, err := DiscoverHarnesses(paths)
-	if err != nil {
-		t.Fatalf("DiscoverHarnesses: %v", err)
-	}
-	var builtinFound, shadowErrFound bool
-	for _, pl := range plugins {
-		if pl.ID == "pi" && pl.Builtin && pl.Err == nil {
-			builtinFound = true
-		}
-		if pl.ID == "pi" && !pl.Builtin && pl.Err != nil {
-			shadowErrFound = true
-		}
-	}
-	if !builtinFound || !shadowErrFound {
-		t.Fatalf("expected both healthy built-in pi and reserved-ID shadow error, got %+v", plugins)
-	}
-
-	// PiSync still uses the embedded built-in manifest, ignoring user's pi.toml.
-	res, err := PiSync(paths, p)
-	if err != nil {
-		t.Fatalf("PiSync: %v", err)
-	}
-	if res.Root != piDir {
-		t.Errorf("PiSync root = %q, want %q", res.Root, piDir)
-	}
-	if _, err := os.Stat(hijackRoot); !os.IsNotExist(err) {
-		t.Errorf("user pi.toml created hijackRoot %s", hijackRoot)
-	}
-}
-
-func TestManifestPlan_TargetParentInsideCcpSecurity(t *testing.T) {
-	paths, _, home := setupHarnessTestEnv(t)
-	targetRoot := filepath.Join(home, ".sec-manifest")
-
 	outsideSecret := filepath.Join(home, "secret.txt")
 	os.WriteFile(outsideSecret, []byte("secret"), 0600)
-
-	// 1. Direct external file outside ~/.ccp must be rejected even with strictTargets=false.
-	for _, badTarget := range []string{
-		"/etc/passwd",
-		outsideSecret,
-		filepath.Join(paths.CcpDir, "..", "home", "secret.txt"),
-	} {
-		plan := HarnessPlan{APIVersion: HarnessAPIVersion, Root: targetRoot, Links: map[string]string{"x": badTarget}}
-		if err := validateHarnessPlan(paths, &plan, false); err == nil {
-			t.Errorf("expected outside target %q rejected by validateHarnessPlan(false)", badTarget)
-		}
-	}
-
-	// 2. Broken symlink inside ~/.ccp must be rejected.
-	brokenLink := filepath.Join(paths.HubDir, "broken-item")
-	os.Symlink(filepath.Join(home, "does-not-exist"), brokenLink)
-	brokenPlan := HarnessPlan{APIVersion: HarnessAPIVersion, Root: targetRoot, Links: map[string]string{"x": brokenLink}}
-	if err := validateHarnessPlan(paths, &brokenPlan, false); err == nil {
-		t.Error("expected broken symlink inside ~/.ccp rejected")
-	}
-
-	// 3. Symlinked directory inside ~/.ccp escaping outside must be rejected.
 	escapeDir := filepath.Join(paths.HubDir, "escape-dir")
 	os.Symlink(home, escapeDir)
-	dirEscapePlan := HarnessPlan{
-		APIVersion: HarnessAPIVersion,
-		Root:       targetRoot,
-		Links:      map[string]string{"x": filepath.Join(escapeDir, "secret.txt")},
-	}
-	if err := validateHarnessPlan(paths, &dirEscapePlan, false); err == nil {
-		t.Error("expected symlinked parent directory escaping ~/.ccp rejected")
-	}
+	realCcp, _ := filepath.EvalSymlinks(paths.CcpDir)
 
-	// 4. Real file inside ~/.ccp AND dotfiles leaf-symlink whose parent is inside ~/.ccp are allowed.
-	dotfilesFile := filepath.Join(home, "dotfiles-claude.md")
-	os.WriteFile(dotfilesFile, []byte("# Dotfiles\n"), 0644)
-	leafLink := filepath.Join(paths.HubDir, "leaf-claude.md")
-	os.Symlink(dotfilesFile, leafLink)
-	realHubFile := filepath.Join(paths.HubItemDir(config.HubRules), "r1.md")
-
-	okPlan := HarnessPlan{
-		APIVersion: HarnessAPIVersion,
-		Root:       targetRoot,
-		Links: map[string]string{
-			"r1.md":          realHubFile,
-			"leaf-claude.md": leafLink,
-		},
+	for _, badTarget := range []string{outsideSecret, filepath.Join(escapeDir, "secret.txt"), filepath.Join(paths.HubDir, "missing")} {
+		if targetInsideCcpWithReal(realCcp, badTarget) {
+			t.Errorf("targetInsideCcpWithReal(%q) = true, want false", badTarget)
+		}
 	}
-	if err := validateHarnessPlan(paths, &okPlan, false); err != nil {
-		t.Errorf("expected real hub file and leaf dotfiles symlink allowed, got: %v", err)
+	if !targetInsideCcpWithReal(realCcp, filepath.Join(paths.HubItemDir(config.HubRules), "r1.md")) {
+		t.Errorf("real hub file unexpectedly rejected")
+	}
+	res, err := PiSync(paths, p)
+	if err != nil || res.Root != piDir {
+		t.Fatalf("PiSync = (%+v, %v)", res, err)
 	}
 }
 
@@ -612,11 +599,11 @@ func TestPiSync_LinkToCopyUpgradeDoesNotReportRemoved(t *testing.T) {
 	if err := os.Symlink(claudePath, filepath.Join(piDir, "AGENTS.md")); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveHarnessState(harnessStatePath(paths, "pi"), &harnessState{
+	if err := tree.SaveOwnedState(piStatePath(paths), &tree.OwnedState{
 		Root:  piDir,
 		Files: map[string]string{},
 		Links: []string{"AGENTS.md"},
-	}); err != nil {
+	}, true); err != nil {
 		t.Fatal(err)
 	}
 

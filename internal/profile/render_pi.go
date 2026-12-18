@@ -33,26 +33,12 @@ func RenderPiSession(paths *config.Paths, p *Profile, styleOverride string) (str
 
 func RenderPiSessionAt(paths *config.Paths, p *Profile, styleOverride, renderRoot string) (string, error) {
 	return renderWithCache(harnessPi, paths, p, styleOverride, renderRoot, "AGENTS.md", []string{".ccp-state.json"}, func(root string) error {
-		_, m, err := FindBuiltinHarness(paths, harnessPi)
-		if err != nil {
-			return err
-		}
-		plan, err := buildManifestHarnessPlan(paths, harnessPi, m, p)
-		if err != nil {
-			return err
-		}
-		if err := validateHarnessPlan(paths, &plan, false); err != nil {
-			return err
-		}
-		desiredCopies := make(map[string][]byte, len(plan.Copies))
-		for rel, content := range plan.Copies {
-			desiredCopies[rel] = []byte(content)
-		}
+		desiredCopies, rawLinks, _, _ := piDesired(paths, p)
 		if err := syncRenderCopies(root, desiredCopies); err != nil {
 			return err
 		}
 		linkGroups := map[string]map[string]string{"skills": {}, "prompts": {}}
-		for rel, target := range plan.Links {
+		for rel, target := range rawLinks {
 			dirName := filepath.Dir(filepath.FromSlash(rel))
 			if dirName == "." {
 				return fmt.Errorf("unexpected top-level pi link %q", rel)

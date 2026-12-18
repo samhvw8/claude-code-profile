@@ -47,7 +47,7 @@ func TestCreateAgyAccount_CreatesBothFoldersAndNoAgySettings(t *testing.T) {
 	writeFile(t, filepath.Join(paths.ProfileDir("work"), "CLAUDE.md"), "hi")
 	writeFile(t, filepath.Join(paths.ProfileDir("work"), "settings.json"), "{}")
 
-	dir, err := CreateAgyAccount(paths, "agy1", "work")
+	dir, err := CreateAgyAccount(paths, "agy1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestCreateAgyAccount_CreatesBothFoldersAndNoAgySettings(t *testing.T) {
 		t.Errorf("dir = %q", dir)
 	}
 	bound, harness, err := AccountInfo(dir)
-	if err != nil || bound != "work" || harness != HarnessAgy {
+	if err != nil || bound != "" || harness != HarnessAgy {
 		t.Fatalf("AccountInfo = %q, %q, %v", bound, harness, err)
 	}
 	// No symlinks and no .claude.json inside ~/.ccp/accounts/agy1/.
@@ -82,7 +82,7 @@ func TestCreateAgyAccount_CreatesBothFoldersAndNoAgySettings(t *testing.T) {
 	}
 
 	accounts, err := ListAccounts(paths)
-	if err != nil || len(accounts) != 1 || accounts[0].Harness != HarnessAgy || accounts[0].Profile != "work" {
+	if err != nil || len(accounts) != 1 || accounts[0].Harness != HarnessAgy || accounts[0].Profile != "" {
 		t.Errorf("ListAccounts = %+v, %v", accounts, err)
 	}
 }
@@ -93,7 +93,7 @@ func TestCreateAgyAccount_CorruptMainLeavesNoFolder(t *testing.T) {
 	t.Setenv("HOME", home)
 	writeFile(t, filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"), "{broken")
 
-	if _, err := CreateAgyAccount(paths, "agy1", "work"); err == nil {
+	if _, err := CreateAgyAccount(paths, "agy1"); err == nil {
 		t.Fatal("corrupt main settings accepted")
 	}
 	if _, err := os.Stat(paths.AccountDir("agy1")); err == nil {
@@ -101,7 +101,7 @@ func TestCreateAgyAccount_CorruptMainLeavesNoFolder(t *testing.T) {
 	}
 }
 
-func TestLinkAccount_SkipsAgySymlinksAndRelinksBindingOnly(t *testing.T) {
+func TestLinkAccount_SkipsAgySymlinksAndRefusesLink(t *testing.T) {
 	paths := accountTestPaths(t, "a", "b")
 	home := filepath.Dir(paths.GlobalClaudeDir)
 	t.Setenv("HOME", home)
@@ -109,35 +109,25 @@ func TestLinkAccount_SkipsAgySymlinksAndRelinksBindingOnly(t *testing.T) {
 	writeFile(t, filepath.Join(paths.ProfileDir("a"), "CLAUDE.md"), "a")
 	writeFile(t, filepath.Join(paths.ProfileDir("b"), "CLAUDE.md"), "b")
 
-	dir, err := CreateAgyAccount(paths, "agy1", "a")
+	dir, err := CreateAgyAccount(paths, "agy1")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Same profile: LinkAccount and RefreshAccounts skip without creating symlinks.
-	if gotDir, warnings, err := LinkAccount(paths, "agy1", "a", false); err != nil || len(warnings) != 0 || gotDir != dir {
-		t.Fatalf("LinkAccount same profile: %q %v %v", gotDir, warnings, err)
+	// LinkAccount refuses agy accounts without touching symlinks.
+	if _, _, err := LinkAccount(paths, "agy1", "a"); err == nil || !strings.Contains(err.Error(), "not linked to a profile") {
+		t.Fatalf("LinkAccount on agy account: %v", err)
 	}
 	RefreshAccounts(paths, "a")
 	if _, err := os.Lstat(filepath.Join(dir, "CLAUDE.md")); err == nil {
 		t.Error("CLAUDE.md symlink created in agy account")
 	}
 
-	// Mismatched profile without --relink: refused.
-	if _, _, err := LinkAccount(paths, "agy1", "b", false); err == nil || !strings.Contains(err.Error(), "--relink") {
-		t.Errorf("mismatch without relink: %v", err)
-	}
-
-	// Relink / rename rewrites only the binding and creates no symlinks.
-	if warnings, err := RelinkAccounts(paths, "a", "b"); err != nil || len(warnings) != 0 {
-		t.Fatalf("RelinkAccounts: %v %v", warnings, err)
-	}
-	bound, harness, err := AccountInfo(dir)
-	if err != nil || bound != "b" || harness != HarnessAgy {
-		t.Errorf("after relink: bound=%q harness=%q err=%v", bound, harness, err)
+	if warnings, err := RefreshProfileAccounts(paths, "a"); err != nil || len(warnings) != 0 {
+		t.Fatalf("RefreshProfileAccounts: %v %v", warnings, err)
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "CLAUDE.md")); err == nil {
-		t.Error("CLAUDE.md symlink created after relink")
+		t.Error("CLAUDE.md symlink created after RefreshProfileAccounts")
 	}
 
 	// pruneAccountLinks also skips agy accounts even if a hand-made symlink is present.
@@ -320,27 +310,20 @@ func TestLinkAccount_CorruptAgyBindingRelinkPreservesHarnessAndNoSymlinks(t *tes
 			t.Setenv("HOME", home)
 			writeFile(t, filepath.Join(paths.ProfileDir("b"), "CLAUDE.md"), "b")
 
-			dir, err := CreateAgyAccount(paths, "agy1", "a")
+			dir, err := CreateAgyAccount(paths, "agy1")
 			if err != nil {
 				t.Fatal(err)
 			}
 			writeFile(t, filepath.Join(dir, AccountFile), tc.content)
 
-			if _, _, err := LinkAccount(paths, "agy1", "b", false); err == nil {
-				t.Fatal("expected error without --relink")
-			}
-			if _, _, err := LinkAccount(paths, "agy1", "b", true); err != nil {
-				t.Fatalf("LinkAccount relink: %v", err)
-			}
-			bound, harness, err := AccountInfo(dir)
-			if err != nil || bound != "b" || harness != HarnessAgy {
-				t.Errorf("after relink: bound=%q harness=%q err=%v", bound, harness, err)
+			if _, _, err := LinkAccount(paths, "agy1", "b"); err == nil || !strings.Contains(err.Error(), "not linked to a profile") {
+				t.Fatalf("expected unbound agy refusal, got %v", err)
 			}
 			if _, err := os.Lstat(filepath.Join(dir, "CLAUDE.md")); err == nil {
-				t.Error("CLAUDE.md symlink created in agy account on relink")
+				t.Error("CLAUDE.md symlink created in agy account")
 			}
 			if _, err := os.Lstat(filepath.Join(dir, claudeStateFile)); err == nil {
-				t.Error(".claude.json created in agy account on relink")
+				t.Error(".claude.json created in agy account")
 			}
 		})
 	}
@@ -353,7 +336,7 @@ func TestCreateAgyAccount_RollsBackOnFailure(t *testing.T) {
 	// Make ~/.gemini a regular file so MkdirAll(dataDir) fails after dir creation.
 	writeFile(t, filepath.Join(home, ".gemini"), "not-a-dir")
 
-	if _, err := CreateAgyAccount(paths, "agy1", "work"); err == nil {
+	if _, err := CreateAgyAccount(paths, "agy1"); err == nil {
 		t.Fatal("expected error when ~/.gemini is a file")
 	}
 	if _, err := os.Stat(paths.AccountDir("agy1")); err == nil {

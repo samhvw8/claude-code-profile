@@ -11,6 +11,8 @@ import (
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/hub"
+	"github.com/samhvw8/claude-code-profile/internal/store"
+	"github.com/samhvw8/claude-code-profile/internal/tree"
 )
 
 func RenderKey(profileName, styleOverride string) (string, error) {
@@ -61,22 +63,31 @@ func stringSet(words string) map[string]bool {
 }
 
 func renderSession(harness string, paths *config.Paths, p *Profile, styleOverride string, at func(*config.Paths, *Profile, string, string) (string, error)) (string, error) {
+	return renderSessionStage(harness, paths, p, styleOverride, func(paths *config.Paths, p *Profile, canonicalOverride, stageDir, _ string) (string, error) {
+		return at(paths, p, canonicalOverride, stageDir)
+	})
+}
+
+func renderSessionStage(harness string, paths *config.Paths, p *Profile, styleOverride string, stageFn func(*config.Paths, *Profile, string, string, string) (string, error)) (string, error) {
 	key, canonicalOverride, err := resolveRenderStyleKey(p, styleOverride)
 	if err != nil {
 		return "", err
 	}
-	return at(paths, p, canonicalOverride, paths.RenderDir(harness, key))
+	fp := computeRenderFingerprint(harness, paths, p, canonicalOverride)
+	baseDir := filepath.Dir(paths.RenderDir(harness, key))
+	snapName := key + "--" + fp[:12]
+	finalDir := filepath.Join(baseDir, snapName)
+	dir, _, err := tree.Materialize(baseDir, snapName, func(stageDir string) error {
+		_, err := stageFn(paths, p, canonicalOverride, stageDir, finalDir)
+		return err
+	})
+	return dir, err
 }
 
 func renderWithCache(harness string, paths *config.Paths, p *Profile, styleOverride, renderRoot, claudeSentinel string, sentinels []string, build func(root string) error) (string, error) {
 	if abs, err := filepath.Abs(renderRoot); err == nil {
 		renderRoot = abs
 	}
-	unlock, err := lockRenderDir(renderRoot)
-	if err != nil {
-		return "", err
-	}
-	defer unlock()
 	if err := os.MkdirAll(renderRoot, 0o700); err != nil {
 		return "", err
 	}
@@ -90,10 +101,13 @@ func renderWithCache(harness string, paths *config.Paths, p *Profile, styleOverr
 	if renderCacheHit(renderRoot, fp, checks) {
 		return renderRoot, nil
 	}
+	_ = os.Remove(filepath.Join(renderRoot, renderFingerprintFile))
 	if err := build(renderRoot); err != nil {
 		return "", err
 	}
-	_ = writeRenderFingerprint(renderRoot, fp)
+	if err := writeRenderFingerprint(renderRoot, fp); err != nil {
+		return "", err
+	}
 	return renderRoot, nil
 }
 
@@ -104,8 +118,13 @@ func syncRenderCopies(renderRoot string, desired map[string][]byte) error {
 		return err
 	}
 	_, stateMissing := os.Lstat(statePath)
-	_, changed, err := syncCopiesOpt(renderRoot, state, desired, nil, false, true)
+	_, changed, err := syncCopiesPersist(renderRoot, state, desired, nil, false, true, func(s *copyState) error {
+		return saveCopyStateOpt(statePath, s, false)
+	})
 	if err != nil {
+		if changed {
+			_ = saveCopyStateOpt(statePath, state, false)
+		}
 		return err
 	}
 	if changed || os.IsNotExist(stateMissing) {
@@ -140,13 +159,14 @@ func syncAllowlistLinks(srcDir, dstDir string, names []string) error {
 			if cur, err := os.Readlink(dst); err == nil && cur == src {
 				continue
 			}
-			if err := os.Remove(dst); err != nil {
+			if err := atomicSymlink(src, dst); err != nil {
 				return err
 			}
+			continue
 		} else if !os.IsNotExist(dstErr) {
 			return dstErr
 		}
-		if err := os.Symlink(src, dst); err != nil {
+		if err := atomicSymlink(src, dst); err != nil {
 			return err
 		}
 	}
@@ -420,7 +440,7 @@ func hashStatInfo(h hash.Hash, tag, path string, follow bool) {
 		fmt.Fprintf(h, "%s:%s:missing\n", tag, path)
 		return
 	}
-	fmt.Fprintf(h, "%s:%s:%d:%d:%x:%d\n", tag, path, info.Size(), info.ModTime().UnixNano(), uint32(info.Mode()), fileInode(info))
+	fmt.Fprintf(h, "%s:%s:%d:%d:%x:%d\n", tag, path, info.Size(), info.ModTime().UnixNano(), uint32(info.Mode()), store.FileInode(info))
 	if !follow && info.Mode()&os.ModeSymlink != 0 {
 		if target, rerr := os.Readlink(path); rerr == nil {
 			fmt.Fprintf(h, "lnk:%s:%s\n", path, target)
@@ -550,7 +570,7 @@ func computeRenderFingerprint(harness string, paths *config.Paths, p *Profile, c
 			}
 		}
 	case harnessCodex:
-		fmt.Fprintln(h, "codex-skill-hop-v1")
+		fmt.Fprintf(h, "codex-hookadapt-v2|bin:%s\n", agyAdapterBinary())
 		if globalDir := CodexHomeDir(); globalDir != "" {
 			hashStatInfo(h, "cdxcfg", filepath.Join(globalDir, "config.toml"), true)
 			for _, name := range codexAllowlistEntries {

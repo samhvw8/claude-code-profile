@@ -50,13 +50,10 @@ func isTOMLSectionHeader(trimmed string) bool {
 		strings.HasSuffix(trimmed, "]") && !strings.Contains(trimmed, "=")
 }
 
-func lineEnvKey(line string, isEnvrc bool) string {
+func lineEnvKey(line string) string {
 	t := strings.TrimSpace(line)
 	if t == "" || strings.HasPrefix(t, "#") {
 		return ""
-	}
-	if isEnvrc {
-		t = strings.TrimSpace(strings.TrimPrefix(t, "export "))
 	}
 	eq := strings.Index(t, "=")
 	if eq < 0 {
@@ -142,7 +139,7 @@ func updateMiseTomlFile(miseFile string, envVars map[string]string) error {
 				section = t
 				continue
 			}
-			if section == "[env]" && lineEnvKey(t, false) == key {
+			if section == "[env]" && lineEnvKey(t) == key {
 				lines[i] = lineIndent(line) + envLine
 				found = true
 				break
@@ -179,37 +176,6 @@ func updateMiseTomlFile(miseFile string, envVars map[string]string) error {
 	return nil
 }
 
-func updateEnvrcMulti(envVars map[string]string) error {
-	if err := updateEnvrcFile(".envrc", envVars); err != nil {
-		return err
-	}
-	fmt.Println("Updated .envrc with Claude env vars")
-	fmt.Println("Run 'direnv allow' to apply changes")
-	return nil
-}
-
-func updateEnvrcFile(envrcFile string, envVars map[string]string) error {
-	lines, _ := readLinesTrim(envrcFile)
-	for _, key := range sortedEnvKeys(envVars) {
-		envLine := fmt.Sprintf("export %s=%q", key, envVars[key])
-		found := false
-		for i, line := range lines {
-			if lineEnvKey(line, true) == key {
-				lines[i] = envLine
-				found = true
-				break
-			}
-		}
-		if !found {
-			lines = append(lines, envLine)
-		}
-	}
-	if err := writeLines(envrcFile, lines); err != nil {
-		return fmt.Errorf("failed to write %s: %w", envrcFile, err)
-	}
-	return nil
-}
-
 const misePathEntry = `"{{config_root}}/.ccp/bin"`
 
 func ensureMisePath(path string) error {
@@ -232,7 +198,7 @@ func ensureMisePathEntry(path, quotedEntry string) error {
 			}
 			continue
 		}
-		if section != "[env]" || lineEnvKey(t, false) != "_.path" {
+		if section != "[env]" || lineEnvKey(t) != "_.path" {
 			continue
 		}
 		value := strings.TrimSpace(t[strings.Index(t, "=")+1:])
@@ -273,28 +239,6 @@ func ensureMisePathEntry(path, quotedEntry string) error {
 	return writeLines(path, lines)
 }
 
-func ensureEnvrcPath(path string) error {
-	return ensureEnvrcPathEntry(path, accountShimDir)
-}
-
-func ensureEnvrcPathEntry(path, dir string) error {
-	lines, err := readLinesTrim(path)
-	if err != nil {
-		return err
-	}
-	line := "PATH_add " + dir
-	for _, l := range lines {
-		if strings.TrimSpace(l) == line {
-			return nil
-		}
-	}
-	if err := writeLines(path, append(lines, line)); err != nil {
-		return err
-	}
-	fmt.Println("Run 'direnv allow' to apply changes")
-	return nil
-}
-
 func filterFileLines(path string, drop func(line, section string) bool) (bool, error) {
 	lines, err := readLinesTrim(path)
 	if err != nil {
@@ -319,12 +263,9 @@ func filterFileLines(path string, drop func(line, section string) bool) (bool, e
 	return true, writeLines(path, kept)
 }
 
-func removeEnvKey(path, key string, isEnvrc bool) (bool, error) {
+func removeEnvKey(path, key string) (bool, error) {
 	return filterFileLines(path, func(line, section string) bool {
-		if isEnvrc {
-			return lineEnvKey(line, true) == key
-		}
-		return section == "[env]" && lineEnvKey(line, false) == key
+		return section == "[env]" && lineEnvKey(line) == key
 	})
 }
 
@@ -343,7 +284,7 @@ func removeMisePathEntry(path, quotedEntry string) error {
 			kept = append(kept, line)
 			continue
 		}
-		if section != "[env]" || lineEnvKey(t, false) != "_.path" {
+		if section != "[env]" || lineEnvKey(t) != "_.path" {
 			kept = append(kept, line)
 			continue
 		}
@@ -373,28 +314,22 @@ func removeMisePathEntry(path, quotedEntry string) error {
 	return writeLines(path, kept)
 }
 
-func removeEnvrcPathEntry(path, dir string) error {
-	target := "PATH_add " + dir
-	_, err := filterFileLines(path, func(line, _ string) bool { return strings.TrimSpace(line) == target })
-	return err
-}
-
 func fileHasAnyHarnessEnv(path string) bool {
 	lines, err := readLinesTrim(path)
 	if err != nil {
 		return false
 	}
-	isEnvrc, section := filepath.Base(path) == ".envrc", ""
+	section := ""
 	for _, line := range lines {
 		t := strings.TrimSpace(line)
-		if !isEnvrc && isTOMLSectionHeader(t) {
+		if isTOMLSectionHeader(t) {
 			section = t
 			continue
 		}
-		if !isEnvrc && section != "[env]" {
+		if section != "[env]" {
 			continue
 		}
-		key := lineEnvKey(line, isEnvrc)
+		key := lineEnvKey(line)
 		for _, h := range profile.ShimmedHarnesses {
 			if key == profile.HarnessProfileEnvVar(h) {
 				return true

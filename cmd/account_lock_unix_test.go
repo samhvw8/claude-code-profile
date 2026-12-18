@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/claude-code-profile/internal/store"
 )
 
 // tryLock takes and drops the account's relink lock without waiting; it
@@ -48,7 +49,7 @@ func TestPrepareRunCmd_PoolLockReleasedAfterStart(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	lock := filepath.Join(paths.AccountDir("c1"), relinkLockFile)
+	lock := store.SiblingLockPath(paths.AccountDir("c1"))
 	if err := tryLock(t, lock); err == nil {
 		t.Error("the lock was not held between prepare and start")
 	}
@@ -78,24 +79,19 @@ func TestRun_PoolChildDoesNotHoldLock(t *testing.T) {
 	}
 	paths, _ := poolEnv(t)
 	installFakeUsage(t, map[string]float64{"c1": 10, "c2": 50}, nil)
-	lock := filepath.Join(paths.AccountDir("c1"), relinkLockFile)
+	lock := store.SiblingLockPath(paths.AccountDir("c1"))
 	script := `use Fcntl ":flock"; open(my $f, "<", $ARGV[0]) or exit 2; flock($f, LOCK_EX|LOCK_NB) or exit 3; exit 0`
 	if _, err := stderrOf(t, func() error { return runCcp(t, "run", "a", "--account", "auto:p", "--", perl, "-e", script, lock) }); err != nil {
 		t.Errorf("child could not take the lock: %v", err)
 	}
 }
 
-// Every Claude LinkAccount takes the account's lock: a named launcher waits
-// for a pooled relink in progress, then sees its new binding (and refuses,
-// since the account is now linked to another profile).
-func TestActivationDir_WaitsForRelinkLock(t *testing.T) {
+// Every Claude LinkAccount takes the account's lock: a concurrent launcher waits
+// for the lock to be released before checking the account binding.
+func TestActivationDir_WaitsForAccountLock(t *testing.T) {
 	paths, _ := poolEnv(t)
-	release, err := lockAccountDir(paths.AccountDir("c1"))
+	release, err := store.AcquireLock(store.SiblingLockPath(paths.AccountDir("c1")))
 	if err != nil {
-		t.Fatal(err)
-	}
-	// The first launcher relinks c1 to b under the lock.
-	if _, _, err := profile.LinkAccount(paths, "c1", "b", true); err != nil {
 		t.Fatal(err)
 	}
 	type result struct {
@@ -104,7 +100,7 @@ func TestActivationDir_WaitsForRelinkLock(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		dir, rel, err := lockedActivationDir(paths, "a", "c1", true, false)
+		dir, rel, err := lockedActivationDir(paths, "b", "c1", true)
 		rel()
 		done <- result{dir, err}
 	}()
@@ -116,8 +112,8 @@ func TestActivationDir_WaitsForRelinkLock(t *testing.T) {
 	release()
 	select {
 	case r := <-done:
-		if r.err == nil || !strings.Contains(r.err.Error(), `linked to profile "b"`) {
-			t.Errorf("after the lock: %+v, want the new binding's refusal", r)
+		if r.err == nil || !strings.Contains(r.err.Error(), `linked to profile "a"`) {
+			t.Errorf("after the lock: %+v, want bound-elsewhere refusal", r)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("second launcher still blocked after release")
@@ -127,7 +123,7 @@ func TestActivationDir_WaitsForRelinkLock(t *testing.T) {
 // 'ccp account pool' rewrites the binding under the same lock.
 func TestAccountPool_TakesLock(t *testing.T) {
 	paths, _ := poolEnv(t)
-	release, err := lockAccountDir(paths.AccountDir("c3"))
+	release, err := store.AcquireLock(store.SiblingLockPath(paths.AccountDir("c3")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,5 +140,42 @@ func TestAccountPool_TakesLock(t *testing.T) {
 	}
 	if a := profile.ReadAccount(paths, "c3"); a.Pool != "q" {
 		t.Errorf("pool = %q", a.Pool)
+	}
+}
+
+// Account lock file lives outside accountDir so rm -rf never splits the lock inode.
+func TestAccountLock_OutsideAccountDirSurvivesRemove(t *testing.T) {
+	paths, _ := poolEnv(t)
+	dir := paths.AccountDir("c1")
+	lp := store.SiblingLockPath(dir)
+	if strings.HasPrefix(filepath.Clean(lp)+string(filepath.Separator), filepath.Clean(dir)+string(filepath.Separator)) {
+		t.Fatalf("lock path %q is inside accountDir %q", lp, dir)
+	}
+	release, err := store.AcquireLock(store.SiblingLockPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		rel2, lerr := store.AcquireLock(store.SiblingLockPath(dir))
+		if lerr == nil {
+			rel2()
+		}
+		done <- lerr
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("concurrent locker did not block: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if tryLock(t, lp) == nil {
+		t.Fatal("removing accountDir broke external flock")
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Fatalf("second locker failed after release: %v", err)
 	}
 }

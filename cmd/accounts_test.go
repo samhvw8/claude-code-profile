@@ -20,8 +20,6 @@ func accountCmdEnv(t *testing.T, profiles ...string) *config.Paths {
 	t.Setenv("CCP_DIR", filepath.Join(root, "ccp"))
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	os.MkdirAll(filepath.Join(root, "home"), 0755)
-	// Never scan this machine's real Claude sessions from a test.
-	installFakeLister(t, &fakeLister{})
 	paths := must(config.ResolvePaths())
 	for _, it := range config.AllHubItemTypes() {
 		os.MkdirAll(paths.HubItemDir(it), 0755)
@@ -45,12 +43,12 @@ func runCcp(t *testing.T, args ...string) error {
 
 func TestProfileDelete_RefusesWithBoundAccounts(t *testing.T) {
 	paths := accountCmdEnv(t, "a", "b")
-	if _, _, err := profile.LinkAccount(paths, "work1", "a", false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, "work1", "a"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { deleteForce = false })
 	err := runCcp(t, "profile", "delete", "a", "--force")
-	if err == nil || !strings.Contains(err.Error(), "ccp env <other-profile> --account work1 --relink") {
+	if err == nil || !strings.Contains(err.Error(), "ccp account remove work1 --all") {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := os.Stat(paths.ProfileDir("a")); err != nil {
@@ -68,7 +66,7 @@ func TestProfileDelete_RefusesProfileInUseThroughEnv(t *testing.T) {
 			dir := paths.ProfileDir("a")
 			if viaAccount {
 				var err error
-				if dir, _, err = profile.LinkAccount(paths, "w", "a", false); err != nil {
+				if dir, _, err = profile.LinkAccount(paths, "w", "a"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -82,41 +80,11 @@ func TestProfileDelete_RefusesProfileInUseThroughEnv(t *testing.T) {
 	}
 }
 
-func TestProfileRename_MovesAccounts(t *testing.T) {
-	paths := accountCmdEnv(t, "a")
-	os.WriteFile(filepath.Join(paths.ProfileDir("a"), "CLAUDE.md"), []byte("x"), 0644)
-	dir, _, err := profile.LinkAccount(paths, "work1", "a", false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := runCcp(t, "profile", "rename", "a", "b"); err != nil {
-		t.Fatal(err)
-	}
-	if bound, _ := profile.AccountProfile(dir); bound != "b" {
-		t.Errorf("account bound to %q, want b", bound)
-	}
-	target, err := os.Readlink(filepath.Join(dir, "CLAUDE.md"))
-	if err != nil || target != filepath.Join(must(filepath.Abs(paths.ProfileDir("b"))), "CLAUDE.md") {
-		t.Errorf("CLAUDE.md -> %q (%v)", target, err)
-	}
-}
-
-func TestProfileRename_RefusesProfileFolderInEnv(t *testing.T) {
-	paths := accountCmdEnv(t, "a")
-	t.Setenv("CLAUDE_CONFIG_DIR", paths.ProfileDir("a")+"/")
-	if err := runCcp(t, "profile", "rename", "a", "b"); err == nil || !strings.Contains(err.Error(), "CLAUDE_CONFIG_DIR") {
-		t.Errorf("err = %v", err)
-	}
-	if _, err := os.Stat(paths.ProfileDir("a")); err != nil {
-		t.Error("profile renamed")
-	}
-}
-
 func TestCheckAccounts(t *testing.T) {
 	paths := accountCmdEnv(t, "a", "gone")
 	os.WriteFile(filepath.Join(paths.ProfileDir("a"), "CLAUDE.md"), []byte("x"), 0644)
 	for _, acc := range [][2]string{{"ok", "a"}, {"stale", "a"}, {"orphan", "gone"}} {
-		if _, _, err := profile.LinkAccount(paths, acc[0], acc[1], false); err != nil {
+		if _, _, err := profile.LinkAccount(paths, acc[0], acc[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -142,7 +110,7 @@ func TestCheckGlobalSymlink_InsideAccountSession(t *testing.T) {
 	if err := os.Symlink(paths.ProfileDir("a"), paths.GlobalClaudeDir); err != nil {
 		t.Fatal(err)
 	}
-	dir, _, err := profile.LinkAccount(paths, "w", "a", false)
+	dir, _, err := profile.LinkAccount(paths, "w", "a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +128,7 @@ func TestLink_RelinksAccounts(t *testing.T) {
 	paths := accountCmdEnv(t, "p")
 	os.MkdirAll(filepath.Join(paths.HubItemDir(config.HubSkills), "s"), 0755)
 	os.WriteFile(filepath.Join(paths.HubItemDir(config.HubSkills), "s", "SKILL.md"), []byte("---\nname: s\ndescription: d\n---\n"), 0644)
-	dir, _, err := profile.LinkAccount(paths, "w", "p", false)
+	dir, _, err := profile.LinkAccount(paths, "w", "p")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +148,7 @@ func TestAccountResetLines(t *testing.T) {
 	if lines := accountResetLines(paths, "darwin"); lines != nil {
 		t.Errorf("no accounts: %v", lines)
 	}
-	dir, _, err := profile.LinkAccount(paths, "work1", "a", false)
+	dir, _, err := profile.LinkAccount(paths, "work1", "a")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,33 +208,6 @@ func TestProfileDelete_RefusesGlobalProfileWhileEnvElsewhere(t *testing.T) {
 	}
 }
 
-func TestProfileRename_SwapsGlobalWhileEnvElsewhere(t *testing.T) {
-	paths := accountCmdEnv(t, "a", "b")
-	os.Symlink(paths.ProfileDir("a"), paths.GlobalClaudeDir)
-	t.Setenv("CLAUDE_CONFIG_DIR", paths.ProfileDir("b"))
-	if err := runCcp(t, "profile", "rename", "a", "c"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := filepath.EvalSymlinks(paths.GlobalClaudeDir); err != nil || filepath.Base(got) != "c" {
-		t.Errorf("~/.claude -> %q (%v), want profile c", got, err)
-	}
-}
-
-func TestProfileRename_RejectsBadNewName(t *testing.T) {
-	paths := accountCmdEnv(t, "a")
-	for _, name := range []string{"../foo", "shared", "x/y", ".."} {
-		if err := runCcp(t, "profile", "rename", "a", name); err == nil {
-			t.Errorf("rename to %q accepted", name)
-		}
-	}
-	if _, err := os.Stat(paths.ProfileDir("a")); err != nil {
-		t.Errorf("profile moved: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(paths.CcpDir, "foo")); err == nil {
-		t.Error("profile moved out of profiles/")
-	}
-}
-
 func TestProfileDelete_RefusesUnreadableBinding(t *testing.T) {
 	for _, content := range []string{"profile = [", "profile = \"shared\"\n"} {
 		paths := accountCmdEnv(t, "a", "b")
@@ -283,26 +224,12 @@ func TestProfileDelete_RefusesUnreadableBinding(t *testing.T) {
 	}
 }
 
-func TestProfileRename_WarnsAboutUnreadableBinding(t *testing.T) {
-	paths := accountCmdEnv(t, "a")
-	os.MkdirAll(paths.AccountDir("broken"), 0755)
-	os.WriteFile(filepath.Join(paths.AccountDir("broken"), profile.AccountFile), []byte("profile = ["), 0644)
-	var err error
-	out := captureStderr(t, func() { err = runCcp(t, "profile", "rename", "a", "b") })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(out, "account broken was not moved") {
-		t.Errorf("stderr:\n%s", out)
-	}
-}
-
 // accountWithoutSkills links account w to profile p while p has no skills/,
 // so a later change that creates skills/ is a new top-level entry.
 func accountWithoutSkills(t *testing.T, paths *config.Paths, p string) string {
 	t.Helper()
 	os.RemoveAll(filepath.Join(paths.ProfileDir(p), "skills"))
-	dir, _, err := profile.LinkAccount(paths, "w", p, false)
+	dir, _, err := profile.LinkAccount(paths, "w", p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +299,7 @@ func TestReset_FromAccountAndSymlinkedSessions(t *testing.T) {
 			os.Symlink(paths.ProfileDir("a"), paths.GlobalClaudeDir)
 			switch mode {
 			case "account":
-				dir, _, err := profile.LinkAccount(paths, "w", "a", false)
+				dir, _, err := profile.LinkAccount(paths, "w", "a")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -400,7 +327,7 @@ func TestReset_FromAccountAndSymlinkedSessions(t *testing.T) {
 func TestHarnessProfile_AccountSessionOnOtherProfile(t *testing.T) {
 	paths := accountCmdEnv(t, "a", "b")
 	os.Symlink(paths.ProfileDir("a"), paths.GlobalClaudeDir)
-	dir, _, err := profile.LinkAccount(paths, "w", "b", false)
+	dir, _, err := profile.LinkAccount(paths, "w", "b")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +343,7 @@ func TestHarnessProfile_AccountSessionOnOtherProfile(t *testing.T) {
 
 func TestAgyAccount_GuardsDoctorRenameDeleteAndReset(t *testing.T) {
 	paths := accountCmdEnv(t, "a", "gone")
-	if _, err := profile.CreateAgyAccount(paths, "agy1", "a"); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 		t.Fatal(err)
 	}
 	// checkAccounts skips broken-link checks on agy accounts (even if a broken link is dropped in).
@@ -425,33 +352,19 @@ func TestAgyAccount_GuardsDoctorRenameDeleteAndReset(t *testing.T) {
 		t.Errorf("checkAccounts reported agy broken link: %v", problems)
 	}
 
-	// profile delete is not blocked by an agy account (it runs on any
-	// profile); it notes the account's default and leaves its binding.
-	if _, err := profile.CreateAgyAccount(paths, "agy2", "gone"); err != nil {
+	// profile delete is not blocked by an agy account and leaves it unbound.
+	if _, err := profile.CreateAgyAccount(paths, "agy2"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { deleteForce = false })
 	out, err := captureStdout(t, func() error { return runCcp(t, "profile", "delete", "gone", "--force") })
-	if err != nil || !strings.Contains(out, "agy account(s) agy2 defaulted to 'gone'") {
+	if err != nil || strings.Contains(out, "agy2") {
 		t.Errorf("delete with agy account: %v\n%s", err, out)
 	}
-	if bound, _, err := profile.AccountInfo(paths.AccountDir("agy2")); err != nil || bound != "gone" {
-		t.Errorf("delete rewrote agy2's binding: %q %v", bound, err)
+	if bound, _, err := profile.AccountInfo(paths.AccountDir("agy2")); err != nil || bound != "" {
+		t.Errorf("delete changed agy2's binding: %q %v", bound, err)
 	}
 	os.RemoveAll(paths.AccountDir("agy2"))
-
-	// profile rename rewrites agy1's binding without creating symlinks.
-	os.WriteFile(filepath.Join(paths.ProfileDir("a"), "CLAUDE.md"), []byte("x"), 0644)
-	if err := runCcp(t, "profile", "rename", "a", "b"); err != nil {
-		t.Fatal(err)
-	}
-	bound, harness, err := profile.AccountInfo(paths.AccountDir("agy1"))
-	if err != nil || bound != "b" || harness != profile.HarnessAgy {
-		t.Errorf("after rename: %q %q %v", bound, harness, err)
-	}
-	if _, err := os.Lstat(filepath.Join(paths.AccountDir("agy1"), "CLAUDE.md")); err == nil {
-		t.Error("rename created CLAUDE.md symlink in agy account")
-	}
 
 	// reset plan notes agy token lives outside ~/.ccp (including when binding is corrupt).
 	resetText := strings.Join(accountResetLines(paths, "darwin"), "\n")
@@ -466,23 +379,22 @@ func TestAgyAccount_GuardsDoctorRenameDeleteAndReset(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(paths.AccountDir("agy1"), profile.AccountFile), origBinding, 0644)
 
-	// A missing default profile on an agy account is a note with the
-	// --relink hint, not a problem.
-	os.RemoveAll(paths.ProfileDir("b"))
+	// Deleting profiles never triggers missing-profile problems or notes on agy accounts.
+	os.RemoveAll(paths.ProfileDir("a"))
 	if got := checkAccounts(paths); len(got) != 0 {
-		t.Errorf("missing default profile reported as a problem: %v", got)
+		t.Errorf("checkAccounts after profile removal: %v", got)
 	}
-	if got := strings.Join(accountNotes(paths), "\n"); !strings.Contains(got, "ccp run <profile> --account agy1 --relink") {
-		t.Errorf("missing default profile note:\n%s", got)
+	if got := strings.Join(accountNotes(paths), "\n"); got != "" {
+		t.Errorf("unexpected missing-profile notes:\n%s", got)
 	}
 }
 
 func TestEnvAndSession_AutoExcludesAgy(t *testing.T) {
 	paths := accountCmdEnv(t, "work")
-	if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := chooseAccount(paths, "work", profile.AutoAccount, false, profile.HarnessClaude); err == nil || !strings.Contains(err.Error(), "no account is linked") {
+	if _, err := chooseAccount(paths, "work", profile.AutoAccount, profile.HarnessClaude); err == nil || !strings.Contains(err.Error(), "no account is linked") {
 		t.Errorf("chooseAccount(claude) on agy-only profile = %v", err)
 	}
 }
@@ -492,7 +404,7 @@ func TestReset_AgyAccountKeepsGeminiDataDir(t *testing.T) {
 	if err := os.Symlink(paths.ProfileDir("work"), paths.GlobalClaudeDir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 		t.Fatal(err)
 	}
 	dataDir, err := profile.AgyAccountDataDir("agy1")

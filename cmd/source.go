@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/picker"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 	"github.com/samhvw8/claude-code-profile/internal/source"
 )
@@ -24,10 +23,9 @@ var (
 	sourceAddInstall         bool
 	sourceFindRegistry       string
 	sourceFindLimit          int
-	sourceInstallAll         bool
-	sourceInstallInteractive bool
-	sourceInstallLink        string
-	sourceInstallClone       bool
+	sourceInstallAll   bool
+	sourceInstallLink  string
+	sourceInstallClone bool
 	sourceListJSON           bool
 	sourceRemoveForce        bool
 )
@@ -206,7 +204,6 @@ func addFindFlags(cmd *cobra.Command) {
 
 func addInstallFlags(cmd *cobra.Command) {
 	cmd.Flags().BoolVarP(&sourceInstallAll, "all", "a", false, "Install all available items")
-	cmd.Flags().BoolVarP(&sourceInstallInteractive, "interactive", "i", false, "Interactive item selection")
 	cmd.Flags().StringVarP(&sourceInstallLink, "link", "l", "", "Also link installed items to this profile ('.' for the active profile)")
 	cmd.Flags().BoolVar(&sourceInstallClone, "clone", false, "Copy items into the hub as local items you can edit (converts an existing shadow)")
 }
@@ -282,16 +279,7 @@ func resolveAndAddSource(ctx context.Context, identifier, refOverride, providerO
 		fmt.Printf("  Ref: %s\n", ref)
 	}
 
-	reuse := false
-	if registry.IsProject() {
-		var err error
-		if reuse, err = reusableClone(sourceDir, url, provider.Type()); err != nil {
-			return "", false, err
-		}
-	}
-	if reuse {
-		fmt.Printf("  Using the existing clone: %s\n", sourceDir)
-	} else if err := provider.Fetch(ctx, url, sourceDir, source.FetchOptions{Ref: ref, Progress: true}); err != nil {
+	if err := provider.Fetch(ctx, url, sourceDir, source.FetchOptions{Ref: ref, Progress: true}); err != nil {
 		return "", false, err
 	}
 
@@ -486,16 +474,6 @@ func runSourceInstall(_ *cobra.Command, args []string) error {
 	if sourceInstallAll {
 		items = available
 	}
-	if len(items) == 0 && !sourceInstallAll {
-		sourceInstallInteractive = true
-	}
-	if sourceInstallInteractive && len(items) == 0 {
-		selected, cancelled, err := pickSourceItems("Select items to install", available)
-		if err != nil || cancelled {
-			return err
-		}
-		items = selected
-	}
 	if len(items) == 0 {
 		if len(available) == 0 {
 			return fmt.Errorf("no items found in source")
@@ -504,7 +482,7 @@ func runSourceInstall(_ *cobra.Command, args []string) error {
 		for _, item := range available {
 			fmt.Printf("  - %s\n", item)
 		}
-		fmt.Printf("\nInstall with: ccp install %s <item>\nOr use: ccp install %s -i (interactive)\n", sourceID, sourceID)
+		fmt.Printf("\nInstall with: ccp install %s <item> (or --all)\n", sourceID)
 		return nil
 	}
 
@@ -523,25 +501,6 @@ func runSourceInstall(_ *cobra.Command, args []string) error {
 		fmt.Printf("  - %s\n", item)
 	}
 	return linkInstalled(paths, linkProfile, installed)
-}
-
-func pickSourceItems(title string, available []string) ([]string, bool, error) {
-	if len(available) == 0 {
-		return nil, false, fmt.Errorf("no items found in source")
-	}
-	pickerItems := make([]picker.Item, len(available))
-	for i, item := range available {
-		pickerItems[i] = picker.Item{ID: item, Label: item}
-	}
-	selected, err := picker.Run(title, pickerItems)
-	if err != nil {
-		return nil, false, fmt.Errorf("selection failed: %w", err)
-	}
-	if len(selected) == 0 {
-		fmt.Println("Cancelled")
-		return nil, true, nil
-	}
-	return selected, false, nil
 }
 
 func cloneNote() string {
@@ -765,17 +724,6 @@ func runSourceRemove(_ *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	using, err := source.ProjectsUsing(paths, sourceID)
-	if err != nil {
-		return err
-	}
-	if len(using) > 0 {
-		fmt.Printf("The clone of %s is linked by %d project(s):\n", sourceID, len(using))
-		for _, root := range using {
-			fmt.Printf("  - %s\n", root)
-		}
-		return fmt.Errorf("not removed: run 'ccp project remove <items>' in each project first")
-	}
 	src, err := registry.GetSource(sourceID)
 	if err != nil {
 		return err
@@ -923,4 +871,11 @@ func printBehind(sourceID string, behind []source.Behind) {
 			fmt.Printf("    %s: a link outside sources/ (yours)\n      → keep it as yours: ccp install %s %s --clone\n", b.Item, sourceID, b.Item)
 		}
 	}
+}
+
+func shortenSHA(sha string) string {
+	if len(sha) > 7 {
+		return sha[:7]
+	}
+	return sha
 }

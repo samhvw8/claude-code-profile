@@ -487,7 +487,7 @@ func writeJSONFile(path string, data any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0644)
+	return writeFileAtomicMode(path, b, 0644)
 }
 
 // SettingsHaveHooks reports whether settings.json has a hooks key.

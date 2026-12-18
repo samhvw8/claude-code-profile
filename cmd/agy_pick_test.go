@@ -2,14 +2,32 @@ package cmd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/samhvw8/claude-code-profile/internal/accountusage"
+	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
+
+func prepRun(t *testing.T, paths *config.Paths, args ...string) (*exec.Cmd, string, error) {
+	t.Helper()
+	ra, err := parseRunArgs(args)
+	if err != nil {
+		t.Fatalf("parseRunArgs(%v): %v", args, err)
+	}
+	var c *exec.Cmd
+	stderr, err := stderrOf(t, func() error {
+		cmd, rel, err := prepareRunCmd(paths, ra)
+		rel()
+		c = cmd
+		return err
+	})
+	return c, stderr, err
+}
 
 // An agy pool picks by live/cached 'agy usage --json' quota and falls back to
 // least recent use when usage is unavailable; a codex pool picks by LRU.
@@ -53,7 +71,7 @@ esac
 		t.Errorf("pick: %q", stderr)
 	}
 	joined := strings.Join(c.Args, " ")
-	if !strings.Contains(joined, "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "a")) ||
+	if !strings.Contains(joined, "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "a")+"--") ||
 		!strings.Contains(joined, "/"+profile.AgyAppDataDirName("g2")) {
 		t.Errorf("args = %v", c.Args)
 	}
@@ -68,7 +86,7 @@ esac
 		{"cx2", "b", -time.Hour, true},
 		{"cx3", "b", 0, false},
 	} {
-		dir, err := profile.CreateCodexAccount(paths, cx.name, cx.prof)
+		dir, err := profile.CreateCodexAccount(paths, cx.name)
 		if err != nil {
 			t.Fatal(err)
 		}

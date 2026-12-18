@@ -1,7 +1,6 @@
 package profile
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/claude-code-profile/internal/tree"
 )
 
 func OpencodeConfigDir() string {
@@ -26,43 +26,20 @@ func opencodeStatePath(paths *config.Paths) string {
 	return filepath.Join(paths.CcpDir, "state", "opencode.json")
 }
 
-type copyState struct {
-	Files   map[string]string `json:"files"`
-	Profile string            `json:"profile,omitempty"`
-}
+type copyState = tree.OwnedState
+
+type copyReport = tree.SyncReport
 
 func loadCopyState(path string) (*copyState, error) {
-	state := &copyState{Files: map[string]string{}}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return state, nil
-		}
-		return nil, err
-	}
-	if err := json.Unmarshal(data, state); err != nil {
-		return nil, fmt.Errorf("failed to parse %s: %w", path, err)
-	}
-	if state.Files == nil {
-		state.Files = map[string]string{}
-	}
-	return state, nil
+	return tree.LoadOwnedState(path)
 }
 
 func saveCopyState(path string, state *copyState) error {
-	return saveCopyStateOpt(path, state, true)
+	return tree.SaveOwnedState(path, state, true)
 }
 
 func saveCopyStateOpt(path string, state *copyState, sync bool) error {
-	data, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomicModeSync(path, append(data, '\n'), 0o644, sync)
-}
-
-type copyReport struct {
-	Written, Removed, Edited, Occupied []string
+	return tree.SaveOwnedState(path, state, sync)
 }
 
 func syncCopies(dir string, state *copyState, desired map[string][]byte, frozen func(rel string) bool) (copyReport, error) {
@@ -71,151 +48,22 @@ func syncCopies(dir string, state *copyState, desired map[string][]byte, frozen 
 }
 
 func syncCopiesOpt(dir string, state *copyState, desired map[string][]byte, frozen func(rel string) bool, syncWrite, parallel bool) (copyReport, bool, error) {
-	var r copyReport
-	changed := false
-	isFrozen := func(rel string) bool { return frozen != nil && frozen(rel) }
-	rels := sortedKeys(desired)
-	type writeTask struct {
-		rel, prevHash string
-		content       []byte
-		frozen        bool
-	}
-	type writeOutcome struct {
-		written, occupied, edited, stateEdit bool
-		newHash                              string
-		err                                  error
-	}
-	tasks := make([]writeTask, len(rels))
-	for i, rel := range rels {
-		tasks[i] = writeTask{rel: rel, prevHash: state.Files[rel], content: desired[rel], frozen: isFrozen(rel)}
-	}
-	if parallel && len(tasks) > 1 {
-		seenDirs := map[string]bool{}
-		for _, t := range tasks {
-			if t.frozen {
-				continue
-			}
-			if d := filepath.Dir(filepath.Join(dir, t.rel)); !seenDirs[d] {
-				seenDirs[d] = true
-				_ = os.MkdirAll(d, 0o755)
-			}
-		}
-	}
-	outcomes := make([]writeOutcome, len(tasks))
-	processTask := func(idx int) {
-		t := tasks[idx]
-		if t.frozen {
-			return
-		}
-		path := filepath.Join(dir, t.rel)
-		if info, err := os.Lstat(path); err == nil {
-			if !info.Mode().IsRegular() {
-				outcomes[idx].occupied = true
-				return
-			}
-			onDisk, readErr := os.ReadFile(path)
-			switch {
-			case os.IsNotExist(readErr):
-			case readErr != nil:
-				outcomes[idx].err = readErr
-				return
-			case string(onDisk) == string(t.content):
-				h := hashOf(t.content)
-				outcomes[idx].newHash = h
-				outcomes[idx].stateEdit = t.prevHash != h
-				if info.Mode().Perm() != copyMode(t.rel) {
-					outcomes[idx].err = os.Chmod(path, copyMode(t.rel))
-				}
-				return
-			case t.prevHash == "":
-				outcomes[idx].occupied = true
-				return
-			case t.prevHash != hashOf(onDisk):
-				outcomes[idx].edited = true
-				return
-			}
-		} else if !os.IsNotExist(err) {
-			outcomes[idx].err = err
-			return
-		}
-		if err := writeFileAtomicModeSync(path, t.content, copyMode(t.rel), syncWrite); err != nil {
-			outcomes[idx].err = err
-			return
-		}
-		outcomes[idx] = writeOutcome{written: true, newHash: hashOf(t.content), stateEdit: true}
-	}
-	if parallel {
-		runIndexedWorkers(len(tasks), 8, processTask)
-	} else {
-		for i := range tasks {
-			processTask(i)
-		}
-	}
-	for i, o := range outcomes {
-		rel := tasks[i].rel
-		if o.err != nil {
-			return r, changed, o.err
-		}
-		if o.occupied {
-			r.Occupied = append(r.Occupied, rel)
-			continue
-		}
-		if o.edited {
-			r.Edited = append(r.Edited, rel)
-			continue
-		}
-		if o.newHash != "" {
-			if o.stateEdit {
-				state.Files[rel] = o.newHash
-				changed = true
-			}
-			if o.written {
-				r.Written = append(r.Written, rel)
-			}
-		}
-	}
-	for _, rel := range sortedKeys(state.Files) {
-		if _, ok := desired[rel]; ok || isFrozen(rel) {
-			continue
-		}
-		path := filepath.Join(dir, rel)
-		info, err := os.Lstat(path)
-		if err != nil {
-			if os.IsNotExist(err) {
-				delete(state.Files, rel)
-				changed = true
-				continue
-			}
-			return r, changed, err
-		}
-		if !info.Mode().IsRegular() {
-			r.Edited = append(r.Edited, rel)
-			delete(state.Files, rel)
-			changed = true
-			continue
-		}
-		onDisk, err := os.ReadFile(path)
-		switch {
-		case os.IsNotExist(err):
-		case err != nil:
-			return r, changed, err
-		case hashOf(onDisk) != state.Files[rel]:
-			r.Edited = append(r.Edited, rel)
-		default:
-			if err := os.Remove(path); err != nil {
-				return r, changed, err
-			}
-			r.Removed = append(r.Removed, rel)
-		}
-		delete(state.Files, rel)
-		changed = true
-	}
-	return r, changed, nil
+	return syncCopiesPersist(dir, state, desired, frozen, syncWrite, parallel, nil)
+}
+
+func syncCopiesPersist(dir string, state *copyState, desired map[string][]byte, frozen func(rel string) bool, syncWrite, parallel bool, persist func(*copyState) error) (copyReport, bool, error) {
+	return tree.SyncFiles(dir, state, desired, tree.SyncOptions{
+		Frozen:    frozen,
+		ModeFn:    copyMode,
+		SyncWrite: syncWrite,
+		Parallel:  parallel,
+		Persist:   persist,
+	})
 }
 
 func copyMode(rel string) os.FileMode {
 	switch filepath.Base(rel) {
-	case "mcp_config.json", "hooks.json", "config.toml":
+	case "mcp_config.json", "hooks.json", "claude-hooks.json", "config.toml":
 		return 0o600
 	}
 	return 0o644
@@ -251,9 +99,14 @@ func OpencodeSync(paths *config.Paths, p *Profile) (OpencodeResult, error) {
 	if err != nil {
 		return result, err
 	}
-	copies, err := syncCopies(dir, state, opencodeDesiredCopies(p, &result), nil)
+	copies, stateChanged, err := syncCopiesPersist(dir, state, opencodeDesiredCopies(p, &result), nil, true, false, func(s *copyState) error {
+		return saveCopyState(opencodeStatePath(paths), s)
+	})
 	result.Written, result.Removed, result.Edited, result.Occupied = copies.Written, copies.Removed, copies.Edited, copies.Occupied
 	if err != nil {
+		if stateChanged {
+			_ = saveCopyState(opencodeStatePath(paths), state)
+		}
 		return result, err
 	}
 	result.Hooks = append(result.Hooks, p.Manifest.Hub.Hooks...)

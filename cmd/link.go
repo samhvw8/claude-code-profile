@@ -94,7 +94,7 @@ func runLink(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("profile not found: %s", profileName)
 	}
 	if itemPath == "" {
-		return runInteractiveLink(paths, p)
+		return fmt.Errorf("usage: ccp link <profile> <type/name> (or 'ccp link <type/name>' for active profile)")
 	}
 
 	itemType, itemName, err := parseLinkItemPath(itemPath)
@@ -157,56 +157,5 @@ func runUnlink(_ *cobra.Command, args []string) error {
 	}
 	fmt.Printf("Unlinked %s/%s from profile %s\n", itemType, itemName, profileName)
 	followHarnesses(paths, profileName)
-	return nil
-}
-
-func runInteractiveLink(paths *config.Paths, p *profile.Profile) error {
-	// Scan hub for available items
-	scanner := hub.NewScanner()
-	h, err := scanner.Scan(paths.HubDir)
-	if err != nil {
-		return fmt.Errorf("failed to scan hub: %w", err)
-	}
-
-	tabs := buildHubTabs(h, config.AllHubItemTypes(), p.Manifest, false)
-	selections, err := pickHubTabs(tabs, fmt.Sprintf("Editing hub items for profile '%s'\n\n", p.Name), "No hub items available to link")
-	if err != nil || selections == nil {
-		return err
-	}
-
-	// Apply selections to manifest
-	for _, itemType := range config.AllHubItemTypes() {
-		if items, ok := selections[string(itemType)]; ok {
-			p.Manifest.SetHubItems(itemType, items)
-		}
-	}
-
-	// Save manifest
-	manifestPath := profile.ManifestPath(p.Path)
-	if err := p.Manifest.Save(manifestPath); err != nil {
-		return fmt.Errorf("failed to save manifest: %w", err)
-	}
-
-	// Sync symlinks
-	fmt.Println("\nSyncing profile...")
-	if err := syncLinkChanges(paths, p); err != nil {
-		return fmt.Errorf("failed to sync profile: %w", err)
-	}
-
-	fmt.Printf("Profile '%s' updated successfully\n", p.Name)
-	followHarnesses(paths, p.Name)
-	return nil
-}
-
-func syncLinkChanges(paths *config.Paths, p *profile.Profile) error {
-	if err := profile.SyncLinks(paths, p, nil); err != nil {
-		return err
-	}
-
-	// Hooks may have been added or removed: refresh settings.json's hooks only
-	if err := profile.SyncHooks(paths, p.Path, p.Manifest); err != nil {
-		return fmt.Errorf("failed to update settings.json hooks: %w", err)
-	}
-
 	return nil
 }

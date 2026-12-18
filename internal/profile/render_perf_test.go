@@ -9,6 +9,7 @@ import (
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/hub"
+	"github.com/samhvw8/claude-code-profile/internal/store"
 )
 
 func TestRenderFingerprintCacheHitAndInvalidation(t *testing.T) {
@@ -142,51 +143,63 @@ func TestRenderFingerprintCacheHitAndInvalidation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !after.ModTime().Equal(beforeInfo[k].ModTime()) || fileInode(after) != fileInode(beforeInfo[k]) {
+		if !after.ModTime().Equal(beforeInfo[k].ModTime()) || store.FileInode(after) != store.FileInode(beforeInfo[k]) {
 			t.Errorf("%s cache miss: sentinel %s was rewritten on warm hit", k, sp)
 		}
 	}
 
-	// 1. Editing hub rule invalidates omp & agy & pi caches immediately.
+	// 1. Editing hub rule invalidates omp & agy & pi caches immediately (new snapshot dir).
 	if err := os.WriteFile(ruleSrc, []byte("---\nname: demo-rule\n---\nv2 UPDATED RULE\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RenderOmpSession(paths, p1, ""); err != nil {
+	ompRoot2, err := RenderOmpSession(paths, p1, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(filepath.Join(ompRoot, "rules", "demo-rule.md")); err != nil || !strings.Contains(string(got), "v2 UPDATED RULE") {
+	if ompRoot2 == ompRoot {
+		t.Errorf("expected new immutable snapshot after rule edit, got same root %s", ompRoot2)
+	}
+	if got, err := os.ReadFile(filepath.Join(ompRoot2, "rules", "demo-rule.md")); err != nil || !strings.Contains(string(got), "v2 UPDATED RULE") {
 		t.Errorf("omp rule cache did not invalidate on hub edit: err=%v got=%q", err, got)
 	}
 
-	// 2. Editing hub output style invalidates omp/pi/agy/opencode caches immediately.
+	// 2. Editing hub output style invalidates pi snapshot immediately.
 	if err := os.WriteFile(styleSrc, []byte("---\nname: ste\ndescription: concise\n---\nv2 UPDATED STYLE\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RenderPiSession(paths, p1, ""); err != nil {
+	piRoot2, err := RenderPiSession(paths, p1, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(filepath.Join(piRoot, "APPEND_SYSTEM.md")); err != nil || !strings.Contains(string(got), "v2 UPDATED STYLE") {
+	if piRoot2 == piRoot {
+		t.Errorf("expected new immutable snapshot after style edit, got same root %s", piRoot2)
+	}
+	if got, err := os.ReadFile(filepath.Join(piRoot2, "APPEND_SYSTEM.md")); err != nil || !strings.Contains(string(got), "v2 UPDATED STYLE") {
 		t.Errorf("pi style cache did not invalidate on hub edit: err=%v got=%q", err, got)
 	}
 
-	// 3. Editing hub skill SKILL.md invalidates agy cache (even when no symlink changed).
+	// 3. Editing hub skill SKILL.md invalidates agy snapshot (even when no symlink changed).
 	if err := os.WriteFile(skillMD, []byte("---\nname: demo-skill\ndescription: v2 updated skill\n---\nbody\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	fpBeforeAgy := computeRenderFingerprint(HarnessAgy, paths, p1, "")
-	if fpData, err := os.ReadFile(filepath.Join(agyRoot, renderFingerprintFile)); err == nil && strings.TrimSpace(string(fpData)) == fpBeforeAgy {
-		t.Errorf("agy fingerprint did not change after hub SKILL.md edit")
+	agyRoot2, err := RenderAgySession(paths, p1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agyRoot2 == agyRoot {
+		t.Errorf("agy snapshot did not change after hub SKILL.md edit")
 	}
 
-	// 4. Deleting a rendered sentinel triggers full re-render on next launch.
-	if err := os.Remove(filepath.Join(ocRoot, "opencode.json")); err != nil {
+	// 4. Removing snapshot directory triggers full re-render on next launch.
+	if err := os.RemoveAll(ocRoot); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RenderOpencodeSession(paths, p1, ""); err != nil {
+	ocRoot2, err := RenderOpencodeSession(paths, p1, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(ocRoot, "opencode.json")); err != nil {
-		t.Errorf("deleted opencode.json sentinel was not recreated on re-render: %v", err)
+	if _, err := os.Stat(filepath.Join(ocRoot2, "opencode.json")); err != nil {
+		t.Errorf("removed opencode snapshot was not recreated on re-render: %v", err)
 	}
 }
 
@@ -308,10 +321,14 @@ func TestRenderCacheAndOmpStamp_HarnessScopedRuleEditInvalidates(t *testing.T) {
 	if err := os.WriteFile(ruleSrc, []byte("---\nharness: [omp]\n---\nRULE_V2_TEXT\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RenderOmpSession(paths, p1, ""); err != nil {
+	ompRoot2, err := RenderOmpSession(paths, p1, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(filepath.Join(ompRoot, "rules", "omp-only.md")); err != nil || !strings.Contains(string(got), "RULE_V2_TEXT") {
+	if ompRoot2 == ompRoot {
+		t.Errorf("expected new omp snapshot after rule edit")
+	}
+	if got, err := os.ReadFile(filepath.Join(ompRoot2, "rules", "omp-only.md")); err != nil || !strings.Contains(string(got), "RULE_V2_TEXT") {
 		t.Errorf("omp render cache served stale harness-scoped rule: err=%v got=%q", err, got)
 	}
 
@@ -377,20 +394,25 @@ func TestRenderCacheAgy_HookAndGlobalPluginMCPInvalidates(t *testing.T) {
 	if err := os.WriteFile(hookJSON, []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"echo HOOK_V2"}]}]}}`), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RenderAgySession(paths, p1, ""); err != nil {
+	agyRoot2, err := RenderAgySession(paths, p1, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.ReadFile(filepath.Join(agyRoot, "config", "plugins", "ccp", "claude-hooks.json")); err != nil || !strings.Contains(string(got), "HOOK_V2") {
+	if agyRoot2 == agyRoot {
+		t.Errorf("expected new agy snapshot after hook edit")
+	}
+	if got, err := os.ReadFile(filepath.Join(agyRoot2, "config", "plugins", "ccp", "claude-hooks.json")); err != nil || !strings.Contains(string(got), "HOOK_V2") {
 		t.Errorf("agy render cache served stale hooks.json: err=%v got=%q", err, got)
 	}
 
 	if err := os.WriteFile(globalMCP, []byte(`{"mcpServers":{"srv":{"command":"echo"}}}`), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RenderAgySession(paths, p1, ""); err != nil {
+	agyRoot3, err := RenderAgySession(paths, p1, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(agyRoot, "config", "plugins", "ccp", "mcp_config.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(agyRoot3, "config", "plugins", "ccp", "mcp_config.json")); !os.IsNotExist(err) {
 		t.Errorf("agy render cache failed to drop conflicting mcp_config.json after global plugin change (err=%v)", err)
 	}
 }
@@ -452,10 +474,11 @@ func TestRenderCacheAndOmpStamp_BundleManifestEditInvalidates(t *testing.T) {
 	if err := os.WriteFile(bundleYAML, []byte("name: b1\nmembers:\n  rules:\n    - r1.md\n    - r2.md\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RenderOmpSession(paths, p1, ""); err != nil {
+	ompRoot3, err := RenderOmpSession(paths, p1, "")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(ompRoot, "rules", "r2.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(ompRoot3, "rules", "r2.md")); err != nil {
 		t.Errorf("omp render cache served stale bundle members after bundle.yaml edit: %v", err)
 	}
 

@@ -3,7 +3,6 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,17 +12,15 @@ import (
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/picker"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 	"github.com/samhvw8/claude-code-profile/internal/source"
 	"github.com/samhvw8/claude-code-profile/internal/symlink"
 )
 
 var (
-	hubListJSON        bool
-	hubAddFromProfile  string
-	hubAddReplace      bool
-	hubShowInteractive bool
+	hubListJSON       bool
+	hubAddFromProfile string
+	hubAddReplace     bool
 )
 
 var hubCmd = &cobra.Command{
@@ -39,8 +36,7 @@ var hubListCmd = &cobra.Command{
 	Short:   "List hub contents",
 	Long: `List all items in the hub, optionally filtered by type.
 
-Types: skills, agents, hooks, rules, commands, output-styles, settings-templates
-Bundles have their own listing: ccp bundle list`,
+Types: skills, agents, hooks, rules, commands, output-styles, settings-templates`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runHubList,
 }
@@ -68,48 +64,16 @@ Examples:
 	RunE:              runHubAdd,
 }
 
-var hubLinkCmd = &cobra.Command{
-	Use:     "link [profile]",
-	Aliases: []string{"ln"},
-	Short:   "Add hub items to a profile",
-	Long: `Add hub items to a profile by selecting from non-linked components.
-
-With no arguments: Interactive selection for current active profile
-With profile: Interactive selection for specified profile
-
-Examples:
-  ccp hub link         # Interactive: add hub items to active profile
-  ccp hub link dev     # Interactive: add hub items to 'dev' profile`,
-	Args:              cobra.MaximumNArgs(1),
-	ValidArgsFunction: completeHubLinkArgs,
-	RunE:              runHubLink,
-}
-
 var hubShowCmd = &cobra.Command{
-	Use:   "show [type/name]",
+	Use:   "show <type/name>",
 	Short: "Show hub item contents and usage",
 	Long: `Display the contents of a hub item and which profiles use it.
 
 Examples:
   ccp hub show skills/my-skill
-  ccp hub show agents/my-agent
-  ccp hub show -i                   # Interactive picker`,
-	Args: cobra.MaximumNArgs(1),
-	RunE: runHubShow,
-}
-
-var hubEditCmd = &cobra.Command{
-	Use:   "edit <type>/<name>",
-	Short: "Edit a hub item in $EDITOR",
-	Long: `Open a hub item in your default editor.
-
-Uses $EDITOR environment variable (falls back to vim).
-
-Examples:
-  ccp hub edit skills/my-skill.md
-  ccp hub edit hooks/pre-commit.sh`,
+  ccp hub show agents/my-agent`,
 	Args: cobra.ExactArgs(1),
-	RunE: runHubEdit,
+	RunE: runHubShow,
 }
 
 func init() {
@@ -117,8 +81,7 @@ func init() {
 	hubListCmd.Flags().BoolVarP(&hubListJSON, "json", "j", false, "Output as JSON")
 	hubAddCmd.Flags().StringVar(&hubAddFromProfile, "from-profile", "", "Promote item from specified profile to hub")
 	hubAddCmd.Flags().BoolVar(&hubAddReplace, "replace", false, "Overwrite existing hub item")
-	hubShowCmd.Flags().BoolVarP(&hubShowInteractive, "interactive", "i", false, "Interactive picker for hub items to show")
-	hubCmd.AddCommand(hubListCmd, hubAddCmd, hubLinkCmd, hubShowCmd, hubEditCmd)
+	hubCmd.AddCommand(hubListCmd, hubAddCmd, hubShowCmd)
 }
 
 func isValidHubType(t config.HubItemType) bool {
@@ -217,25 +180,17 @@ func runHubAdd(_ *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	switch len(args) {
-	case 0:
-		return runInteractiveHubAdd(paths, "")
-	case 1:
-		if isValidHubType(config.HubItemType(args[0])) {
-			return fmt.Errorf("missing name-or-path for type '%s'", args[0])
-		}
-		return runInteractiveHubAdd(paths, args[0])
-	case 2:
-		itemType := config.HubItemType(args[0])
-		if !isValidHubType(itemType) {
-			return fmt.Errorf("invalid type: %s (valid: skills, agents, hooks, rules, commands)", args[0])
-		}
-		if hubAddFromProfile != "" {
-			return runHubAddFromProfile(paths, itemType, args[1])
-		}
-		return runHubAddFromPath(paths, itemType, args[1])
+	if len(args) != 2 {
+		return fmt.Errorf("usage: ccp hub add <type> <name-or-path> [--from-profile=<profile>]")
 	}
-	return nil
+	itemType := config.HubItemType(args[0])
+	if !isValidHubType(itemType) {
+		return fmt.Errorf("invalid type: %s (valid: skills, agents, hooks, rules, commands)", args[0])
+	}
+	if hubAddFromProfile != "" {
+		return runHubAddFromProfile(paths, itemType, args[1])
+	}
+	return runHubAddFromPath(paths, itemType, args[1])
 }
 
 func runHubAddFromProfile(paths *config.Paths, itemType config.HubItemType, itemName string) error {
@@ -319,124 +274,6 @@ func completeHubAddArgs(_ *cobra.Command, args []string, toComplete string) ([]s
 	return nil, cobra.ShellCompDirectiveNoFileComp
 }
 
-type NonHubItem struct {
-	Name       string
-	Path       string
-	IsDir      bool
-	IsExternal bool
-}
-
-func runInteractiveHubAdd(paths *config.Paths, profileName string) error {
-	var args []string
-	if profileName != "" {
-		args = []string{profileName}
-	}
-	p, err := resolveTargetProfile(profile.NewManager(paths), args)
-	if err != nil {
-		return err
-	}
-	nonHubItems, err := scanNonHubItems(paths, p)
-	if err != nil {
-		return fmt.Errorf("failed to scan profile: %w", err)
-	}
-	var tabs []picker.Tab
-	for _, itemType := range config.AllHubItemTypes() {
-		items := nonHubItems[itemType]
-		if len(items) == 0 {
-			continue
-		}
-		pickerItems := make([]picker.Item, 0, len(items))
-		for _, item := range items {
-			pickerItems = append(pickerItems, picker.Item{ID: item.Name, Label: item.Name})
-		}
-		tabs = append(tabs, picker.Tab{Name: string(itemType), Items: pickerItems})
-	}
-	if len(tabs) == 0 {
-		fmt.Println("No local items found in profile to promote to hub\nAll items are either already in hub or linked from hub")
-		return nil
-	}
-	selections, err := pickHubTabs(tabs, fmt.Sprintf("Promote local items from profile '%s' to hub\n\n", p.Name), "")
-	if err != nil || selections == nil {
-		return err
-	}
-	totalAdded := 0
-	for _, items := range selections {
-		totalAdded += len(items)
-	}
-	if totalAdded == 0 {
-		fmt.Println("No items selected")
-		return nil
-	}
-	needsSettingsRegen := false
-	for _, itemType := range config.AllHubItemTypes() {
-		items := selections[string(itemType)]
-		for _, itemName := range items {
-			if err := promoteToHub(paths, p, itemType, itemName); err != nil {
-				fmt.Printf("Warning: failed to promote %s/%s: %v\n", itemType, itemName, err)
-				continue
-			}
-			fmt.Printf("Promoted %s/%s to hub\n", itemType, itemName)
-		}
-		if itemType == config.HubHooks && len(items) > 0 {
-			needsSettingsRegen = true
-		}
-	}
-	if err := p.Manifest.Save(profile.ManifestPath(p.Path)); err != nil {
-		return fmt.Errorf("failed to save manifest: %w", err)
-	}
-	if needsSettingsRegen {
-		if err := profile.SyncHooks(paths, p.Path, p.Manifest); err != nil {
-			fmt.Printf("Warning: failed to update settings.json hooks: %v\n", err)
-		}
-	}
-	fmt.Printf("\nPromoted %d item(s) to hub from profile '%s'\n", totalAdded, p.Name)
-	return nil
-}
-
-func scanNonHubItems(paths *config.Paths, p *profile.Profile) (map[config.HubItemType][]NonHubItem, error) {
-	result := make(map[config.HubItemType][]NonHubItem)
-	symMgr := symlink.New()
-	absHubDir, _ := filepath.Abs(paths.HubDir)
-	for _, itemType := range config.AllHubItemTypes() {
-		itemDir := filepath.Join(p.Path, string(itemType))
-		entries, err := os.ReadDir(itemDir)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return nil, err
-		}
-		var items []NonHubItem
-		for _, entry := range entries {
-			itemPath := filepath.Join(itemDir, entry.Name())
-			isLink, err := symMgr.IsSymlink(itemPath)
-			if err != nil {
-				continue
-			}
-			if isLink {
-				target, err := symMgr.ReadLink(itemPath)
-				if err != nil {
-					continue
-				}
-				if !filepath.IsAbs(target) {
-					target = filepath.Join(filepath.Dir(itemPath), target)
-				}
-				absTarget, _ := filepath.Abs(target)
-				if strings.HasPrefix(absTarget, absHubDir+string(os.PathSeparator)) {
-					continue
-				}
-				items = append(items, NonHubItem{Name: entry.Name(), Path: itemPath, IsExternal: true})
-			} else {
-				items = append(items, NonHubItem{Name: entry.Name(), Path: itemPath, IsDir: entry.IsDir()})
-			}
-		}
-		if len(items) > 0 {
-			result[itemType] = items
-		}
-	}
-	return result, nil
-}
-
 func promoteToHub(paths *config.Paths, p *profile.Profile, itemType config.HubItemType, itemName string) error {
 	symMgr := symlink.New()
 	profileItemPath := filepath.Join(p.Path, string(itemType), itemName)
@@ -492,130 +329,10 @@ func sameItem(a, b string) bool {
 	return os.SameFile(ai, bi)
 }
 
-func completeHubLinkArgs(_ *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	if len(args) > 0 {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-	paths, err := config.ResolvePaths()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
-	}
-	profiles, err := profile.NewManager(paths).List()
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveError
-	}
-	var names []string
-	for _, p := range profiles {
-		if strings.HasPrefix(p.Name, toComplete) {
-			names = append(names, p.Name)
-		}
-	}
-	return names, cobra.ShellCompDirectiveNoFileComp
-}
-
-func runHubLink(_ *cobra.Command, args []string) error {
-	paths, mgr, err := requireProfileManager()
-	if err != nil {
-		return err
-	}
-	p, err := resolveTargetProfile(mgr, args)
-	if err != nil {
-		return err
-	}
-	h, err := hub.NewScanner().Scan(paths.HubDir)
-	if err != nil {
-		return fmt.Errorf("failed to scan hub: %w", err)
-	}
-	tabs := buildHubTabs(h, config.AllHubItemTypes(), p.Manifest, true)
-	selections, err := pickHubTabs(tabs, fmt.Sprintf("Add hub items to profile '%s'\n\n", p.Name), "All hub items are already linked to this profile")
-	if err != nil || selections == nil {
-		return err
-	}
-	totalAdded := 0
-	for _, items := range selections {
-		totalAdded += len(items)
-	}
-	if totalAdded == 0 {
-		fmt.Println("No items selected")
-		return nil
-	}
-	for _, itemType := range config.AllHubItemTypes() {
-		for _, itemName := range selections[string(itemType)] {
-			p.Manifest.AddHubItem(itemType, itemName)
-		}
-	}
-	if err := p.Manifest.Save(profile.ManifestPath(p.Path)); err != nil {
-		return fmt.Errorf("failed to save manifest: %w", err)
-	}
-	fmt.Println("\nSyncing profile...")
-	if err := syncAddedLinks(paths, p, selections); err != nil {
-		return fmt.Errorf("failed to sync profile: %w", err)
-	}
-	fmt.Printf("Added %d item(s) to profile '%s'\n", totalAdded, p.Name)
-	return nil
-}
-
-func syncAddedLinks(paths *config.Paths, p *profile.Profile, selections map[string][]string) error {
-	symMgr := symlink.New()
-	for _, itemType := range config.AllHubItemTypes() {
-		items := selections[string(itemType)]
-		if len(items) == 0 {
-			continue
-		}
-		itemDir := filepath.Join(p.Path, string(itemType))
-		if err := os.MkdirAll(itemDir, 0o755); err != nil {
-			return fmt.Errorf("failed to create %s directory: %w", itemType, err)
-		}
-		for _, itemName := range items {
-			hubItemPath := paths.HubItemPath(itemType, itemName)
-			if _, err := os.Stat(hubItemPath); err != nil {
-				fmt.Printf("Warning: hub item not found: %s/%s\n", itemType, itemName)
-				continue
-			}
-			if err := symMgr.Create(filepath.Join(itemDir, itemName), hubItemPath); err != nil {
-				fmt.Printf("Warning: failed to create symlink for %s/%s: %v\n", itemType, itemName, err)
-			}
-		}
-	}
-	if len(selections["hooks"]) > 0 {
-		if err := profile.SyncHooks(paths, p.Path, p.Manifest); err != nil {
-			return fmt.Errorf("failed to update settings.json hooks: %w", err)
-		}
-	}
-	return nil
-}
-
 func runHubShow(_ *cobra.Command, args []string) error {
 	paths, err := requireInitPaths()
 	if err != nil {
 		return err
-	}
-	if hubShowInteractive || len(args) == 0 {
-		h, err := hub.NewScanner().Scan(paths.HubDir)
-		if err != nil {
-			return fmt.Errorf("failed to scan hub: %w", err)
-		}
-		var items []picker.Item
-		for _, itemType := range config.AllHubItemTypes() {
-			for _, item := range h.GetItems(itemType) {
-				ref := fmt.Sprintf("%s/%s", itemType, item.Name)
-				items = append(items, picker.Item{ID: ref, Label: ref})
-			}
-		}
-		if len(items) == 0 {
-			fmt.Println("No hub items available")
-			return nil
-		}
-		selected, err := picker.RunSingle("Select a hub item to show", items)
-		if err != nil {
-			return fmt.Errorf("picker error: %w", err)
-		}
-		if selected == "" {
-			fmt.Println("Cancelled")
-			return nil
-		}
-		parts := strings.SplitN(selected, "/", 2)
-		return showHubItem(paths, config.HubItemType(parts[0]), parts[1])
 	}
 	itemType, itemName, err := parseHubRef(args[0])
 	if err != nil {
@@ -658,33 +375,4 @@ func showHubItem(paths *config.Paths, itemType config.HubItemType, itemName stri
 		fmt.Printf("\nUsed by profiles: %s\n", strings.Join(usedBy, ", "))
 	}
 	return nil
-}
-
-func runHubEdit(_ *cobra.Command, args []string) error {
-	paths, err := requireInitPaths()
-	if err != nil {
-		return err
-	}
-	itemType, itemName, err := parseHubRef(args[0])
-	if err != nil {
-		return err
-	}
-	itemPath := paths.HubItemPath(itemType, itemName)
-	info, err := os.Stat(itemPath)
-	if os.IsNotExist(err) {
-		return fmt.Errorf("item not found: %s/%s", itemType, itemName)
-	}
-	if err != nil {
-		return err
-	}
-	if info.IsDir() {
-		return fmt.Errorf("%s/%s is a directory - specify a file inside it", itemType, itemName)
-	}
-	editor := os.Getenv("EDITOR")
-	if editor == "" {
-		editor = "vim"
-	}
-	editorCmd := exec.Command(editor, itemPath)
-	editorCmd.Stdin, editorCmd.Stdout, editorCmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return editorCmd.Run()
 }

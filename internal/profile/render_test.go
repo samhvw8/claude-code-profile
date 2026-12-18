@@ -319,10 +319,11 @@ func TestRenderOpencodeSession_AndLaunch(t *testing.T) {
 	// UTF-8 BOM survives, and malformed user config returns error instead of silent wipe.
 	os.Remove(filepath.Join(globalDir, "opencode.jsonc"))
 	mustWrite(t, filepath.Join(globalDir, "opencode.json"), "\ufeff{\"theme\":\"nord\"}\n")
-	if _, _, _, err := OpencodeSessionLaunch(paths, p2, "none", nil, nil); err != nil {
+	_, _, usedRender2, err := OpencodeSessionLaunch(paths, p2, "none", nil, nil)
+	if err != nil {
 		t.Fatalf("BOM opencode.json failed: %v", err)
 	}
-	if data, _ := os.ReadFile(cfgPath); !strings.Contains(string(data), `"nord"`) {
+	if data, _ := os.ReadFile(filepath.Join(usedRender2, "opencode.json")); !strings.Contains(string(data), `"nord"`) {
 		t.Errorf("BOM opencode.json dropped theme: %s", data)
 	}
 	// pair subcommand omits --standalone, while --log-level debug still keeps --standalone.

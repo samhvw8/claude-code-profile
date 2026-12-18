@@ -6,29 +6,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/claude-code-profile/internal/hookadapt"
 )
 
 const harnessCodex = HarnessCodex
-
-var codexSupportedHooks = map[config.HookType]bool{
-	config.HookSessionStart:              true,
-	config.HookUserPromptSubmit:          true,
-	config.HookPreToolUse:                true,
-	config.HookPostToolUse:               true,
-	config.HookStop:                      true,
-	config.HookSubagentStop:              true,
-	config.HookType("SubagentStart"):     true,
-	config.HookType("PreCompact"):        true,
-	config.HookType("PostCompact"):       true,
-	config.HookType("PermissionRequest"): true,
-	config.HookType("SessionEnd"):        true,
-}
 
 var codexReasoningEfforts = map[string]bool{
 	"none": true, "minimal": true, "low": true, "medium": true,
@@ -76,7 +62,7 @@ func CodexSync(paths *config.Paths, p *Profile) (CodexResult, error) {
 	if dir == "" {
 		return CodexResult{}, fmt.Errorf("cannot locate codex home directory")
 	}
-	return codexSyncTo(paths, p, dir, codexStatePath(paths), "", false)
+	return codexSyncTo(paths, p, dir, dir, codexStatePath(paths), "", false)
 }
 
 func CodexFollowProfile(paths *config.Paths, p *Profile) (CodexResult, bool, error) {
@@ -187,7 +173,10 @@ func CodexManagedLinks(paths *config.Paths) []string {
 	return links
 }
 
-func codexSyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride string, renderMode bool) (CodexResult, error) {
+func codexSyncTo(paths *config.Paths, p *Profile, dir, finalDir, statePath, styleOverride string, renderMode bool) (CodexResult, error) {
+	if finalDir == "" {
+		finalDir = dir
+	}
 	var result CodexResult
 	state, err := loadCopyState(statePath)
 	if err != nil {
@@ -236,8 +225,10 @@ func codexSyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride 
 		}
 	}
 
-	if hooksData, notes := buildCodexHooksJSON(paths, p); len(hooksData) > 0 {
-		desired["hooks.json"] = hooksData
+	if hookFiles, notes := buildCodexHooksFiles(paths, p, finalDir); len(hookFiles) > 0 {
+		for rel, data := range hookFiles {
+			desired[rel] = data
+		}
 		result.Hooks = append(result.Hooks, notes...)
 		if !renderMode {
 			result.Notes = append(result.Notes, "hooks.json written; review and trust new hooks inside codex via /hooks")
@@ -247,10 +238,15 @@ func codexSyncTo(paths *config.Paths, p *Profile, dir, statePath, styleOverride 
 	}
 
 	frozen := func(rel string) bool { return refused[strings.SplitN(rel, "/", 2)[0]] }
-	copies, stateChanged, err := syncCopiesOpt(dir, state, desired, frozen, !renderMode, renderMode)
+	copies, stateChanged, err := syncCopiesPersist(dir, state, desired, frozen, !renderMode, renderMode, func(s *copyState) error {
+		return saveCopyStateOpt(statePath, s, !renderMode)
+	})
 	agyPruneEmptyDirs(dir, copies.Removed)
 	result.Written, result.Removed, result.Edited, result.Occupied = copies.Written, copies.Removed, copies.Edited, copies.Occupied
 	if err != nil {
+		if stateChanged {
+			_ = saveCopyStateOpt(statePath, state, !renderMode)
+		}
 		return result, err
 	}
 	if stateChanged || state.Profile != p.Name {
@@ -363,7 +359,7 @@ func codexAgentModel(model string) string {
 	}
 }
 
-func buildCodexHooksJSON(paths *config.Paths, p *Profile) ([]byte, []string) {
+func buildCodexHooksFiles(paths *config.Paths, p *Profile, finalDir string) (map[string][]byte, []string) {
 	generated, err := GenerateSettingsHooks(paths, p.Path, p.Manifest)
 	if err != nil {
 		return nil, []string{err.Error()}
@@ -371,38 +367,25 @@ func buildCodexHooksJSON(paths *config.Paths, p *Profile) ([]byte, []string) {
 	if len(generated) == 0 {
 		return nil, nil
 	}
-	ported := config.NewHooksJSON()
-	var notes []string
-	types := make([]string, 0, len(generated))
-	for t := range generated {
-		types = append(types, string(t))
+	comp := hookadapt.Compile(hookadapt.FromSettingsHooks(generated), hookadapt.CodexCodec{}, hookadapt.CompileOptions{})
+	if len(comp.Ported.Hooks) == 0 {
+		return nil, comp.Notes
 	}
-	slices.Sort(types)
-	for _, ts := range types {
-		ht := config.HookType(ts)
-		entries := generated[ht]
-		if !codexSupportedHooks[ht] {
-			notes = append(notes, ts+": codex has no matching hook event")
-			continue
-		}
-		for _, e := range entries {
-			for _, c := range e.Hooks {
-				if c.Type == "" || c.Type == "command" {
-					ported.AddHook(ht, e.Matcher, c.Command, c.Timeout)
-				} else {
-					notes = append(notes, fmt.Sprintf("%s (%s): codex only runs command hooks", ts, c.Type))
-				}
-			}
-		}
-	}
-	if len(ported.Hooks) == 0 {
-		return nil, notes
-	}
-	data, err := json.MarshalIndent(ported, "", "  ")
+	files := map[string][]byte{}
+	rawHooks, err := json.MarshalIndent(comp.Ported, "", "  ")
 	if err != nil {
-		return nil, append(notes, err.Error())
+		return nil, append(comp.Notes, err.Error())
 	}
-	return append(data, '\n'), notes
+	files["claude-hooks.json"] = append(rawHooks, '\n')
+
+	hooksFile := filepath.Join(finalDir, "claude-hooks.json")
+	adaptedDoc := hookadapt.CodexCodec{}.RenderHandlers(comp.Ported, hooksFile, agyAdapterBinary())
+	adaptedBytes, err := json.MarshalIndent(adaptedDoc, "", "  ")
+	if err != nil {
+		return nil, append(comp.Notes, err.Error())
+	}
+	files["hooks.json"] = append(adaptedBytes, '\n')
+	return files, comp.Notes
 }
 
 func codexSyncSkills(paths *config.Paths, p *Profile, skillsDir, hopDir string, result *CodexResult) error {
@@ -429,10 +412,10 @@ func codexSyncSkills(paths *config.Paths, p *Profile, skillsDir, hopDir string, 
 		}
 		want[name] = target
 	}
-	if err := pruneCodexSkillHopDir(hopDir, usedHops); err != nil {
+	if err := codexApplyDirLinks(paths, skillsDir, "skills", want, result); err != nil {
 		return err
 	}
-	return codexApplyDirLinks(paths, skillsDir, "skills", want, result)
+	return pruneCodexSkillHopDir(hopDir, usedHops)
 }
 
 func ensureCodexSkillHopLink(hopPath, realDir string) error {
@@ -444,6 +427,7 @@ func ensureCodexSkillHopLink(hopPath, realDir string) error {
 			if cur, rerr := os.Readlink(hopPath); rerr == nil && cur == realDir {
 				return nil
 			}
+			return atomicSymlink(realDir, hopPath)
 		}
 		if err := os.RemoveAll(hopPath); err != nil {
 			return err
@@ -451,7 +435,7 @@ func ensureCodexSkillHopLink(hopPath, realDir string) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return os.Symlink(realDir, hopPath)
+	return atomicSymlink(realDir, hopPath)
 }
 
 func pruneCodexSkillHopDir(hopDir string, keep map[string]bool) error {
@@ -477,7 +461,7 @@ func pruneCodexSkillHopDir(hopDir string, keep map[string]bool) error {
 }
 
 func codexSyncPrompts(paths *config.Paths, p *Profile, promptsDir string, result *CodexResult) error {
-	desired := harnessDesiredLinks(paths, p.Manifest, config.HubCommands)
+	desired := ompDesiredLinks(paths, p.Manifest)[config.HubCommands]
 	want := make(map[string]string, len(desired))
 	for _, name := range sortedKeys(desired) {
 		if strings.HasSuffix(name, ".md") && !strings.HasPrefix(name, ".") {

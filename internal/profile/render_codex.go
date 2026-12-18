@@ -1,6 +1,8 @@
 package profile
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/claude-code-profile/internal/tree"
 )
 
 var (
@@ -40,33 +43,58 @@ func RenderCodexSessionForAccount(paths *config.Paths, p *Profile, account, styl
 		key += "--acct-" + account
 		accountHome = CodexAccountHomeDir(paths, account)
 	}
-	return RenderCodexSessionWithAccountAt(paths, p, canonicalOverride, paths.RenderDir(harnessCodex, key), accountHome)
+	fpOverride := canonicalOverride
+	if accountHome != "" {
+		fpOverride += "|acct:" + accountHome
+	}
+	fp := computeRenderFingerprint(harnessCodex, paths, p, fpOverride)
+	baseDir := filepath.Dir(paths.RenderDir(harnessCodex, key))
+	snapName := key + "--" + fp[:12]
+	finalDir := filepath.Join(baseDir, snapName)
+	dir, _, err := tree.Materialize(baseDir, snapName, func(stageDir string) error {
+		_, err := renderCodexSessionWithAccountStage(paths, p, canonicalOverride, stageDir, finalDir, accountHome)
+		return err
+	})
+	return dir, err
+}
+
+func linkCodexAccountState(root, accountHome string) error {
+	if err := os.MkdirAll(accountHome, 0o700); err != nil {
+		return err
+	}
+	for _, sub := range codexAuthDirs {
+		if err := os.MkdirAll(filepath.Join(accountHome, sub), 0o700); err != nil {
+			return err
+		}
+	}
+	if err := ensureCodexAccountAuthLink(filepath.Join(accountHome, "auth.json"), filepath.Join(root, "auth.json")); err != nil {
+		return err
+	}
+	acctAllow := []string{"sessions", "log", "memories", "history.jsonl", "models_cache.json", "state_5.sqlite"}
+	return syncAllowlistLinks(accountHome, root, acctAllow)
 }
 
 func RenderCodexSessionWithAccountAt(paths *config.Paths, p *Profile, styleOverride, renderRoot, accountHome string) (string, error) {
+	return renderCodexSessionWithAccountStage(paths, p, styleOverride, renderRoot, renderRoot, accountHome)
+}
+
+func renderCodexSessionWithAccountStage(paths *config.Paths, p *Profile, styleOverride, renderRoot, finalRoot, accountHome string) (string, error) {
+	if finalRoot == "" {
+		finalRoot = renderRoot
+	} else if abs, err := filepath.Abs(finalRoot); err == nil {
+		finalRoot = abs
+	}
 	fpOverride := styleOverride
 	if accountHome != "" {
 		fpOverride += "|acct:" + accountHome
 	}
 	return renderWithCache(harnessCodex, paths, p, fpOverride, renderRoot, "", []string{".ccp-state.json", "config.toml"}, func(root string) error {
-		if _, err := codexSyncTo(paths, p, root, filepath.Join(root, ".ccp-state.json"), styleOverride, true); err != nil {
+		if _, err := codexSyncTo(paths, p, root, finalRoot, filepath.Join(root, ".ccp-state.json"), styleOverride, true); err != nil {
 			return err
 		}
 		globalDir := CodexHomeDir()
 		if accountHome != "" {
-			if err := os.MkdirAll(accountHome, 0o700); err != nil {
-				return err
-			}
-			for _, sub := range codexAuthDirs {
-				if err := os.MkdirAll(filepath.Join(accountHome, sub), 0o700); err != nil {
-					return err
-				}
-			}
-			if err := ensureCodexAccountAuthLink(filepath.Join(accountHome, "auth.json"), filepath.Join(root, "auth.json")); err != nil {
-				return err
-			}
-			acctAllow := []string{"sessions", "log", "memories", "history.jsonl", "models_cache.json", "state_5.sqlite"}
-			if err := syncAllowlistLinks(accountHome, root, acctAllow); err != nil {
+			if err := linkCodexAccountState(root, accountHome); err != nil {
 				return err
 			}
 			if globalDir != "" {
@@ -90,16 +118,85 @@ func ensureCodexAccountAuthLink(src, dst string) error {
 				return nil
 			}
 		}
-		if err := os.Remove(dst); err != nil {
-			return err
-		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	return os.Symlink(src, dst)
+	return atomicSymlink(src, dst)
+}
+
+// RemoveCodexAccountRenders removes render directories for account under lock,
+// matching strictly by CodexRenderDirAccount so "--acct-" substrings cannot collide.
+func RemoveCodexAccountRenders(paths *config.Paths, account string) error {
+	codexRenderBase := filepath.Join(paths.CcpDir, "state", "render", harnessCodex)
+	entries, err := os.ReadDir(codexRenderBase)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		acct, ok := CodexRenderDirAccount(e.Name())
+		if !ok || acct != account {
+			continue
+		}
+		rd := filepath.Join(codexRenderBase, e.Name())
+		if rmErr := os.RemoveAll(rd); rmErr != nil {
+			return rmErr
+		}
+		_ = os.Remove(rd + ".lock")
+	}
+	return nil
 }
 
 func CodexSessionLaunch(paths *config.Paths, p *Profile, account, styleOverride string, userArgs, baseEnv []string) (flags []string, env []string, usedRender string, err error) {
+	if p == nil {
+		if strings.TrimSpace(styleOverride) != "" {
+			return nil, nil, "", fmt.Errorf("--style requires a profile")
+		}
+		if account == "" {
+			return nil, nil, "", nil
+		}
+		if err := ValidateAccountName(account); err != nil {
+			return nil, nil, "", err
+		}
+		accountHome := CodexAccountHomeDir(paths, account)
+		globalDir := CodexHomeDir()
+		h := sha256.New()
+		fmt.Fprintf(h, "codex-none-v1|%s|%s\n", accountHome, globalDir)
+		if globalDir != "" {
+			hashStatInfo(h, "cdxcfg", filepath.Join(globalDir, "config.toml"), true)
+			for _, name := range append([]string{"AGENTS.md", "skills", "rules"}, codexSharedEntries...) {
+				hashStatInfo(h, "cdxa", filepath.Join(globalDir, name), false)
+			}
+		}
+		fp := hex.EncodeToString(h.Sum(nil))[:12]
+		baseDir := filepath.Dir(paths.RenderDir(harnessCodex, "_none"))
+		snapName := "_none--acct-" + account + "--" + fp
+		renderRoot, _, err := tree.Materialize(baseDir, snapName, func(stageDir string) error {
+			if err := linkCodexAccountState(stageDir, accountHome); err != nil {
+				return err
+			}
+			if globalDir != "" {
+				userEntries := append([]string{"AGENTS.md", "skills", "rules"}, codexSharedEntries...)
+				if err := syncAllowlistLinks(globalDir, stageDir, userEntries); err != nil {
+					return err
+				}
+			}
+			return writeCodexRenderConfig(stageDir, globalDir, nil, true)
+		})
+		if err != nil {
+			return nil, nil, "", err
+		}
+		env = []string{
+			"CODEX_HOME=" + renderRoot,
+			"CCP_RENDER=" + renderRoot,
+		}
+		return nil, env, renderRoot, nil
+	}
 	nestedRender := envValue(baseEnv, "CODEX_HOME") != "" || envValue(baseEnv, "CCP_RENDER") != ""
 	if account == "" &&
 		strings.TrimSpace(styleOverride) == "" &&
@@ -152,21 +249,23 @@ func writeCodexRenderConfig(renderRoot, globalDir string, p *Profile, forceFileA
 		}
 	}
 
-	if servers := mcpServersOf(filepath.Join(p.Path, MCPFile)); len(servers) > 0 {
-		mcpMap, _ := cfg["mcp_servers"].(map[string]any)
-		if mcpMap == nil {
-			mcpMap = map[string]any{}
-		}
-		for _, name := range sortedKeys(servers) {
-			if _, taken := mcpMap[name]; taken {
-				continue
+	if p != nil {
+		if servers := mcpServersOf(filepath.Join(p.Path, MCPFile)); len(servers) > 0 {
+			mcpMap, _ := cfg["mcp_servers"].(map[string]any)
+			if mcpMap == nil {
+				mcpMap = map[string]any{}
 			}
-			if converted, ok := codexConvertMCPServer(servers[name]); ok {
-				mcpMap[name] = converted
+			for _, name := range sortedKeys(servers) {
+				if _, taken := mcpMap[name]; taken {
+					continue
+				}
+				if converted, ok := codexConvertMCPServer(servers[name]); ok {
+					mcpMap[name] = converted
+				}
 			}
-		}
-		if len(mcpMap) > 0 {
-			cfg["mcp_servers"] = mcpMap
+			if len(mcpMap) > 0 {
+				cfg["mcp_servers"] = mcpMap
+			}
 		}
 	}
 

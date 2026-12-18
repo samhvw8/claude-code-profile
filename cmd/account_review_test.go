@@ -18,7 +18,7 @@ import (
 // agy detection must not turn it into a bare agy on the shared login.
 func TestPrepareRunCmd_AutoHarnessOrProfileStaysClaude(t *testing.T) {
 	paths := accountCmdEnv(t, "work")
-	if _, err := profile.CreateAgyAccount(paths, "agy1", "work"); err != nil {
+	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 		t.Fatal(err)
 	}
 	orig := readAccountUsage
@@ -53,23 +53,6 @@ func TestPrepareRunCmd_AutoHarnessOrProfileStaysClaude(t *testing.T) {
 	}
 }
 
-func TestAgyAccountBusy_DataDirForms(t *testing.T) {
-	const name = "antigravity-cli-ccp-a1"
-	dataDir := filepath.Join(t.TempDir(), ".gemini", name)
-	for _, v := range []string{name, name + "/", "./" + name, "x/../" + name, "~/.gemini/" + name, "Antigravity-CLI-ccp-a1", dataDir} {
-		procs := []migration.AgyProcess{{PID: 1, AppDataDir: v, ArgsKnown: true}}
-		if !agyAccountBusy(procs, nil, name, dataDir) {
-			t.Errorf("--app_data_dir=%q: not busy, want busy", v)
-		}
-	}
-	for _, v := range []string{"antigravity-cli-ccp-a2", "antigravity-cli", "antigravity-cli-ccp-a11"} {
-		procs := []migration.AgyProcess{{PID: 1, AppDataDir: v, ArgsKnown: true}}
-		if agyAccountBusy(procs, nil, name, dataDir) {
-			t.Errorf("--app_data_dir=%q: busy, want not busy", v)
-		}
-	}
-}
-
 // A data dir that cannot be removed must leave the account folder, so the
 // user can run the command again.
 func TestAccountRemove_AgyDataDirFailureKeepsAccount(t *testing.T) {
@@ -78,7 +61,7 @@ func TestAccountRemove_AgyDataDirFailureKeepsAccount(t *testing.T) {
 	}
 	paths := accountCmdEnv(t, "work")
 	accountDir, dataDir, _ := setupAgyAccount(t, paths, "a1", "work", "", true)
-	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, true)
 	parent := filepath.Dir(dataDir)
 	if err := os.Chmod(parent, 0500); err != nil {
 		t.Fatal(err)
@@ -98,7 +81,7 @@ func TestAccountRemove_AgyDataDirFailureKeepsAccount(t *testing.T) {
 // relative CCP_DIR must not make remove look up another Keychain service.
 func TestAccountRemove_RelativeCcpDirFindsLogin(t *testing.T) {
 	paths := accountCmdEnv(t, "work")
-	if _, _, err := profile.LinkAccount(paths, "c1", "work", false); err != nil {
+	if _, _, err := profile.LinkAccount(paths, "c1", "work"); err != nil {
 		t.Fatal(err)
 	}
 	t.Chdir(filepath.Dir(paths.CcpDir))
@@ -110,7 +93,7 @@ func TestAccountRemove_RelativeCcpDirFindsLogin(t *testing.T) {
 	key := migration.LoginKey("darwin", abs)
 	store := &fakeCredStore{}
 	_ = store.Set(key, "sam", []byte("secret"))
-	installAccountRemoveSeams(t, "darwin", store, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", store, nil, true)
 
 	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "c1", "--all", "--force") }); err != nil {
 		t.Fatal(err)
@@ -130,7 +113,7 @@ func TestAccountRemove_CredsOnlyDarwinRemovesCredentialsFile(t *testing.T) {
 	if err := os.WriteFile(credFile, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	installAccountRemoveSeams(t, "darwin", store, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", store, nil, true)
 
 	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "c1", "--force") }); err != nil {
 		t.Fatal(err)
@@ -151,7 +134,7 @@ func TestAccountRemove_AgyWithoutBindingRemovesDataDir(t *testing.T) {
 	if err := os.Remove(filepath.Join(accountDir, profile.AccountFile)); err != nil {
 		t.Fatal(err)
 	}
-	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, true)
 
 	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "a1", "--all", "--force") }); err != nil {
 		t.Fatal(err)
@@ -173,7 +156,7 @@ func TestAccountRemove_SymlinkedAccountFolderRefused(t *testing.T) {
 	if err := os.Symlink(target, paths.AccountDir("s1")); err != nil {
 		t.Fatal(err)
 	}
-	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, true)
 
 	_, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "s1", "--all", "--force") })
 	if err == nil || !strings.Contains(err.Error(), "symlink") {
@@ -193,7 +176,7 @@ func TestAccountRemove_CredsOnlyDropsSavedUsage(t *testing.T) {
 	if err := os.WriteFile(usage, []byte("{}"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, true)
 
 	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "a1", "--force") }); err != nil {
 		t.Fatal(err)
@@ -245,7 +228,7 @@ func TestAgyAccount_RunAndRemoveTakeTheAccountLock(t *testing.T) {
 	}
 
 	locked = nil
-	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, &fakeLister{}, &fakeAgyLister{}, true)
+	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, true)
 	if _, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "a1", "--all", "--force") }); err != nil {
 		t.Fatal(err)
 	}

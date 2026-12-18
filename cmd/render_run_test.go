@@ -188,11 +188,18 @@ func TestRunStyleAndMultiHarnessIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantAgyRender := paths.RenderDir(profile.HarnessAgy, "work--style-concise")
-	if !slices.Contains(c.Args, "--gemini_dir="+wantAgyRender) {
-		t.Errorf("expected --gemini_dir=%s, got %v", wantAgyRender, c.Args)
+	wantAgyPrefix := paths.RenderDir(profile.HarnessAgy, "work--style-concise") + "--"
+	gotAgyRender := ""
+	for _, a := range c.Args {
+		if strings.HasPrefix(a, "--gemini_dir="+wantAgyPrefix) {
+			gotAgyRender = strings.TrimPrefix(a, "--gemini_dir=")
+			break
+		}
 	}
-	if data, err := os.ReadFile(filepath.Join(wantAgyRender, "config", "GEMINI.md")); err != nil || !strings.Contains(string(data), "Be concise.") {
+	if gotAgyRender == "" {
+		t.Errorf("expected --gemini_dir=%s..., got %v", wantAgyPrefix, c.Args)
+	}
+	if data, err := os.ReadFile(filepath.Join(gotAgyRender, "config", "GEMINI.md")); err != nil || !strings.Contains(string(data), "Be concise.") {
 		t.Errorf("rendered GEMINI.md = %q, %v", data, err)
 	}
 
@@ -230,9 +237,16 @@ func TestRunStyleAndMultiHarnessIsolation(t *testing.T) {
 			t.Errorf("expected CLAUDE_CONFIG_DIR unset for isolated omp, got %q", kv)
 		}
 	}
-	ompRender := paths.RenderDir("omp", "other--style-ste-lite")
-	if !slices.Contains(c.Env, "PI_CONFIG_FILES="+filepath.Join(ompRender, "overlay.yml")) {
-		t.Errorf("omp env missing PI_CONFIG_FILES: %v", c.Env)
+	ompPrefix := paths.RenderDir("omp", "other--style-ste-lite") + "--"
+	ompRender := ""
+	for _, kv := range c.Env {
+		if strings.HasPrefix(kv, "PI_CONFIG_FILES="+ompPrefix) && strings.HasSuffix(kv, string(filepath.Separator)+"overlay.yml") {
+			ompRender = filepath.Dir(strings.TrimPrefix(kv, "PI_CONFIG_FILES="))
+			break
+		}
+	}
+	if ompRender == "" {
+		t.Errorf("omp env missing PI_CONFIG_FILES (%s*): %v", ompPrefix, c.Env)
 	}
 	if !slices.Contains(c.Args, "--append-system-prompt="+filepath.Join(ompRender, "APPEND_SYSTEM.md")) {
 		t.Errorf("omp args missing --append-system-prompt: %v", c.Args)
@@ -250,9 +264,11 @@ func TestRunStyleAndMultiHarnessIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPiArgs := []string{"pi", "--agent-dir", paths.RenderDir("pi", "other--style-none"), "--session-dir", filepath.Join(profile.PiAgentDir(), "sessions")}
-	if !slices.Equal(c.Args, wantPiArgs) {
-		t.Errorf("pi args = %v, want %v", c.Args, wantPiArgs)
+	piPrefix := paths.RenderDir("pi", "other--style-none") + "--"
+	if len(c.Args) != 5 || c.Args[0] != "pi" || c.Args[1] != "--agent-dir" ||
+		!strings.HasPrefix(c.Args[2], piPrefix) || c.Args[3] != "--session-dir" ||
+		c.Args[4] != filepath.Join(profile.PiAgentDir(), "sessions") {
+		t.Errorf("pi args = %v, want pi --agent-dir %s... --session-dir %s", c.Args, piPrefix, filepath.Join(profile.PiAgentDir(), "sessions"))
 	}
 
 	// Claude --style inserts --settings before user args / "--" and preserves built-in Explanatory.
@@ -307,8 +323,16 @@ func TestRunStyleAndMultiHarnessIsolation(t *testing.T) {
 				t.Errorf("%s leaked Claude --settings: %v", h, c.Args)
 			}
 		}
-		if !slices.Contains(c.Env, "CCP_RENDER="+paths.RenderDir(h, "other--style-concise")) {
-			t.Errorf("%s missing CCP_RENDER in --or-profile: %v", h, c.Env)
+		renderPrefix := "CCP_RENDER=" + paths.RenderDir(h, "other--style-concise") + "--"
+		hasRender := false
+		for _, kv := range c.Env {
+			if strings.HasPrefix(kv, renderPrefix) {
+				hasRender = true
+				break
+			}
+		}
+		if !hasRender {
+			t.Errorf("%s missing %s... in --or-profile: %v", h, renderPrefix, c.Env)
 		}
 	}
 	ra, _ = parseRunArgs([]string{"other", "--account", "auto", "--or-profile", "--style", "concise", "--", "npm", "test"})

@@ -74,23 +74,6 @@ func completeLinkArgs(cmd *cobra.Command, args []string, toComplete string) ([]s
 	}
 }
 
-func completeProjectAddArgs(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
-	return completeHubTypes(projectItemTypes)
-}
-
-func completeProjectRemoveArgs(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
-	dirFlag, _ := cmd.Flags().GetString("dir")
-	claudeDir, err := findProjectClaudeDir(dirFlag)
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-	h, err := hub.NewScanner().ScanSource(claudeDir)
-	if err != nil {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-	return collectHubRefs(h, projectItemTypes), cobra.ShellCompDirectiveNoFileComp
-}
-
 func completeOmpArgs(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 	return completeHubTypes(profile.OmpLinkTypes)
 }

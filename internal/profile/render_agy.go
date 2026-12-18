@@ -12,10 +12,19 @@ import (
 var agyAllowlistEntries = []string{"mcp_config.json", "hooks.json", "hooks"}
 
 func RenderAgySession(paths *config.Paths, p *Profile, styleOverride string) (string, error) {
-	return renderSession(HarnessAgy, paths, p, styleOverride, RenderAgySessionAt)
+	return renderSessionStage(HarnessAgy, paths, p, styleOverride, renderAgySessionStage)
 }
 
 func RenderAgySessionAt(paths *config.Paths, p *Profile, styleOverride, renderRoot string) (string, error) {
+	return renderAgySessionStage(paths, p, styleOverride, renderRoot, renderRoot)
+}
+
+func renderAgySessionStage(paths *config.Paths, p *Profile, styleOverride, renderRoot, finalRoot string) (string, error) {
+	if finalRoot == "" {
+		finalRoot = renderRoot
+	} else if abs, err := filepath.Abs(finalRoot); err == nil {
+		finalRoot = abs
+	}
 	return renderWithCache(HarnessAgy, paths, p, styleOverride, renderRoot, filepath.Join("config", "AGENTS.md"), []string{".ccp-state.json", "config"}, func(root string) error {
 		configDir := filepath.Join(root, "config")
 		pluginsDir := filepath.Join(configDir, "plugins")
@@ -30,7 +39,7 @@ func RenderAgySessionAt(paths *config.Paths, p *Profile, styleOverride, renderRo
 				return err
 			}
 		}
-		_, err := agySyncTo(paths, p, configDir, filepath.Join(root, ".ccp-state.json"), styleOverride, true)
+		_, err := agySyncTo(paths, p, configDir, filepath.Join(finalRoot, "config"), filepath.Join(root, ".ccp-state.json"), styleOverride, true)
 		return err
 	})
 }
@@ -78,6 +87,21 @@ func AgySessionLaunch(paths *config.Paths, p *Profile, account, styleOverride, s
 		if hasCLIFlag(userArgs, "settings") {
 			return nil, nil, "", fmt.Errorf("do not pass --settings with --account; ccp passes the main agy settings for account %q (put the keys in ~/.gemini/antigravity-cli/settings.json)", account)
 		}
+	}
+
+	if p == nil {
+		if strings.TrimSpace(styleOverride) != "" {
+			return nil, nil, "", fmt.Errorf("--style requires a profile")
+		}
+		if account == "" {
+			return nil, nil, "", nil
+		}
+		flagArg, launchEnv := AgyLaunch(account)
+		flags = []string{flagArg}
+		if settingsPath != "" {
+			flags = append(flags, "--settings="+settingsPath)
+		}
+		return flags, launchEnv, "", nil
 	}
 
 	if strings.TrimSpace(styleOverride) == "" && AgySyncedProfile(paths) == p.Name &&

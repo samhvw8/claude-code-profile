@@ -26,11 +26,15 @@ var opencodeValueFlags = map[string]bool{
 }
 
 func RenderOpencodeSession(paths *config.Paths, p *Profile, styleOverride string) (string, error) {
-	return renderSession(harnessOpencode, paths, p, styleOverride, RenderOpencodeSessionAt)
+	return renderSessionStage(harnessOpencode, paths, p, styleOverride, renderOpencodeSessionStage)
 }
 
 func RenderOpencodeSessionAt(paths *config.Paths, p *Profile, styleOverride, renderRoot string) (string, error) {
-	return renderWithCache(harnessOpencode, paths, p, styleOverride, renderRoot, "AGENTS.md", []string{".ccp-state.json", "opencode.json"}, func(root string) error {
+	return renderOpencodeSessionStage(paths, p, styleOverride, renderRoot, renderRoot)
+}
+
+func renderOpencodeSessionStage(paths *config.Paths, p *Profile, styleOverride, stageRoot, finalRoot string) (string, error) {
+	return renderWithCache(harnessOpencode, paths, p, styleOverride, stageRoot, "AGENTS.md", []string{".ccp-state.json", "opencode.json"}, func(root string) error {
 		desired := opencodeDesiredCopies(p, nil)
 		hasRules := false
 		for _, rule := range profileRules(paths, p) {
@@ -62,7 +66,7 @@ func RenderOpencodeSessionAt(paths *config.Paths, p *Profile, styleOverride, ren
 				return err
 			}
 		}
-		return writeOpencodeRenderConfig(root, OpencodeConfigDir(), hasRules, fileStatExists(stylePath))
+		return writeOpencodeRenderConfig(root, finalRoot, OpencodeConfigDir(), hasRules, fileStatExists(stylePath))
 	})
 }
 
@@ -109,7 +113,7 @@ func OpencodeSessionLaunch(paths *config.Paths, p *Profile, styleOverride string
 	return flags, env, renderRoot, nil
 }
 
-func writeOpencodeRenderConfig(renderRoot, globalDir string, hasRules, hasStyle bool) error {
+func writeOpencodeRenderConfig(stageRoot, finalRoot, globalDir string, hasRules, hasStyle bool) error {
 	cfg, err := loadOpencodeUserConfig(globalDir)
 	if err != nil {
 		return err
@@ -117,16 +121,16 @@ func writeOpencodeRenderConfig(renderRoot, globalDir string, hasRules, hasStyle 
 	var instructions []string
 	if raw, ok := cfg["instructions"].([]any); ok {
 		for _, v := range raw {
-			if s, ok := v.(string); ok && !isOpencodeManagedInstruction(s, renderRoot) {
+			if s, ok := v.(string); ok && !isOpencodeManagedInstruction(s, finalRoot) {
 				instructions = append(instructions, s)
 			}
 		}
 	}
 	if hasRules {
-		instructions = append(instructions, filepath.Join(renderRoot, "rules", "*.md"))
+		instructions = append(instructions, filepath.Join(finalRoot, "rules", "*.md"))
 	}
 	if hasStyle {
-		instructions = append(instructions, filepath.Join(renderRoot, opencodeStyleFile))
+		instructions = append(instructions, filepath.Join(finalRoot, opencodeStyleFile))
 	}
 	cfg["instructions"] = append(instructions, "CLAUDE.md")
 
@@ -152,7 +156,7 @@ func writeOpencodeRenderConfig(renderRoot, globalDir string, hasRules, hasStyle 
 	if err != nil {
 		return err
 	}
-	return writeRenderFileIfChanged(filepath.Join(renderRoot, "opencode.json"), data, 0o600)
+	return writeRenderFileIfChanged(filepath.Join(stageRoot, "opencode.json"), data, 0o600)
 }
 
 func isOpencodeManagedInstruction(s, renderRoot string) bool {

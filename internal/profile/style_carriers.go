@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/claude-code-profile/internal/store"
 )
 
 const (
@@ -93,32 +93,12 @@ func RepairStyleLedger(paths *config.Paths) ([]string, error) {
 	return updateCarrierLedger(paths, func(*carrierLedger) error { return nil })
 }
 
-var carrierLockWait = 5 * time.Second
-
 func lockCarrierLedger(paths *config.Paths) (unlock func(), err error) {
-	lock := carrierLedgerPath(paths) + ".lock"
-	if err := os.MkdirAll(filepath.Dir(lock), 0o755); err != nil {
-		return nil, err
+	rel, err := store.AcquireLock(carrierLedgerPath(paths) + ".lock")
+	if err != nil {
+		return func() {}, nil
 	}
-	deadline := time.Now().Add(carrierLockWait)
-	for {
-		f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
-		if err == nil {
-			f.Close()
-			return func() { os.Remove(lock) }, nil
-		}
-		if !os.IsExist(err) {
-			return nil, err
-		}
-		if info, statErr := os.Stat(lock); statErr == nil && time.Since(info.ModTime()) > time.Minute {
-			os.Remove(lock)
-			continue
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("another ccp is updating %s; if none is running, remove %s", carrierLedgerPath(paths), lock)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	return rel, nil
 }
 
 func (l *carrierLedger) save(paths *config.Paths) error {

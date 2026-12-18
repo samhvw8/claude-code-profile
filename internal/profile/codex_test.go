@@ -64,7 +64,7 @@ func TestCodexSync_FollowAndRemove(t *testing.T) {
 	mustWrite(t, filepath.Join(paths.HubItemPath(config.HubSkills, "broken"), "README.md"), "# no SKILL.md\n")
 	mustWrite(t, filepath.Join(paths.HubItemPath(config.HubCommands, "ship.md")), "---\ndescription: ship\n---\nShip it\n")
 	mustWrite(t, filepath.Join(paths.HubItemPath(config.HubAgents, "helper.md")), "---\ndescription: Helps\neffort: medium\n---\nHelp body\n")
-	mustWrite(t, filepath.Join(paths.HubItemPath(config.HubHooks, "guard"), "hooks.json"), `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo ok"}]}],"TeammateIdle":[{"hooks":[{"type":"command","command":"echo x"}]}]}}`)
+	mustWrite(t, filepath.Join(paths.HubItemPath(config.HubHooks, "guard"), "hooks.json"), `{"hooks":{"PreToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"echo ok"}]}],"TeammateIdle":[{"hooks":[{"type":"command","command":"echo x"}]}]}}`)
 	mustWrite(t, filepath.Join(paths.ProfileDir("p"), "mcp.json"), `{"mcpServers":{"srv":{"command":"/bin/srv"}}}`)
 
 	for _, item := range []struct {
@@ -112,22 +112,56 @@ func TestCodexSync_FollowAndRemove(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "agents", "helper.toml")); err != nil {
 		t.Errorf("agent toml missing: %v", err)
 	}
+	// hooks.json uses ccp hook-adapt codex and translates Edit -> apply_patch;
+	// original Claude hooks stay in claude-hooks.json (0600).
 	hooksBytes, err := os.ReadFile(filepath.Join(dir, "hooks.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var hooksDoc config.HooksJSON
-	if err := json.Unmarshal(hooksBytes, &hooksDoc); err != nil {
+	var adaptedDoc struct {
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(hooksBytes, &adaptedDoc); err != nil {
 		t.Fatal(err)
 	}
-	if len(hooksDoc.Hooks[config.HookPreToolUse]) != 1 || len(hooksDoc.Hooks[config.HookType("TeammateIdle")]) != 0 {
-		t.Errorf("hooks = %+v", hooksDoc.Hooks)
+	pre := adaptedDoc.Hooks["PreToolUse"]
+	if len(pre) != 1 || pre[0].Matcher != "apply_patch" || len(pre[0].Hooks) != 1 || !strings.Contains(pre[0].Hooks[0].Command, "hook-adapt codex PreToolUse") || !strings.Contains(pre[0].Hooks[0].Command, filepath.Join(dir, "claude-hooks.json")) {
+		t.Errorf("adapted hooks.json = %s", hooksBytes)
+	}
+	if len(adaptedDoc.Hooks["TeammateIdle"]) != 0 {
+		t.Errorf("unexpected TeammateIdle ported: %s", hooksBytes)
+	}
+	rawHooksBytes, err := os.ReadFile(filepath.Join(dir, "claude-hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rawHooksDoc config.HooksJSON
+	if err := json.Unmarshal(rawHooksBytes, &rawHooksDoc); err != nil || len(rawHooksDoc.Hooks[config.HookPreToolUse]) != 1 {
+		t.Fatalf("claude-hooks.json = %q (%v)", rawHooksBytes, err)
 	}
 	if !slices.ContainsFunc(res.Hooks, func(s string) bool { return strings.Contains(s, "TeammateIdle") }) {
 		t.Errorf("expected TeammateIdle unsupported note in %v", res.Hooks)
 	}
 	if !slices.ContainsFunc(res.MCP, func(s string) bool { return strings.HasPrefix(s, "srv:") }) {
 		t.Errorf("expected MCP note in %v", res.MCP)
+	}
+
+	// Immutable session render embeds permanent snapshot path in hooks.json (never a .tmp stage path).
+	renderDir, err := RenderCodexSession(paths, p, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	renderHooks, err := os.ReadFile(filepath.Join(renderDir, "hooks.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(renderHooks), ".tmp") || !strings.Contains(string(renderHooks), filepath.Join(renderDir, "claude-hooks.json")) {
+		t.Errorf("render hooks.json must point to final snapshot path, got %s", renderHooks)
 	}
 
 	// Idempotent second sync.
@@ -147,7 +181,7 @@ func TestCodexSync_FollowAndRemove(t *testing.T) {
 	if CodexOptedIn(paths) {
 		t.Error("still opted in after CodexRemove")
 	}
-	for _, gone := range []string{"AGENTS.md", "agents/helper.toml", "hooks.json", "skills/good", "prompts/ship.md"} {
+	for _, gone := range []string{"AGENTS.md", "agents/helper.toml", "hooks.json", "claude-hooks.json", "skills/good", "prompts/ship.md"} {
 		if _, err := os.Lstat(filepath.Join(dir, gone)); !os.IsNotExist(err) {
 			t.Errorf("%s not removed (err=%v, rm=%+v)", gone, err, rm)
 		}
@@ -277,5 +311,52 @@ func TestCodexSync_SymlinkedSkillMDUsesHopLink(t *testing.T) {
 	}
 	if _, err := os.Stat(codexSkillHopDir(paths)); !os.IsNotExist(err) {
 		t.Errorf("CodexRemove did not remove codex-skills dir (err=%v)", err)
+	}
+}
+
+func TestCodexSyncSkills_AtomicHopAndPruneAfterLink(t *testing.T) {
+	paths, mgr, codexHome := setupCodexTest(t)
+	skillDir := filepath.Join(paths.HubDir, "skills", "s1")
+	if err := os.MkdirAll(skillDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: s1\n---\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Create("work", NewManifest("work", "")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := mgr.Get("work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Manifest.Hub.Skills = []string{"s1"}
+	if err := p.Manifest.Save(ManifestPath(p.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(p.Path, "skills"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(skillDir, filepath.Join(p.Path, "skills", "s1")); err != nil {
+		t.Fatal(err)
+	}
+	// Pre-populate stale hop and existing skill symlink that changes target cleanly via atomicSymlink.
+	hopDir := codexSkillHopDir(paths)
+	if err := os.MkdirAll(hopDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	staleHop := filepath.Join(hopDir, "stale")
+	if err := os.Symlink(skillDir, staleHop); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CodexSync(paths, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(staleHop); !os.IsNotExist(err) {
+		t.Errorf("stale hop not pruned after sync: %v", err)
+	}
+	linkedSkill := filepath.Join(codexHome, "skills", "s1")
+	if _, err := os.Stat(linkedSkill); err != nil {
+		t.Errorf("codex synced skill %q broken: %v", linkedSkill, err)
 	}
 }

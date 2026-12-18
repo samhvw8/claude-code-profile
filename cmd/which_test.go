@@ -102,7 +102,7 @@ func TestWhich_AllAndSingleHarnessStates(t *testing.T) {
 	}
 
 	// Bind codex account cx1 to growtrics for account_rule column verification.
-	if _, err := profile.CreateCodexAccount(paths, "cx1", "growtrics"); err != nil {
+	if _, err := profile.CreateCodexAccount(paths, "cx1"); err != nil {
 		t.Fatal(err)
 	}
 	mGrow, err := profile.LoadManifest(profile.ManifestPath(paths.ProfileDir("growtrics")))
@@ -201,4 +201,33 @@ func TestWhich_AllAndSingleHarnessStates(t *testing.T) {
 		t.Errorf("bypass codex entry = %+v", bypassEntry)
 	}
 	_ = config.ResolvePaths
+}
+
+func TestWhich_BypassClearsRuleAndMissingEnvSourceAndTrimmedEnv(t *testing.T) {
+	paths := accountCmdEnv(t, "work")
+	cfg := config.DefaultCcpConfig()
+	cfg.SetGlobalAccountRule(profile.HarnessCodex, "cx1")
+	if err := cfg.Save(paths.CcpDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := profile.CreateCodexAccount(paths, "cx1"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CCP_BYPASS", "1")
+	t.Setenv("CCP_CODEX_PROFILE", "work")
+	bypassEntry := resolveHarnessWhich(paths, profile.HarnessCodex, "work")
+	if bypassEntry.AccountRule != "" {
+		t.Errorf("bypass entry still has AccountRule=%q", bypassEntry.AccountRule)
+	}
+	t.Setenv("CCP_BYPASS", "")
+	t.Setenv("CCP_AGY_PROFILE", "ghost")
+	missingEntry := resolveHarnessWhich(paths, profile.HarnessAgy, "work")
+	if !strings.Contains(missingEntry.Source, "not found") || missingEntry.ProfilePath != "" {
+		t.Errorf("missing profile entry = %+v, want (not found) source and empty path", missingEntry)
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "  "+paths.ProfileDir("work")+"  ")
+	out, err := runWhichCmd(t)
+	if err != nil || !strings.Contains(out, "work") {
+		t.Fatalf("trimmed CLAUDE_CONFIG_DIR output = %q, err=%v", out, err)
+	}
 }

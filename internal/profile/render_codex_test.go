@@ -73,14 +73,15 @@ func TestCodexSessionLaunch_IsolationMCPAndAccounts(t *testing.T) {
 	}
 
 	// Account run always isolates into acct-specific render dir with file auth store and dangling auth.json symlink.
-	if _, err := CreateCodexAccount(paths, "c1", "p"); err != nil {
+	if _, err := CreateCodexAccount(paths, "c1"); err != nil {
 		t.Fatal(err)
 	}
 	_, acctEnv, acctRender, err := CodexSessionLaunch(paths, p, "c1", "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acctRender == "" || !strings.HasSuffix(acctRender, "--acct-c1") || envValue(acctEnv, "CODEX_HOME") != acctRender {
+	acct, ok := CodexRenderDirAccount(filepath.Base(acctRender))
+	if acctRender == "" || !ok || acct != "c1" || envValue(acctEnv, "CODEX_HOME") != acctRender {
 		t.Fatalf("account render = %q env=%v", acctRender, acctEnv)
 	}
 	target, err := os.Readlink(filepath.Join(acctRender, "auth.json"))
@@ -90,5 +91,18 @@ func TestCodexSessionLaunch_IsolationMCPAndAccounts(t *testing.T) {
 	acctCfgBytes, _ := os.ReadFile(filepath.Join(acctRender, "config.toml"))
 	if !strings.Contains(string(acctCfgBytes), `cli_auth_credentials_store = 'file'`) && !strings.Contains(string(acctCfgBytes), `cli_auth_credentials_store = "file"`) {
 		t.Errorf("expected file credential store in account config.toml:\n%s", acctCfgBytes)
+	}
+	otherDir := filepath.Join(paths.CcpDir, "state", "render", HarnessCodex, "work--acct-c2")
+	if err := os.MkdirAll(otherDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveCodexAccountRenders(paths, "c1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(acctRender); !os.IsNotExist(err) {
+		t.Errorf("c1 render dir still exists: %v", err)
+	}
+	if _, err := os.Stat(otherDir); err != nil {
+		t.Errorf("c2 render dir removed unexpectedly: %v", err)
 	}
 }

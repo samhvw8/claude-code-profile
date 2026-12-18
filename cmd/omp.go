@@ -9,8 +9,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/picker"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
 
@@ -144,7 +142,7 @@ func runOmpLink(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return runInteractiveOmpLink(paths)
+		return fmt.Errorf("specify at least one item to link (e.g. ccp omp link skills/<name>)")
 	}
 	result, err := profile.OmpLink(paths, args)
 	if err != nil {
@@ -155,114 +153,6 @@ func runOmpLink(_ *cobra.Command, args []string) error {
 		fmt.Printf("Already linked %s\n", item)
 	}
 	return nil
-}
-
-func runInteractiveOmpLink(paths *config.Paths) error {
-	h, err := hub.NewScanner().Scan(paths.HubDir)
-	if err != nil {
-		return fmt.Errorf("failed to scan hub: %w", err)
-	}
-	linked, err := profile.OmpList(paths)
-	if err != nil {
-		return err
-	}
-	linkedRefs := make(map[string]bool, len(linked))
-	for _, ref := range linked {
-		linkedRefs[ref] = true
-	}
-	offered := make(map[config.HubItemType][]string)
-	for _, itemType := range profile.OmpLinkTypes {
-		for _, item := range h.GetItems(itemType) {
-			if !linkedRefs[string(itemType)+"/"+item.Name] {
-				offered[itemType] = append(offered[itemType], item.Name)
-			}
-		}
-	}
-	refs, hasTabs, err := ompPickOffered(offered, fmt.Sprintf("Link hub items to omp (%s)\n\n", profile.OmpAgentDir()))
-	if err != nil {
-		return err
-	}
-	if !hasTabs {
-		fmt.Println("Every hub skill and command is already linked to omp")
-		return nil
-	}
-	if len(refs) == 0 {
-		if refs != nil {
-			fmt.Println("No items selected")
-		}
-		return nil
-	}
-	result, err := profile.OmpLink(paths, refs)
-	if err != nil {
-		return err
-	}
-	reportOmpResult(result)
-	return nil
-}
-
-func runInteractiveOmpUnlink(paths *config.Paths) error {
-	linked, err := profile.OmpList(paths)
-	if err != nil {
-		return err
-	}
-	if len(linked) == 0 {
-		fmt.Println("No hub items linked to omp")
-		return nil
-	}
-	offered := make(map[config.HubItemType][]string)
-	for _, ref := range linked {
-		if itemType, name, ok := strings.Cut(ref, "/"); ok {
-			offered[config.HubItemType(itemType)] = append(offered[config.HubItemType(itemType)], name)
-		}
-	}
-	refs, _, err := ompPickOffered(offered, fmt.Sprintf("Unlink hub items from omp (%s)\n\n", profile.OmpAgentDir()))
-	if err != nil || refs == nil {
-		return err
-	}
-	if len(refs) == 0 {
-		fmt.Println("No items selected")
-		return nil
-	}
-	unlinked, err := profile.OmpUnlink(paths, refs)
-	if err != nil {
-		return err
-	}
-	for _, item := range unlinked {
-		fmt.Printf("Unlinked %s\n", item)
-	}
-	return nil
-}
-
-func ompPickOffered(offered map[config.HubItemType][]string, header string) ([]string, bool, error) {
-	var tabs []picker.Tab
-	for _, itemType := range profile.OmpLinkTypes {
-		var items []picker.Item
-		for _, name := range offered[itemType] {
-			items = append(items, picker.Item{ID: name, Label: name})
-		}
-		if len(items) > 0 {
-			tabs = append(tabs, picker.Tab{Name: string(itemType), Items: items})
-		}
-	}
-	if len(tabs) == 0 {
-		return nil, false, nil
-	}
-	fmt.Print(header)
-	selections, err := picker.RunTabbed(tabs)
-	if err != nil {
-		return nil, true, fmt.Errorf("picker error: %w", err)
-	}
-	if selections == nil {
-		fmt.Println("Cancelled")
-		return nil, true, nil
-	}
-	refs := []string{}
-	for _, itemType := range profile.OmpLinkTypes {
-		for _, name := range selections[string(itemType)] {
-			refs = append(refs, string(itemType)+"/"+name)
-		}
-	}
-	return refs, true, nil
 }
 
 func runOmpUnlink(cmd *cobra.Command, args []string) error {
@@ -289,7 +179,7 @@ func runOmpUnlink(cmd *cobra.Command, args []string) error {
 	}
 
 	if len(args) == 0 {
-		return runInteractiveOmpUnlink(paths)
+		return fmt.Errorf("specify items to unlink or pass --all")
 	}
 
 	unlinked, err := profile.OmpUnlink(paths, args)

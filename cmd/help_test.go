@@ -70,7 +70,7 @@ func TestRootHelpNamesHiddenHarnesses(t *testing.T) {
 	if !ok {
 		t.Fatalf("no harness footer:\n%s", got)
 	}
-	for _, name := range []string{"agy", "harness", "omp", "opencode", "pi"} {
+	for _, name := range []string{"agy", "codex", "omp", "opencode", "pi"} {
 		if !strings.Contains(footer, "  "+name+" ") {
 			t.Errorf("footer misses %s:\n%s", name, footer)
 		}

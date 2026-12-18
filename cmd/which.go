@@ -11,6 +11,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/claude-code-profile/internal/harness"
+	"github.com/samhvw8/claude-code-profile/internal/plan"
 	"github.com/samhvw8/claude-code-profile/internal/profile"
 )
 
@@ -33,7 +35,7 @@ or the ~/.claude symlink.
 With --all (-a), shows the effective profile, source, account rule, and
 shim status for every harness in the current directory.
 With --harness <h> (-H), inspects a single harness (claude, agy, codex,
-opencode, omp, pi, or an opted-in custom harness).
+opencode, omp, pi).
 
 Examples:
   ccp which                   # Active Claude Code profile
@@ -54,13 +56,14 @@ func init() {
 }
 
 type harnessWhichEntry struct {
-	Harness     string `json:"harness"`
-	Profile     string `json:"profile"`
-	Source      string `json:"source"`
-	AccountRule string `json:"account_rule,omitempty"`
-	ShimStatus  string `json:"shim_status"`
-	ShimPath    string `json:"shim_path,omitempty"`
-	ProfilePath string `json:"profile_path,omitempty"`
+	Harness          string `json:"harness"`
+	Profile          string `json:"profile"`
+	Source           string `json:"source"`
+	AccountRule      string `json:"account_rule,omitempty"`
+	AccountRuleScope string `json:"account_rule_scope,omitempty"`
+	ShimStatus       string `json:"shim_status"`
+	ShimPath         string `json:"shim_path,omitempty"`
+	ProfilePath      string `json:"profile_path,omitempty"`
 }
 
 func runWhich(_ *cobra.Command, _ []string) error {
@@ -89,7 +92,7 @@ func runWhich(_ *cobra.Command, _ []string) error {
 		return runWhichAll(paths)
 	}
 
-	if envDir := os.Getenv("CLAUDE_CONFIG_DIR"); envDir != "" {
+	if envDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); envDir != "" {
 		if whichPathFlag {
 			fmt.Println(envDir)
 			return nil
@@ -150,8 +153,11 @@ func runWhichAll(paths *config.Paths) error {
 	var shadowedOverrides []harnessWhichEntry
 	for _, e := range entries {
 		acct := e.AccountRule
-		if acct == "" {
+		switch {
+		case acct == "":
 			acct = "-"
+		case e.AccountRuleScope == "global":
+			acct += " (global)"
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.Harness, e.Profile, e.Source, acct, formatShimCell(e))
 		if e.Harness != profile.HarnessClaude && e.ShimStatus == "shadowed" && isActiveOverrideSource(e.Source) {
@@ -172,16 +178,11 @@ func runWhichAll(paths *config.Paths) error {
 }
 
 func runWhichHarness(paths *config.Paths, rawHarness string) error {
-	h, customPlugin, err := normalizeWhichHarness(paths, rawHarness)
+	h, err := harness.Normalize(rawHarness)
 	if err != nil {
 		return err
 	}
-	var entry harnessWhichEntry
-	if customPlugin != nil {
-		entry = customPluginWhichEntry(paths, *customPlugin)
-	} else {
-		entry = resolveHarnessWhich(paths, h, globalProfileName(paths))
-	}
+	entry := resolveHarnessWhich(paths, h.ID, globalProfileName(paths))
 
 	if whichJSONFlag {
 		return encodeJSONStdout(entry)
@@ -196,7 +197,11 @@ func runWhichHarness(paths *config.Paths, rawHarness string) error {
 
 	line := fmt.Sprintf("%s (%s)", entry.Profile, entry.Source)
 	if entry.AccountRule != "" {
-		line += fmt.Sprintf(" [account rule: %s]", entry.AccountRule)
+		if entry.AccountRuleScope == "global" {
+			line += fmt.Sprintf(" [account rule: %s (global)]", entry.AccountRule)
+		} else {
+			line += fmt.Sprintf(" [account rule: %s]", entry.AccountRule)
+		}
 	}
 	if entry.Harness != profile.HarnessClaude && entry.ShimStatus == "shadowed" && isActiveOverrideSource(entry.Source) {
 		line += fmt.Sprintf(" [shim shadowed by %s]", shortenHomePath(entry.ShimPath))
@@ -205,70 +210,20 @@ func runWhichHarness(paths *config.Paths, rawHarness string) error {
 	return nil
 }
 
-func normalizeWhichHarness(paths *config.Paths, raw string) (string, *profile.HarnessPlugin, error) {
-	if norm, err := profile.NormalizeUseHarness(raw); err == nil {
-		return norm, nil, nil
-	}
-	want := strings.ToLower(strings.TrimSpace(raw))
-	if plugins, err := profile.DiscoverHarnesses(paths); err == nil {
-		for i := range plugins {
-			if plugins[i].Err == nil && plugins[i].ID == want {
-				return plugins[i].ID, &plugins[i], nil
-			}
-		}
-	}
-	_, origErr := profile.NormalizeUseHarness(raw)
-	return "", nil, origErr
-}
-
 func globalProfileName(paths *config.Paths) string {
-	if paths == nil || !paths.IsInitialized() {
-		return ""
-	}
-	globalPaths := *paths
-	globalPaths.ClaudeDir = paths.GlobalClaudeDir
-	if active, err := profile.NewManager(&globalPaths).GetActive(); err == nil && active != nil {
-		return active.Name
+	if h, ok := harness.Lookup(profile.HarnessClaude); ok && h.SyncedProfile != nil {
+		return h.SyncedProfile(paths)
 	}
 	return ""
 }
 
 func resolveAllHarnessWhich(paths *config.Paths) []harnessWhichEntry {
 	globalActive := globalProfileName(paths)
-	entries := make([]harnessWhichEntry, 0, len(globalShimmedHarnesses)+2)
+	entries := make([]harnessWhichEntry, 0, len(globalShimmedHarnesses))
 	for _, h := range globalShimmedHarnesses {
 		entries = append(entries, resolveHarnessWhich(paths, h, globalActive))
 	}
-	if plugins, err := profile.DiscoverHarnesses(paths); err == nil {
-		for _, pl := range plugins {
-			if pl.ID == "pi" || pl.Err != nil || !pl.OptedIn {
-				continue
-			}
-			entries = append(entries, customPluginWhichEntry(paths, pl))
-		}
-	}
 	return entries
-}
-
-func customPluginWhichEntry(paths *config.Paths, pl profile.HarnessPlugin) harnessWhichEntry {
-	prof := profile.HarnessSyncedProfile(paths, pl.ID)
-	src := "not synced"
-	var profPath string
-	if prof != "" {
-		src = "global (" + shortenHomePath(pl.Root) + ")"
-		if candidate := paths.ProfileDir(prof); pathExists(candidate) {
-			profPath = candidate
-		}
-	} else {
-		prof = "-"
-	}
-	return harnessWhichEntry{
-		Harness:     pl.ID,
-		Profile:     prof,
-		Source:      src,
-		ShimStatus:  "global-only",
-		ProfilePath: profPath,
-	}
 }
 
 func resolveHarnessWhich(paths *config.Paths, h, globalActive string) harnessWhichEntry {
@@ -308,30 +263,56 @@ func resolveHarnessWhich(paths *config.Paths, h, globalActive string) harnessWhi
 			entry.Source = "none (not using ccp)"
 		}
 	} else {
-		if !bypass {
-			if prof, src := resolveEffectiveHarnessProfile(paths, h); prof != "" {
-				entry.Profile = prof
-				entry.Source = src
-				if candidate := paths.ProfileDir(prof); pathExists(candidate) {
-					entry.ProfilePath = candidate
-				}
+		synced, globalDir := globalSyncedHarnessInfo(paths, h)
+		envVar := profile.HarnessProfileEnvVar(h)
+		resolved := plan.Resolve(plan.Input{
+			Harness:          h,
+			Bypass:           bypass,
+			EnvVarName:       envVar,
+			EnvVarProfile:    strings.TrimSpace(os.Getenv(envVar)),
+			WorkspaceProfile: workspaceProfileFromEnv(paths),
+			GlobalProfile:    synced,
+		})
+		switch resolved.ProfileSource {
+		case "":
+		case "global":
+			entry.Profile = resolved.Profile
+			entry.Source = "global (" + globalDir + ")"
+			if candidate := paths.ProfileDir(resolved.Profile); pathExists(candidate) {
+				entry.ProfilePath = candidate
+			}
+		default:
+			entry.Profile = resolved.Profile
+			entry.Source = resolved.ProfileSource
+			if candidate := paths.ProfileDir(resolved.Profile); pathExists(candidate) {
+				entry.ProfilePath = candidate
+			} else {
+				entry.Source = resolved.ProfileSource + " (not found)"
 			}
 		}
-		if entry.Profile == "-" {
-			synced, globalDir := globalSyncedHarnessInfo(paths, h)
-			if synced != "" {
-				entry.Profile = synced
-				entry.Source = "global (" + globalDir + ")"
-				if candidate := paths.ProfileDir(synced); pathExists(candidate) {
-					entry.ProfilePath = candidate
-				}
+		if entry.Profile == "-" && synced != "" {
+			entry.Profile = synced
+			entry.Source = "global (" + globalDir + ")"
+			if candidate := paths.ProfileDir(synced); pathExists(candidate) {
+				entry.ProfilePath = candidate
 			}
 		}
 	}
 
-	if entry.Profile != "" && entry.Profile != "-" && entry.Profile != "unknown" && paths != nil {
-		if m, err := profile.LoadManifest(profile.ManifestPath(paths.ProfileDir(entry.Profile))); err == nil {
-			entry.AccountRule = m.AccountForHarness(h)
+	if paths != nil && !bypass {
+		var m *profile.Manifest
+		if entry.ProfilePath != "" && entry.Profile != "" && entry.Profile != "-" && entry.Profile != "unknown" {
+			if loaded, err := profile.LoadManifest(profile.ManifestPath(paths.ProfileDir(entry.Profile))); err == nil {
+				m = loaded
+			}
+		}
+		if rule, isGlobal := effectiveAccountRuleFromManifest(paths, m, h); rule != "" {
+			entry.AccountRule = rule
+			if isGlobal {
+				entry.AccountRuleScope = "global"
+			} else {
+				entry.AccountRuleScope = "profile"
+			}
 		}
 	}
 	return entry
@@ -341,20 +322,11 @@ func globalSyncedHarnessInfo(paths *config.Paths, h string) (synced, dirLabel st
 	if paths == nil {
 		return "", ""
 	}
-	switch h {
-	case profile.HarnessAgy:
-		return profile.AgySyncedProfile(paths), shortenHomePath(profile.AgyConfigDir())
-	case profile.HarnessCodex:
-		return profile.CodexSyncedProfile(paths), shortenHomePath(profile.CodexHomeDir())
-	case "opencode":
-		return profile.OpencodeSyncedProfile(paths), shortenHomePath(profile.OpencodeConfigDir())
-	case "omp":
-		return profile.OmpSyncedProfile(paths), shortenHomePath(profile.OmpAgentDir())
-	case "pi":
-		return profile.HarnessSyncedProfile(paths, "pi"), shortenHomePath(profile.PiAgentDir())
-	default:
+	drv, ok := harness.Lookup(h)
+	if !ok || drv.SyncedProfile == nil || drv.GlobalDir == nil {
 		return "", ""
 	}
+	return drv.SyncedProfile(paths), shortenHomePath(drv.GlobalDir(paths))
 }
 
 func detectShimStatus(paths *config.Paths, h string, bypass bool) (status, foundPath string) {
@@ -370,9 +342,6 @@ func detectShimStatus(paths *config.Paths, h string, bypass bool) (status, found
 		if profile.SameDir(found, globalShimPathFor(paths, h)) || (profile.SameDir(dir, globalBinDir(paths)) && filepath.Base(found) == h) {
 			return "global", found
 		}
-		if profile.SameDir(dir, paths.HarnessBinDir()) {
-			return "harness", found
-		}
 	}
 	cleanDir := filepath.Clean(dir)
 	if strings.HasSuffix(cleanDir, string(os.PathSeparator)+".ccp"+string(os.PathSeparator)+"bin") {
@@ -383,7 +352,7 @@ func detectShimStatus(paths *config.Paths, h string, bypass bool) (status, found
 
 func formatShimCell(e harnessWhichEntry) string {
 	switch e.ShimStatus {
-	case "global", "harness", "project", "shadowed":
+	case "global", "project", "shadowed":
 		if e.ShimPath != "" {
 			return fmt.Sprintf("%s (%s)", e.ShimStatus, shortenHomePath(e.ShimPath))
 		}

@@ -45,7 +45,6 @@ func followHarnessesExcept(paths *config.Paths, profileName string, skip []strin
 	if !slices.Contains(skip, "codex") {
 		followCodex(paths, profileName)
 	}
-	followCustomHarnessesExcept(paths, profileName, skip)
 
 	active := harnessProfile(paths, profileName)
 	if active == nil {
@@ -76,7 +75,7 @@ func followHarnessesExcept(paths *config.Paths, profileName string, skip []strin
 // succeed: a renamed or rewritten style would otherwise keep loading its old
 // text in the other harnesses until some unrelated command removed it.
 func init() {
-	for _, cmd := range []*cobra.Command{hubRenameCmd, hubRemoveCmd, hubUpdateCmd, installCmd, sourceInstallCmd, sourceUpdateCmd} {
+	for _, cmd := range []*cobra.Command{hubRemoveCmd, hubUpdateCmd, installCmd, sourceInstallCmd, sourceUpdateCmd} {
 		cmd.PostRun = followActive
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
@@ -18,11 +17,6 @@ const (
 	agyPluginDir       = "plugins/ccp"
 	agyPluginHooksFile = "claude-hooks.json"
 )
-
-var agyPortableHooks = map[config.HookType]bool{
-	config.HookSessionStart: true, config.HookUserPromptSubmit: true,
-	config.HookPreToolUse: true, config.HookPostToolUse: true, config.HookStop: true,
-}
 
 var agyAdapterBinary = func() string {
 	exe, err := os.Executable()
@@ -39,7 +33,10 @@ var agyAdapterBinary = func() string {
 	return exe
 }
 
-func agyPluginFiles(paths *config.Paths, p *Profile, dir string, state *copyState, result *AgyResult) map[string][]byte {
+func agyPluginFiles(paths *config.Paths, p *Profile, dir, finalDir string, state *copyState, result *AgyResult) map[string][]byte {
+	if finalDir == "" {
+		finalDir = dir
+	}
 	files := map[string][]byte{}
 	put := func(pluginDir, name string, v any) bool {
 		data, err := json.MarshalIndent(v, "", "  ")
@@ -56,7 +53,10 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir string, state *copyStat
 		if put(agyPluginDir, agyPluginHooksFile, hooks) {
 			hasCcpFiles = true
 		}
-		hooksDoc["ccp"] = agyHookHandlers(hooks, filepath.Join(dir, agyPluginDir, agyPluginHooksFile))
+		hooksPath := filepath.Join(finalDir, agyPluginDir, agyPluginHooksFile)
+		if rendered := hookadapt.AgyCodec{}.RenderHandlers(hooks, hooksPath, agyAdapterBinary()); rendered["ccp"] != nil {
+			hooksDoc["ccp"] = rendered["ccp"]
+		}
 	}
 	if !p.Manifest.AgyCustomAgentsEnabled() {
 		hooksDoc["ccp-no-custom-agents"] = map[string]any{
@@ -66,7 +66,7 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir string, state *copyStat
 					"hooks": []any{
 						map[string]any{
 							"type":    "command",
-							"command": shellQuote(agyAdapterBinary()) + " hook-adapt agy block-custom-agents",
+							"command": hookadapt.ShellQuote(agyAdapterBinary()) + " hook-adapt agy block-custom-agents",
 							"timeout": 5,
 						},
 					},
@@ -291,7 +291,7 @@ func buildAgyOutputStyleSkill(profileName string, styles []OutputStyle) ([]byte,
 	for i, s := range styles {
 		names[i] = s.Name
 	}
-	q := shellQuote(profileName)
+	q := hookadapt.ShellQuote(profileName)
 	body := fmt.Sprintf("\nList or switch the active output style for profile %q (linked styles: %s).\n\n`$ARGUMENTS` below is the text the user wrote after `/ccp:output-style`.\n\n1. If `$ARGUMENTS` is empty, run `ccp profile style --profile %s` and show the available styles and which one is active.\n2. Otherwise run `ccp profile style --profile %s $ARGUMENTS` to update the profile's default style across Claude Code, agy (`GEMINI.md`), omp, opencode and pi (applied on the next session).\n3. For a single-session override without changing the profile default, tell the user to run `ccp run %s --style <name> -- agy`.\n",
 		profileName, strings.Join(names, ", "), q, q, q)
 	return joinFrontmatter(struct {
@@ -379,44 +379,26 @@ func mcpServersOf(path string) map[string]any {
 }
 
 func agyPortedHooks(paths *config.Paths, p *Profile, dir string, result *AgyResult) *config.HooksJSON {
-	ported := config.NewHooksJSON()
 	generated, err := GenerateSettingsHooks(paths, p.Path, p.Manifest)
 	if err != nil {
 		result.Hooks = append(result.Hooks, err.Error())
-		return ported
+		return config.NewHooksJSON()
 	}
 	own, _ := os.ReadFile(filepath.Join(dir, "hooks.json"))
-	types := make([]string, 0, len(generated))
-	for t := range generated {
-		types = append(types, string(t))
-	}
-	sort.Strings(types)
-	for _, t := range types {
-		hookType := config.HookType(t)
-		entries := generated[hookType]
-		if !agyPortableHooks[hookType] {
-			result.Hooks = append(result.Hooks, fmt.Sprintf("%d on %s: agy has no such event", len(entries), t))
-			continue
-		}
-		for _, entry := range entries {
-			for _, c := range entry.Hooks {
-				switch script := hookScriptName(c.Command); {
-				case c.Type != "" && c.Type != "command":
-					result.Hooks = append(result.Hooks, fmt.Sprintf("a %s hook of type %s: only command hooks run in agy", t, c.Type))
-				case script != "" && strings.Contains(string(own), script):
-					result.Hooks = append(result.Hooks, fmt.Sprintf("%s on %s: your own hooks.json already runs it", script, t))
-				default:
-					ported.AddHook(hookType, entry.Matcher, c.Command, c.Timeout)
-				}
+	comp := hookadapt.Compile(hookadapt.FromSettingsHooks(generated), hookadapt.AgyCodec{}, hookadapt.CompileOptions{
+		SkipRule: func(r hookadapt.Rule) string {
+			if script := hookScriptName(r.Handler.Command); script != "" && strings.Contains(string(own), script) {
+				return fmt.Sprintf("%s on %s: your own hooks.json already runs it", script, r.Event)
 			}
-		}
-	}
-	return ported
+			return ""
+		},
+	})
+	result.Hooks = append(result.Hooks, comp.Notes...)
+	return comp.Ported
 }
 
 var (
 	hookScriptPattern   = regexp.MustCompile(`[^\s"'/]+\.[A-Za-z0-9]+`)
-	plainShellWord      = regexp.MustCompile(`^[A-Za-z0-9_./-]+$`)
 	relativeLinkPattern = regexp.MustCompile(`\]\((\.\.?/[^)\s]+)\)`)
 )
 
@@ -431,56 +413,6 @@ func hookScriptName(command string) string {
 		}
 	}
 	return ""
-}
-
-func agyHookHandlers(hooks *config.HooksJSON, hooksFile string) map[string]any {
-	limit := func(types ...config.HookType) int {
-		longest := 5
-		for _, t := range types {
-			for _, e := range hooks.Hooks[t] {
-				for _, c := range e.Hooks {
-					longest = max(longest, c.Timeout)
-				}
-			}
-		}
-		return longest + 5
-	}
-	handler := func(event string, types ...config.HookType) map[string]any {
-		return map[string]any{
-			"type":    "command",
-			"command": shellQuote(agyAdapterBinary()) + " hook-adapt agy " + event + " " + shellQuote(hooksFile),
-			"timeout": limit(types...),
-		}
-	}
-	has := func(t config.HookType) bool { return len(hooks.Hooks[t]) > 0 }
-	def := map[string]any{}
-	if has(config.HookSessionStart) {
-		def["SessionStart"] = []any{handler("SessionStart", config.HookSessionStart)}
-	}
-	if has(config.HookUserPromptSubmit) || has(config.HookPreToolUse) || has(config.HookPostToolUse) {
-		def["PreInvocation"] = []any{handler("PreInvocation", config.HookUserPromptSubmit)}
-	}
-	for _, t := range []config.HookType{config.HookPreToolUse, config.HookPostToolUse} {
-		if !has(t) {
-			continue
-		}
-		var matchers []string
-		for _, e := range hooks.Hooks[t] {
-			matchers = append(matchers, e.Matcher)
-		}
-		def[string(t)] = []any{map[string]any{"matcher": hookadapt.AgyMatcher(matchers), "hooks": []any{handler(string(t), t)}}}
-	}
-	if has(config.HookStop) {
-		def["Stop"] = []any{handler("Stop", config.HookStop)}
-	}
-	return def
-}
-
-func shellQuote(s string) string {
-	if plainShellWord.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func convertAgyCommand(stem, pluginName string, data []byte, commandsDir string) ([]byte, error) {

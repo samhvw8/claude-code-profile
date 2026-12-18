@@ -116,15 +116,6 @@ func runInit(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("migration failed: %w", err)
 	}
 
-	// Create store structure
-	storePluginsDir := paths.StorePluginsDir()
-	if err := os.MkdirAll(storePluginsDir, 0755); err != nil {
-		fmt.Printf("Warning: could not create store structure: %v\n", err)
-	}
-
-	fmt.Println()
-	fmt.Println("Migration complete!")
-
 	// Initialize config file
 	if err := initConfigFile(paths); err != nil {
 		fmt.Printf("Warning: could not create config file: %v\n", err)
@@ -148,7 +139,7 @@ func runInit(cmd *cobra.Command, args []string) error {
 	fmt.Printf("  2. List profiles: ccp profile list\n")
 	fmt.Printf("  3. Create new profile: ccp profile create <name>\n")
 	fmt.Println()
-	fmt.Println("To use a profile per-project, add to your .envrc or .mise.toml:")
+	fmt.Println("To use a profile per-project, add to your .mise.toml:")
 	fmt.Printf("  export CLAUDE_CONFIG_DIR=\"%s/profiles/<name>\"\n", paths.CcpDir)
 
 	return nil

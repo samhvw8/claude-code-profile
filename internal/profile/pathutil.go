@@ -6,10 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
-	"sync"
+
+	"github.com/samhvw8/claude-code-profile/internal/store"
+	"github.com/samhvw8/claude-code-profile/internal/tree"
 )
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -134,43 +135,26 @@ func parentDirProblem(root, rel string) string {
 }
 
 func writeFileAtomic(path, content string) error {
-	return writeFileAtomicMode(path, []byte(content), 0o644)
+	return store.WriteAtomic(path, []byte(content), 0o644)
 }
 
 func writeFileAtomicMode(path string, data []byte, mode os.FileMode) error {
-	return writeFileAtomicModeSync(path, data, mode, true)
+	return store.WriteAtomic(path, data, mode)
 }
 
 // writeFileAtomicModeSync replaces a file atomically with optional fsync.
 // Ephemeral render directories pass sync=false to avoid APFS fsync latency.
 func writeFileAtomicModeSync(path string, data []byte, mode os.FileMode, sync bool) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".ccp-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
 	if sync {
-		if err := tmp.Sync(); err != nil {
-			tmp.Close()
-			return err
-		}
+		return store.WriteAtomic(path, data, mode)
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return store.WriteAtomicNoSync(path, data, mode)
+}
+
+// atomicSymlink replaces dst with a symlink pointing to target without a
+// missing-link window if dst already exists as a symlink.
+func atomicSymlink(target, dst string) error {
+	return store.AtomicSymlink(target, dst)
 }
 
 type hashedFile struct {
@@ -204,28 +188,5 @@ func removeHashedFiles(files []hashedFile) (removed, kept []string) {
 }
 
 func runIndexedWorkers(n, maxWorkers int, fn func(int)) {
-	if n <= 0 {
-		return
-	}
-	if n == 1 {
-		fn(0)
-		return
-	}
-	workers := min(max(runtime.GOMAXPROCS(0), 2), maxWorkers, n)
-	jobs := make(chan int, n)
-	for i := 0; i < n; i++ {
-		jobs <- i
-	}
-	close(jobs)
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for w := 0; w < workers; w++ {
-		go func() {
-			defer wg.Done()
-			for idx := range jobs {
-				fn(idx)
-			}
-		}()
-	}
-	wg.Wait()
+	tree.RunWorkers(n, maxWorkers, fn)
 }
