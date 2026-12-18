@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/samhvw8/claude-code-profile/internal/hookadapt"
 )
 
 func adaptHooksFile(t *testing.T, dir string, hooks map[string]any) string {
@@ -204,5 +207,104 @@ func TestBlockAgyCustomAgents(t *testing.T) {
 				t.Errorf("reason = %q, want substring %q", got["reason"], tc.wantReason)
 			}
 		})
+	}
+}
+
+func runAdaptFor(t *testing.T, harness, event, hooksFile, stateDir, payload string) (map[string]any, string) {
+	t.Helper()
+	codec, ok := hookadapt.CodecFor(harness)
+	if !ok {
+		t.Fatalf("CodecFor(%q) failed", harness)
+	}
+	var out, errOut bytes.Buffer
+	if err := adaptHook(codec, event, hooksFile, stateDir, strings.NewReader(payload), &out, &errOut); err != nil {
+		t.Fatalf("adaptHook(%s, %s): %v", harness, event, err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(out.Bytes(), &m); err != nil {
+		t.Fatalf("stdout is not JSON: %q", out.String())
+	}
+	return m, errOut.String()
+}
+
+func TestAdaptCodexHook_ApplyPatchAndSafety(t *testing.T) {
+	dir := t.TempDir()
+	seen := filepath.Join(dir, "seen.json")
+	envSeen := filepath.Join(dir, "harness.env")
+	hooks := adaptHooksFile(t, dir, map[string]any{
+		"PreToolUse": []any{
+			entry("Write|Edit", "cat > "+seen+"; printf '%s|%s' \"$CCP_HARNESS\" \"$CLAUDE_PROJECT_DIR\" > "+envSeen+"; echo 'blocked patch' >&2; exit 2"),
+			entry("Bash", "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"ask\"}}'"),
+		},
+		"Stop": []any{
+			entry("", "echo '{\"decision\":\"block\",\"reason\":\"more work\"}'"),
+			entry("", "echo '{\"continue\":false,\"stopReason\":\"halted\"}'"),
+		},
+	})
+	work := t.TempDir()
+	state := filepath.Join(dir, "state")
+
+	// 1. apply_patch with Add File matches Write|Edit, sees file_path, CCP_HARNESS=codex, and exit 2 -> permissionDecision deny.
+	out, _ := runAdaptFor(t, "codex", "PreToolUse", hooks, state, `{"session_id":"s1","cwd":"`+work+`","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Add File: app/main.go\n+ok\n*** End Patch"}}`)
+	hso, _ := out["hookSpecificOutput"].(map[string]any)
+	if hso["permissionDecision"] != "deny" || hso["permissionDecisionReason"] != "blocked patch" {
+		t.Fatalf("apply_patch deny out = %v", out)
+	}
+	var gotInput map[string]any
+	rawSeen, _ := os.ReadFile(seen)
+	if err := json.Unmarshal(rawSeen, &gotInput); err != nil {
+		t.Fatalf("hook stdin invalid JSON: %q", rawSeen)
+	}
+	if gotInput["tool_name"] != "Write" || gotInput["codex_tool_name"] != "apply_patch" || gotInput["harness"] != "codex" {
+		t.Errorf("hook received wrong payload: %v", gotInput)
+	}
+	if gotInput["tool_input"].(map[string]any)["file_path"] != "app/main.go" {
+		t.Errorf("missing extracted file_path: %v", gotInput["tool_input"])
+	}
+	if envData, _ := os.ReadFile(envSeen); string(envData) != "codex|"+work {
+		t.Errorf("env = %q, want %q", envData, "codex|"+work)
+	}
+
+	// 2. Bash returning permissionDecision=ask must be safely omitted (never emit "ask" to Codex).
+	outBash, _ := runAdaptFor(t, "codex", "PreToolUse", hooks, state, `{"session_id":"s1","cwd":"`+work+`","tool_name":"Bash","tool_input":{"command":"ls"}}`)
+	if _, hasHSO := outBash["hookSpecificOutput"]; hasHSO {
+		t.Errorf("Codex PreToolUse must not forward permissionDecision=ask: %v", outBash)
+	}
+
+	// 3. Stop: continue=false must win over decision=block.
+	outStop, _ := runAdaptFor(t, "codex", "Stop", hooks, state, `{"session_id":"s1","cwd":"`+work+`","stop_hook_active":false}`)
+	if outStop["continue"] != false || outStop["stopReason"] != "halted" {
+		t.Errorf("Stop out = %v", outStop)
+	}
+	if _, hasDec := outStop["decision"]; hasDec {
+		t.Errorf("Stop emitted decision alongside continue=false: %v", outStop)
+	}
+}
+
+func TestAdaptCodexHook_RealBinaryCLI(t *testing.T) {
+	tmp := t.TempDir()
+	bin := filepath.Join(tmp, "ccp")
+	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/ccp").CombinedOutput(); err != nil {
+		t.Fatalf("go build ccp: %v\n%s", err, out)
+	}
+	hooks := adaptHooksFile(t, tmp, map[string]any{
+		"PreToolUse": []any{
+			entry("Edit", "cat >/dev/null; echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"cli blocked\"}}'"),
+		},
+	})
+	cmd := exec.Command(bin, "hook-adapt", "codex", "PreToolUse", hooks)
+	cmd.Env = append(os.Environ(), "HOME="+tmp, "CCP_DIR="+filepath.Join(tmp, "ccp"))
+	cmd.Stdin = strings.NewReader(`{"session_id":"cli-1","cwd":"` + tmp + `","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: foo.go\n*** End Patch"}}`)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("ccp hook-adapt codex failed: %v\n%s", err, out)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("invalid CLI JSON stdout %q: %v", out, err)
+	}
+	hso := doc["hookSpecificOutput"].(map[string]any)
+	if hso["permissionDecision"] != "deny" || hso["permissionDecisionReason"] != "cli blocked" {
+		t.Fatalf("unexpected CLI output: %v", doc)
 	}
 }

@@ -1,18 +1,14 @@
 package hookadapt
 
 import (
-	"encoding/json"
-	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
 )
 
-type Result struct {
-	ExitCode int
-	Stdout   string
-	Stderr   string
+func init() {
+	registerCodec(AgyCodec{})
 }
 
 var agyTools = map[string]struct {
@@ -48,53 +44,195 @@ var claudeToAgyTools = func() map[string][]string {
 	return out
 }()
 
+// AgyEvents lists the hook event names supported by agy.
 var AgyEvents = []string{"SessionStart", "PreInvocation", "PreToolUse", "PostToolUse", "Stop"}
 
-func AgyInput(agyEvent string, payload map[string]any) (event config.HookType, input map[string]any, subject string) {
+var agyCapabilities = Capabilities{
+	Harness: "agy",
+	NativeEvents: map[config.HookType]string{
+		config.HookSessionStart:     "SessionStart",
+		config.HookUserPromptSubmit: "PreInvocation",
+		config.HookPreToolUse:       "PreToolUse",
+		config.HookPostToolUse:      "PostToolUse",
+		config.HookStop:             "Stop",
+	},
+	HandlerTypes: map[string]bool{
+		"command": true,
+	},
+	Matchers: map[config.HookType]bool{
+		config.HookPreToolUse:  true,
+		config.HookPostToolUse: true,
+	},
+}
+
+// AgyCodec adapts between agy plugin hook payloads and the canonical Hook IR.
+type AgyCodec struct{}
+
+func (AgyCodec) Harness() string            { return "agy" }
+func (AgyCodec) Capabilities() Capabilities { return agyCapabilities }
+
+func (AgyCodec) Decode(agyEvent string, payload map[string]any) Event {
 	cwd := str(payload["cwd"])
 	if cwd == "" {
 		if ws, ok := payload["workspacePaths"].([]any); ok && len(ws) > 0 {
 			cwd = str(ws[0])
 		}
 	}
-	input = map[string]any{
-		"session_id":          str(payload["conversationId"]),
+	sessionID := str(payload["conversationId"])
+	input := map[string]any{
+		"session_id":          sessionID,
 		"transcript_path":     "",
 		"agy_transcript_path": str(payload["transcriptPath"]),
 		"cwd":                 cwd,
 		"harness":             "agy",
 		"model":               str(payload["modelName"]),
 	}
+	ev := Event{
+		NativeEvent: agyEvent,
+		Harness:     "agy",
+		SessionID:   sessionID,
+		Cwd:         cwd,
+		DrainStash:  agyEvent == "PreInvocation",
+	}
 	switch agyEvent {
 	case "SessionStart":
-		event, subject = config.HookSessionStart, "startup"
-		input["source"] = subject
+		ev.CanonicalEvent = config.HookSessionStart
+		ev.Subject = "startup"
+		input["source"] = ev.Subject
 	case "PreInvocation":
 		if n, ok := payload["invocationNum"].(float64); !ok || n != 0 {
-			return "", nil, ""
+			return ev
 		}
-		event = config.HookUserPromptSubmit
+		ev.CanonicalEvent = config.HookUserPromptSubmit
 		input["prompt"] = str(payload["lastUserInput"])
 	case "PreToolUse", "PostToolUse":
-		event = config.HookType(agyEvent)
+		ev.CanonicalEvent = config.HookType(agyEvent)
 		call, _ := payload["toolCall"].(map[string]any)
 		args, _ := call["args"].(map[string]any)
-		name, toolInput := agyToolCall(str(call["name"]), args)
-		subject = name
+		nativeTool := str(call["name"])
+		name, toolInput := agyToolCall(nativeTool, args)
+		ev.Subject = name
+		ev.NativeToolName = nativeTool
 		input["tool_name"], input["tool_input"], input["tool_use_id"] = name, toolInput, str(call["id"])
 		if agyEvent == "PostToolUse" {
 			input["tool_response"] = map[string]any{"error": str(payload["error"])}
 		}
 	case "Stop":
-		event = config.HookStop
+		ev.CanonicalEvent = config.HookStop
 		n, _ := payload["executionNum"].(float64)
 		cont, _ := payload["continuationActive"].(bool)
 		input["stop_hook_active"] = cont || n > 0
 	default:
-		return "", nil, ""
+		return ev
 	}
-	input["hook_event_name"] = string(event)
-	return event, input, subject
+	input["hook_event_name"] = string(ev.CanonicalEvent)
+	ev.ClaudeInput = input
+	return ev
+}
+
+func (AgyCodec) Encode(ev Event, v Verdict, pendingStash string) (out map[string]any, nextStash string) {
+	out = map[string]any{}
+	inject := func(key, inner, text string) {
+		if text != "" {
+			steps, _ := out["injectSteps"].([]any)
+			out["injectSteps"] = append(steps, map[string]any{key: map[string]any{inner: text}})
+		}
+	}
+	context := v.Context
+	if v.SystemMessage != "" && context != "" {
+		context = context + "\n\n" + v.SystemMessage
+	} else if v.SystemMessage != "" {
+		context = v.SystemMessage
+	}
+	switch ev.NativeEvent {
+	case "SessionStart":
+		inject("systemMessage", "systemMessage", context)
+	case "PreInvocation":
+		inject("systemMessage", "systemMessage", pendingStash)
+		inject("systemMessage", "systemMessage", context)
+		if v.Block {
+			reason := v.Reason
+			if reason == "" {
+				reason = "A hook blocked this prompt."
+			}
+			inject("errorMessage", "userMessage", reason)
+			out["terminationBehavior"] = "terminate"
+		}
+	case "PreToolUse":
+		out["decision"] = map[string]string{"": "allow", "allow": "allow", "ask": "ask", "deny": "deny"}[v.Permission]
+		if v.Reason != "" {
+			out["reason"] = v.Reason
+		}
+		if len(v.UpdatedInput) > 0 && v.Permission != "deny" {
+			overwrite := map[string]any{}
+			for k, val := range v.UpdatedInput {
+				overwrite[mapClaudeArgToAgy(ev.NativeToolName, k)] = val
+			}
+			out["overwrite"] = overwrite
+		}
+		nextStash = context
+	case "PostToolUse":
+		var parts []string
+		if v.Context != "" {
+			parts = append(parts, v.Context)
+		}
+		if v.SystemMessage != "" {
+			parts = append(parts, v.SystemMessage)
+		}
+		if len(v.BlockReasons) > 0 {
+			parts = append(parts, v.BlockReasons...)
+		} else if v.Block && v.Reason != "" {
+			parts = append(parts, v.Reason)
+		}
+		nextStash = strings.Join(parts, "\n\n")
+	case "Stop":
+		out["decision"] = "allow"
+		if v.Block && !v.StopContinue {
+			out["decision"] = "continue"
+			if v.Reason != "" {
+				out["reason"] = v.Reason
+			}
+		}
+	}
+	return out, nextStash
+}
+
+func (AgyCodec) RenderHandlers(ported *config.HooksJSON, hooksFile, adapterCmd string) map[string]any {
+	handler := func(event string, types ...config.HookType) map[string]any {
+		return map[string]any{
+			"type":    "command",
+			"command": ShellQuote(adapterCmd) + " hook-adapt agy " + event + " " + ShellQuote(hooksFile),
+			"timeout": MaxHookTimeout(ported, types...),
+		}
+	}
+	has := func(t config.HookType) bool { return ported != nil && len(ported.Hooks[t]) > 0 }
+	def := map[string]any{}
+	if has(config.HookSessionStart) {
+		def["SessionStart"] = []any{handler("SessionStart", config.HookSessionStart)}
+	}
+	if has(config.HookUserPromptSubmit) || has(config.HookPreToolUse) || has(config.HookPostToolUse) {
+		def["PreInvocation"] = []any{handler("PreInvocation", config.HookUserPromptSubmit)}
+	}
+	for _, t := range []config.HookType{config.HookPreToolUse, config.HookPostToolUse} {
+		if !has(t) {
+			continue
+		}
+		var matchers []string
+		for _, e := range ported.Hooks[t] {
+			matchers = append(matchers, e.Matcher)
+		}
+		def[string(t)] = []any{map[string]any{"matcher": AgyMatcher(matchers), "hooks": []any{handler(string(t), t)}}}
+	}
+	if has(config.HookStop) {
+		def["Stop"] = []any{handler("Stop", config.HookStop)}
+	}
+	return map[string]any{"ccp": def}
+}
+
+// AgyInput translates an agy payload into a Claude Code hook event and payload.
+func AgyInput(agyEvent string, payload map[string]any) (event config.HookType, input map[string]any, subject string) {
+	ev := (AgyCodec{}).Decode(agyEvent, payload)
+	return ev.CanonicalEvent, ev.ClaudeInput, ev.Subject
 }
 
 func agyToolCall(name string, args map[string]any) (string, map[string]any) {
@@ -126,26 +264,15 @@ func agyToolCall(name string, args map[string]any) (string, map[string]any) {
 	return t.claude, input
 }
 
-func Matches(matcher, subject string) bool {
-	if matcher == "" || matcher == "*" {
-		return true
-	}
-	re, err := regexp.Compile("^(?:" + matcher + ")$")
-	if err != nil {
-		return matcher == subject
-	}
-	return re.MatchString(subject)
-}
-
-var plainNames = regexp.MustCompile(`^[A-Za-z_]+(\|[A-Za-z_]+)*$`)
-
+// AgyMatcher collapses plain Claude tool matchers into a single agy tool matcher regex.
 func AgyMatcher(matchers []string) string {
 	seen := map[string]bool{}
 	for _, m := range matchers {
-		if !plainNames.MatchString(m) {
+		tokens := plainMatcherTokens(m)
+		if len(tokens) == 0 {
 			return ""
 		}
-		for _, name := range strings.Split(m, "|") {
+		for _, name := range tokens {
 			agy, ok := claudeToAgyTools[name]
 			if !ok {
 				return ""
@@ -163,130 +290,21 @@ func AgyMatcher(matchers []string) string {
 	return strings.Join(names, "|")
 }
 
-type answer struct {
-	context   string
-	block     bool
-	reason    string
-	perm      string
-	overwrite map[string]any
-}
-
-func parseResult(event config.HookType, r Result) answer {
-	stderr, stdout := strings.TrimSpace(r.Stderr), strings.TrimSpace(r.Stdout)
-	if r.ExitCode == 2 {
-		if event == config.HookPostToolUse {
-			return answer{context: stderr}
-		}
-		return answer{block: true, reason: stderr, perm: "deny"}
-	}
-	if r.ExitCode != 0 || stdout == "" {
-		return answer{}
-	}
-	var out map[string]any
-	if json.Unmarshal([]byte(stdout), &out) != nil {
-		if event == config.HookSessionStart || event == config.HookUserPromptSubmit {
-			return answer{context: stdout}
-		}
-		return answer{}
-	}
-	var a answer
-	hso, _ := out["hookSpecificOutput"].(map[string]any)
-	a.context, a.reason = str(hso["additionalContext"]), str(out["reason"])
-	switch str(out["decision"]) {
-	case "block":
-		if event == config.HookPostToolUse {
-			a.context = strings.TrimSpace(a.context + "\n" + a.reason)
-		} else {
-			a.block, a.perm = true, "deny"
-		}
-	case "approve":
-		a.perm = "allow"
-	}
-	if p := str(hso["permissionDecision"]); p != "" {
-		a.perm = p
-		if r := str(hso["permissionDecisionReason"]); r != "" {
-			a.reason = r
-		}
-	}
-	if updated, ok := hso["updatedInput"].(map[string]any); ok && len(updated) > 0 {
-		a.overwrite = updated
-	}
-	if c, ok := out["continue"].(bool); ok && !c && event == config.HookUserPromptSubmit {
-		a.block = true
-		if r := str(out["stopReason"]); r != "" {
-			a.reason = r
-		}
-	}
-	return a
-}
-
+// AgyOutput translates Claude hook results into an agy response payload.
 func AgyOutput(agyEvent string, event config.HookType, results []Result, pending string) (out map[string]any, stash string) {
 	return AgyOutputForTool(agyEvent, event, results, pending, "")
 }
 
+// AgyOutputForTool translates Claude hook results into an agy response payload
+// for a specific agy tool invocation so updatedInput keys remap cleanly.
 func AgyOutputForTool(agyEvent string, event config.HookType, results []Result, pending, agyToolName string) (out map[string]any, stash string) {
-	var contexts, reasons []string
-	perm, blocked := "", false
-	overwrite := map[string]any{}
-	rank := map[string]int{"": 0, "allow": 1, "ask": 2, "deny": 3}
-	for _, r := range results {
-		a := parseResult(event, r)
-		if a.context != "" {
-			contexts = append(contexts, a.context)
-		}
-		if (a.block || a.perm == "deny" || a.perm == "ask") && a.reason != "" {
-			reasons = append(reasons, a.reason)
-		}
-		blocked = blocked || a.block
-		if rank[a.perm] > rank[perm] {
-			perm = a.perm
-		}
-		for k, v := range a.overwrite {
-			overwrite[mapClaudeArgToAgy(agyToolName, k)] = v
-		}
-	}
-	reason, context := strings.Join(reasons, "\n"), strings.Join(contexts, "\n\n")
-	out = map[string]any{}
-	inject := func(key, inner, text string) {
-		if text != "" {
-			steps, _ := out["injectSteps"].([]any)
-			out["injectSteps"] = append(steps, map[string]any{key: map[string]any{inner: text}})
-		}
-	}
-	switch agyEvent {
-	case "SessionStart":
-		inject("systemMessage", "systemMessage", context)
-	case "PreInvocation":
-		inject("systemMessage", "systemMessage", pending)
-		inject("systemMessage", "systemMessage", context)
-		if blocked {
-			if reason == "" {
-				reason = "A hook blocked this prompt."
-			}
-			inject("errorMessage", "userMessage", reason)
-			out["terminationBehavior"] = "terminate"
-		}
-	case "PreToolUse":
-		out["decision"] = map[string]string{"": "allow", "allow": "allow", "ask": "ask", "deny": "deny"}[perm]
-		if reason != "" {
-			out["reason"] = reason
-		}
-		if len(overwrite) > 0 && perm != "deny" {
-			out["overwrite"] = overwrite
-		}
-		stash = context
-	case "PostToolUse":
-		stash = context
-	case "Stop":
-		out["decision"] = "allow"
-		if blocked {
-			out["decision"] = "continue"
-			if reason != "" {
-				out["reason"] = reason
-			}
-		}
-	}
-	return out, stash
+	v := MergeVerdicts(event, results)
+	return (AgyCodec{}).Encode(Event{
+		CanonicalEvent: event,
+		NativeEvent:    agyEvent,
+		Harness:        "agy",
+		NativeToolName: agyToolName,
+	}, v, pending)
 }
 
 func mapClaudeArgToAgy(agyToolName, claudeKey string) string {
@@ -297,5 +315,3 @@ func mapClaudeArgToAgy(agyToolName, claudeKey string) string {
 	}
 	return claudeKey
 }
-
-func str(v any) string { s, _ := v.(string); return s }

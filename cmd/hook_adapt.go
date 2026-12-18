@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,35 +19,38 @@ import (
 
 	"github.com/samhvw8/claude-code-profile/internal/config"
 	"github.com/samhvw8/claude-code-profile/internal/hookadapt"
+	"github.com/samhvw8/claude-code-profile/internal/store"
 )
 
 var hookAdaptCmd = &cobra.Command{
-	Use:    "hook-adapt agy <event> [hooks-file]",
+	Use:    "hook-adapt <harness> <event> [hooks-file]",
 	Short:  "Run a profile's Claude Code hooks for another harness's hook event",
 	Hidden: true,
-	Long: `Run by a harness, not by hand. 'ccp agy sync' registers it in agy's hooks: it
-reads agy's hook payload on stdin, runs the Claude Code hooks in <hooks-file>
-that match the event with the payload they expect, and prints their answer in
-agy's format.`,
+	Long: `Run by a harness, not by hand. 'ccp agy sync' and 'ccp codex sync' register
+it in their hooks.json: it reads the harness hook payload on stdin, translates
+it through the canonical Hook IR, runs matching Claude Code command hooks from
+<hooks-file>, and prints the translated decision in the harness's JSON format.`,
 	Args: cobra.RangeArgs(2, 3),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if args[0] != "agy" {
-			return fmt.Errorf("unknown harness %q: only agy has an adapter", args[0])
+		codec, ok := hookadapt.CodecFor(args[0])
+		if !ok {
+			return fmt.Errorf("unknown harness %q (supported: %s)", args[0], strings.Join(hookadapt.SupportedHarnesses(), ", "))
 		}
-		if args[1] == "block-custom-agents" {
+		if args[0] == "agy" && args[1] == "block-custom-agents" {
 			if len(args) != 2 {
 				return fmt.Errorf("hook-adapt agy block-custom-agents takes no hooks-file argument")
 			}
 			return blockAgyCustomAgents(os.Stdin, os.Stdout)
 		}
 		if len(args) != 3 {
-			return fmt.Errorf("hook-adapt agy %s requires <hooks-file>", args[1])
+			return fmt.Errorf("hook-adapt %s %s requires <hooks-file>", args[0], args[1])
 		}
 		paths, err := config.ResolvePaths()
 		if err != nil {
 			return err
 		}
-		return adaptAgyHook(args[1], args[2], filepath.Join(paths.CcpDir, "state", "agy-hooks"), os.Stdin, os.Stdout, os.Stderr)
+		stateDir := filepath.Join(paths.CcpDir, "state", codec.Harness()+"-hooks")
+		return adaptHook(codec, args[1], args[2], stateDir, os.Stdin, os.Stdout, os.Stderr)
 	},
 }
 
@@ -56,17 +60,21 @@ func init() {
 
 var conversationIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
 
-// adaptAgyHook handles one agy hook event. stateDir holds, per conversation,
-// the context that tool hooks produced: agy's tool events cannot add context,
-// so it is handed over on the next PreInvocation.
+// adaptAgyHook handles one agy hook event for unit tests.
 func adaptAgyHook(agyEvent, hooksFile, stateDir string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return adaptHook(hookadapt.AgyCodec{}, agyEvent, hooksFile, stateDir, stdin, stdout, stderr)
+}
+
+// adaptHook handles one native harness hook event using codec and writes the
+// harness-formatted JSON decision to stdout.
+func adaptHook(codec hookadapt.Codec, nativeEvent, hooksFile, stateDir string, stdin io.Reader, stdout, stderr io.Writer) error {
 	raw, err := io.ReadAll(stdin)
 	if err != nil {
 		return err
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return fmt.Errorf("agy's %s payload is not JSON: %w", agyEvent, err)
+		return fmt.Errorf("%s's %s payload is not JSON: %w", codec.Harness(), nativeEvent, err)
 	}
 	data, err := os.ReadFile(hooksFile)
 	if err != nil {
@@ -77,41 +85,34 @@ func adaptAgyHook(agyEvent, hooksFile, stateDir string, stdin io.Reader, stdout,
 		return fmt.Errorf("failed to parse %s: %w", hooksFile, err)
 	}
 
+	ev := codec.Decode(nativeEvent, payload)
 	stashPath := ""
-	if id, _ := payload["conversationId"].(string); conversationIDPattern.MatchString(id) {
-		stashPath = filepath.Join(stateDir, id+".ctx")
+	if conversationIDPattern.MatchString(ev.SessionID) {
+		stashPath = filepath.Join(stateDir, ev.SessionID+".ctx")
 	}
 
-	event, input, subject := hookadapt.AgyInput(agyEvent, payload)
 	var results []hookadapt.Result
-	if event != "" {
-		inputJSON, err := json.Marshal(input)
+	if ev.CanonicalEvent != "" {
+		inputJSON, err := json.Marshal(ev.ClaudeInput)
 		if err != nil {
 			return err
 		}
-		cwd, _ := input["cwd"].(string)
-		results = runClaudeHooks(hooks.Hooks[event], subject, inputJSON, cwd, stderr)
+		results = runClaudeHooks(codec.Harness(), hooks.Hooks[ev.CanonicalEvent], ev.Subject, ev.AltSubjects, inputJSON, ev.Cwd, stderr)
 	}
 
 	pending := ""
-	if agyEvent == "PreInvocation" && stashPath != "" {
-		if b, err := os.ReadFile(stashPath); err == nil {
-			pending = string(bytes.TrimSpace(b))
-			if err := os.Remove(stashPath); err != nil {
-				return err
-			}
-		} else if !os.IsNotExist(err) {
+	if ev.DrainStash && stashPath != "" {
+		pending, err = drainStash(stashPath)
+		if err != nil {
 			return err
 		}
 	}
-	agyToolName := ""
-	if call, ok := payload["toolCall"].(map[string]any); ok {
-		agyToolName, _ = call["name"].(string)
-	}
-	out, stash := hookadapt.AgyOutputForTool(agyEvent, event, results, pending, agyToolName)
+
+	verdict := hookadapt.MergeVerdicts(ev.CanonicalEvent, results)
+	out, stash := codec.Encode(ev, verdict, pending)
 	if stash != "" {
 		if stashPath == "" {
-			fmt.Fprintf(stderr, "ccp: hook context dropped: agy gave no conversation id to hold it for\n")
+			fmt.Fprintf(stderr, "ccp: hook context dropped: %s gave no conversation id to hold it for\n", codec.Harness())
 		} else if err := appendStash(stashPath, stash); err != nil {
 			return err
 		}
@@ -123,6 +124,11 @@ func appendStash(path, text string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
+	unlock, err := store.AcquireLock(store.SiblingLockPath(path))
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
@@ -134,13 +140,34 @@ func appendStash(path, text string) error {
 	return f.Close()
 }
 
+func drainStash(path string) (string, error) {
+	if _, err := os.Stat(filepath.Dir(path)); os.IsNotExist(err) {
+		return "", nil
+	}
+	unlock, err := store.AcquireLock(store.SiblingLockPath(path))
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return "", err
+	}
+	return string(bytes.TrimSpace(b)), nil
+}
+
 // runClaudeHooks runs, at the same time, every command of the entries whose
-// matcher selects subject, the way Claude Code does. A command that fails or
-// runs out of time is reported on stderr and counts as having said nothing.
-func runClaudeHooks(entries []config.HookEntry, subject string, input []byte, cwd string, stderr io.Writer) []hookadapt.Result {
+// matcher selects subject (or altSubjects), the way Claude Code does.
+func runClaudeHooks(harnessName string, entries []config.HookEntry, subject string, altSubjects []string, input []byte, cwd string, stderr io.Writer) []hookadapt.Result {
 	var commands []config.HookCommand
 	for _, e := range entries {
-		if !hookadapt.Matches(e.Matcher, subject) {
+		if !hookadapt.MatchesAny(e.Matcher, subject, altSubjects...) {
 			continue
 		}
 		for _, c := range e.Hooks {
@@ -166,7 +193,7 @@ func runClaudeHooks(entries []config.HookEntry, subject string, input []byte, cw
 			cmd.Stdin = bytes.NewReader(input)
 			var out, errOut bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &out, &errOut
-			cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+cwd, "CCP_HARNESS=agy")
+			cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+cwd, "CCP_HARNESS="+harnessName)
 			if info, err := os.Stat(cwd); err == nil && info.IsDir() {
 				cmd.Dir = cwd
 			}
