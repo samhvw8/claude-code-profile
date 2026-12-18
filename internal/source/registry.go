@@ -14,10 +14,8 @@ import (
 const RegistryVersion = 1
 
 type Registry struct {
-	Sources        map[string]Source `toml:"sources"`
-	ccpDir         string            `toml:"-"`
-	projectRoot    string            `toml:"-"`
-	projectForeign bool              `toml:"-"`
+	Sources map[string]Source `toml:"sources"`
+	ccpDir  string            `toml:"-"`
 }
 
 type SourceEntry struct {
@@ -93,9 +91,6 @@ func LoadRegistry(path string) (*Registry, error) {
 }
 
 func (r *Registry) Save() error {
-	if r.projectRoot != "" {
-		return r.saveProject()
-	}
 	if err := os.MkdirAll(r.ccpDir, 0755); err != nil {
 		return err
 	}

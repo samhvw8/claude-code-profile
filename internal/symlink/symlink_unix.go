@@ -3,9 +3,13 @@
 package symlink
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 )
+
+var swapTempSeq atomic.Uint64
 
 // createSymlink creates a symlink on Unix systems using relative paths
 func createSymlink(source, target string) error {
@@ -28,8 +32,8 @@ func createSymlink(source, target string) error {
 // swapSymlink atomically swaps a symlink on Unix systems
 // Uses rename which is atomic on POSIX systems
 func swapSymlink(path, newTarget string) error {
-	// Create a temporary symlink
-	tmpLink := path + ".tmp"
+	// Create a unique temporary symlink in the same directory
+	tmpLink := fmt.Sprintf("%s.tmp.%d.%d", path, os.Getpid(), swapTempSeq.Add(1))
 
 	// Remove any existing temp link
 	os.Remove(tmpLink)

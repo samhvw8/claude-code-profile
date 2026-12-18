@@ -10,16 +10,20 @@ import (
 )
 
 // Resetter handles the reset/uninstall process.
-type Resetter struct{ paths *config.Paths }
+type Resetter struct {
+	paths           *config.Paths
+	BeforeRemoveCcp func()
+}
 
 func NewResetter(paths *config.Paths) *Resetter { return &Resetter{paths: paths} }
 
 // Execute restores the active profile to ~/.claude and removes ~/.ccp.
 func (r *Resetter) Execute() error {
-	activeProfile, err := os.Readlink(r.paths.ClaudeDir)
+	rawTarget, err := os.Readlink(r.paths.ClaudeDir)
 	if err != nil {
 		return fmt.Errorf("failed to read symlink %s: %w (is ccp initialized?)", r.paths.ClaudeDir, err)
 	}
+	activeProfile := rawTarget
 	if !filepath.IsAbs(activeProfile) {
 		activeProfile = filepath.Join(filepath.Dir(r.paths.ClaudeDir), activeProfile)
 	}
@@ -38,17 +42,21 @@ func (r *Resetter) Execute() error {
 	if err := r.copyProfileContents(activeProfile, tempDir); err != nil {
 		return fmt.Errorf("failed to copy profile contents from %s: %w", activeProfile, err)
 	}
+	if err := r.rewriteSettingsHooksAt(tempDir, activeProfile); err != nil {
+		fmt.Printf("Warning: failed to rewrite settings.json hook paths: %v\n", err)
+	}
+	if err := os.Chmod(tempDir, profilePerm); err != nil {
+		return fmt.Errorf("failed to set permissions on %s: %w", tempDir, err)
+	}
 	if err := os.Remove(r.paths.ClaudeDir); err != nil {
 		return fmt.Errorf("failed to remove symlink %s: %w (check permissions)", r.paths.ClaudeDir, err)
 	}
 	if err := os.Rename(tempDir, r.paths.ClaudeDir); err != nil {
+		_ = os.Symlink(rawTarget, r.paths.ClaudeDir)
 		return fmt.Errorf("failed to rename %s to %s: %w", tempDir, r.paths.ClaudeDir, err)
 	}
-	if err := os.Chmod(r.paths.ClaudeDir, profilePerm); err != nil {
-		return fmt.Errorf("failed to set permissions on %s: %w", r.paths.ClaudeDir, err)
-	}
-	if err := r.rewriteSettingsHooks(activeProfile); err != nil {
-		fmt.Printf("Warning: failed to rewrite settings.json hook paths: %v\n", err)
+	if r.BeforeRemoveCcp != nil {
+		r.BeforeRemoveCcp()
 	}
 	if err := os.RemoveAll(r.paths.CcpDir); err != nil {
 		return fmt.Errorf("failed to remove ccp dir %s: %w (manual cleanup may be needed)", r.paths.CcpDir, err)
@@ -113,7 +121,11 @@ func (r *Resetter) copyDirResolvingSymlinks(srcDir, dstDir string, isRoot bool) 
 }
 
 func (r *Resetter) rewriteSettingsHooks(oldProfileDir string) error {
-	settingsPath := filepath.Join(r.paths.ClaudeDir, "settings.json")
+	return r.rewriteSettingsHooksAt(r.paths.ClaudeDir, oldProfileDir)
+}
+
+func (r *Resetter) rewriteSettingsHooksAt(dir, oldProfileDir string) error {
+	settingsPath := filepath.Join(dir, "settings.json")
 	data, err := os.ReadFile(settingsPath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -122,5 +134,33 @@ func (r *Resetter) rewriteSettingsHooks(oldProfileDir string) error {
 		return err
 	}
 	content := strings.ReplaceAll(string(data), toHomeRelative(oldProfileDir+"/hooks/"), "$HOME/.claude/hooks/")
-	return os.WriteFile(settingsPath, []byte(content), 0644)
+	tmp, err := os.CreateTemp(dir, ".settings-*.json.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.WriteString(content); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, settingsPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

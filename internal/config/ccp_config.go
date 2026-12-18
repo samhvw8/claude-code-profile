@@ -5,13 +5,48 @@ import (
 	"path/filepath"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/samhvw8/claude-code-profile/internal/store"
 )
 
 type CcpConfig struct {
 	GitHub          GitHubConfig            `toml:"github"`
 	SkillsSh        SkillsShConfig          `toml:"skillssh"`
 	DefaultRegistry string                  `toml:"default_registry"`
+	AccountRules    map[string]string       `toml:"account_rules,omitempty"`
 	Sources         map[string]SourceConfig `toml:"sources,omitempty"`
+}
+
+// GlobalAccountRule returns the global default account rule for harness, or "".
+func (c *CcpConfig) GlobalAccountRule(harness string) string {
+	if c == nil {
+		return ""
+	}
+	if harness == "" {
+		harness = "claude"
+	}
+	return c.AccountRules[harness]
+}
+
+// SetGlobalAccountRule sets or clears the global default account rule for harness.
+func (c *CcpConfig) SetGlobalAccountRule(harness, rule string) {
+	if c == nil {
+		return
+	}
+	if harness == "" {
+		harness = "claude"
+	}
+	if rule == "" {
+		delete(c.AccountRules, harness)
+		if len(c.AccountRules) == 0 {
+			c.AccountRules = nil
+		}
+		return
+	}
+	if c.AccountRules == nil {
+		c.AccountRules = make(map[string]string)
+	}
+	c.AccountRules[harness] = rule
 }
 
 type SourceConfig struct {
@@ -64,6 +99,19 @@ func LoadCcpConfig(ccpDir string) (*CcpConfig, error) {
 
 func (c *CcpConfig) Save(ccpDir string) error {
 	out := *c
+	if len(c.AccountRules) > 0 {
+		out.AccountRules = make(map[string]string, len(c.AccountRules))
+		for h, rule := range c.AccountRules {
+			if rule != "" {
+				out.AccountRules[h] = rule
+			}
+		}
+		if len(out.AccountRules) == 0 {
+			out.AccountRules = nil
+		}
+	} else {
+		out.AccountRules = nil
+	}
 	out.Sources = make(map[string]SourceConfig, len(c.Sources))
 	for id, src := range c.Sources {
 		src.Commit, src.Checksum = "", ""
@@ -73,7 +121,7 @@ func (c *CcpConfig) Save(ccpDir string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(ccpDir, "ccp.toml"), data, 0644)
+	return store.WriteAtomic(filepath.Join(ccpDir, "ccp.toml"), data, 0644)
 }
 
 var globalConfig *CcpConfig

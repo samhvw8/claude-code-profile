@@ -101,13 +101,11 @@ func (p *Paths) ProfileDir(name string) string { return filepath.Join(p.Profiles
 func (p *Paths) AccountsDir() string           { return filepath.Join(p.CcpDir, "accounts") }
 func (p *Paths) AccountDir(name string) string { return filepath.Join(p.AccountsDir(), name) }
 func (p *Paths) HarnessesDir() string          { return filepath.Join(p.CcpDir, "harnesses") }
-func (p *Paths) TokenRunsDir() string          { return filepath.Join(p.CcpDir, "state", "token-runs") }
 func (p *Paths) HarnessStateDir() string       { return filepath.Join(p.CcpDir, "state", "harnesses") }
 func (p *Paths) RenderRootDir() string         { return filepath.Join(p.CcpDir, "state", "render") }
 func (p *Paths) RenderDir(harness, key string) string {
 	return filepath.Join(p.RenderRootDir(), harness, key)
 }
-func (p *Paths) HarnessBinDir() string { return filepath.Join(p.CcpDir, "bin", "harnesses") }
 func (p *Paths) HubItemDir(itemType HubItemType) string {
 	return filepath.Join(p.HubDir, string(itemType))
 }

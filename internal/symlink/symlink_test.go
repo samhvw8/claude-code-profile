@@ -1,8 +1,10 @@
 package symlink
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -170,5 +172,40 @@ func TestManagerInfoNonexistent(t *testing.T) {
 
 	if info.Exists {
 		t.Error("info.Exists = true, want false")
+	}
+}
+
+func TestManager_ConcurrentSwapNoTempCollision(t *testing.T) {
+	dir := t.TempDir()
+	mgr := New()
+	targets := make([]string, 4)
+	for i := range targets {
+		targets[i] = filepath.Join(dir, fmt.Sprintf("t%d", i))
+		if err := os.MkdirAll(targets[i], 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(dir, "current")
+	if err := mgr.Create(link, targets[0]); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 32)
+	for g := range 4 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for n := range 20 {
+				if err := mgr.Swap(link, targets[(id+n)%len(targets)]); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent Swap failed: %v", err)
 	}
 }

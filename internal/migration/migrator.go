@@ -44,6 +44,11 @@ func dirPermOrDefault(path string, fallback os.FileMode) os.FileMode {
 	return fallback
 }
 
+func hasFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
+}
+
 // Plan scans the existing claude directory to build a migration plan.
 func (m *Migrator) Plan() (*MigrationPlan, error) {
 	plan := &MigrationPlan{HubItems: make(map[config.HubItemType][]string)}
@@ -269,9 +274,12 @@ func (m *Migrator) createDefaultProfile(plan *MigrationPlan) error {
 				return err
 			}
 			for _, entry := range entries {
-				if err := moveItem(filepath.Join(srcDir, entry.Name()), filepath.Join(sharedDir, entry.Name())); err != nil {
+				srcItem := filepath.Join(srcDir, entry.Name())
+				dstItem := filepath.Join(sharedDir, entry.Name())
+				if err := moveItem(srcItem, dstItem); err != nil {
 					return err
 				}
+				m.rollback.AddMove(dstItem, srcItem)
 			}
 		}
 		if err := m.symMgr.Create(dstDir, sharedDir); err != nil {
@@ -295,12 +303,16 @@ func (m *Migrator) activateDefaultProfile() error {
 	if err := GuardClaudeDir(m.paths); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(m.paths.ClaudeDir); err != nil {
-		return fmt.Errorf("failed to remove source dir: %w", err)
+	backupDir := m.paths.ClaudeDir + ".init-bak"
+	_ = os.RemoveAll(backupDir)
+	if err := os.Rename(m.paths.ClaudeDir, backupDir); err != nil {
+		return fmt.Errorf("failed to move source dir aside: %w", err)
 	}
 	if err := m.symMgr.Create(m.paths.ClaudeDir, defaultProfileDir); err != nil {
+		_ = os.Rename(backupDir, m.paths.ClaudeDir)
 		return fmt.Errorf("failed to create symlink: %w", err)
 	}
+	_ = os.RemoveAll(backupDir)
 	return nil
 }
 
@@ -333,6 +345,7 @@ func (m *Migrator) moveRemainingItems(profileDir string) error {
 		if err := moveItem(src, dst); err != nil {
 			return fmt.Errorf("failed to move %s: %w", entry.Name(), err)
 		}
+		m.rollback.AddMove(dst, src)
 	}
 	return nil
 }
@@ -469,5 +482,37 @@ func writeJSONFile(path string, data any) error {
 	if err := encoder.Encode(data); err != nil {
 		return err
 	}
-	return os.WriteFile(path, buf.Bytes(), 0644)
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".tmp-*.json")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(buf.Bytes()); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

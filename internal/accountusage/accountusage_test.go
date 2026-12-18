@@ -913,3 +913,62 @@ func TestReader_ProfileSubscriptionStatus(t *testing.T) {
 		}
 	})
 }
+
+func TestPick_PerWindowFreshnessAndMissingFiveHourOrdering(t *testing.T) {
+	now := time.Now()
+	// Case 1: UsageFailed with expired FiveHour and live SevenDay=100% still treats SevenDay as exhausted (Tier 3)
+	// and omits the stale FiveHour window from the pick reason.
+	exhausted := Status{
+		Name:        "exhausted",
+		LoggedIn:    true,
+		UsageFailed: true,
+		Usage: &Snapshot{
+			FetchedAt: now.Add(-10 * time.Minute),
+			FiveHour:  &Window{Utilization: 10, ResetsAt: now.Add(-time.Minute)},
+			SevenDay:  &Window{Utilization: 100, ResetsAt: now.Add(24 * time.Hour)},
+		},
+	}
+	healthy := Status{
+		Name:     "healthy",
+		LoggedIn: true,
+		Live:     true,
+		Usage: &Snapshot{
+			FetchedAt: now,
+			FiveHour:  &Window{Utilization: 20, ResetsAt: now.Add(time.Hour)},
+			SevenDay:  &Window{Utilization: 20, ResetsAt: now.Add(24 * time.Hour)},
+		},
+	}
+	picked, _, err := Pick([]Status{exhausted, healthy}, now)
+	if err != nil || picked.Name != "healthy" {
+		t.Fatalf("Pick([exhausted healthy]) = (%q, %v), want healthy", picked.Name, err)
+	}
+	_, reason, err := Pick([]Status{exhausted}, now)
+	if err != nil || strings.Contains(reason, "5h") || !strings.Contains(reason, "7d 100%") {
+		t.Fatalf("exhausted reason = %q (err=%v), want 7d 100%% without stale 5h", reason, err)
+	}
+
+	// Case 2: Missing FiveHour window with 7d=50% must not beat known 5h=10%.
+	missing5h := Status{
+		Name:     "missing5h",
+		LoggedIn: true,
+		Live:     true,
+		Usage: &Snapshot{
+			FetchedAt: now,
+			SevenDay:  &Window{Utilization: 50, ResetsAt: now.Add(24 * time.Hour)},
+		},
+	}
+	known5h := Status{
+		Name:     "known5h",
+		LoggedIn: true,
+		Live:     true,
+		Usage: &Snapshot{
+			FetchedAt: now,
+			FiveHour:  &Window{Utilization: 10, ResetsAt: now.Add(time.Hour)},
+			SevenDay:  &Window{Utilization: 50, ResetsAt: now.Add(24 * time.Hour)},
+		},
+	}
+	picked2, _, err := Pick([]Status{missing5h, known5h}, now)
+	if err != nil || picked2.Name != "known5h" {
+		t.Fatalf("Pick([missing5h known5h]) = (%q, %v), want known5h", picked2.Name, err)
+	}
+}

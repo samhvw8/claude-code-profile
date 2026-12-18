@@ -904,20 +904,22 @@ func Pick(statuses []Status, now time.Time) (Status, string, error) {
 	type ranked struct {
 		s          Status
 		tier       int
+		okF, okW   bool
 		five, week float64
 	}
 	rs := make([]ranked, len(pool))
 	for i, s := range pool {
 		r := ranked{s: s, tier: 1}
-		if s.Usage != nil && !(s.UsageFailed && s.Usage.HasReset(now)) {
-			five, okF := s.Usage.FiveHour.At(now)
-			week, okW := s.Usage.SevenDay.At(now)
+		if s.Usage != nil {
+			five, okF := windowAt(s.Usage.FiveHour, now, s.UsageFailed)
+			week, okW := windowAt(s.Usage.SevenDay, now, s.UsageFailed)
 			if okF || okW {
+				r.okF, r.okW = okF, okW
 				r.five, r.week = five, week
 				switch {
-				case five >= 100 || week >= 100:
+				case (okF && five >= 100) || (okW && week >= 100):
 					r.tier = 3
-				case five >= busyFiveHour || week >= busySevenDay:
+				case (okF && five >= busyFiveHour) || (okW && week >= busySevenDay):
 					r.tier = 2
 				default:
 					r.tier = 0
@@ -932,11 +934,21 @@ func Pick(statuses []Status, now time.Time) (Status, string, error) {
 			return a.tier < b.tier
 		}
 		if a.tier != 1 {
-			if fa, fb := int(a.five), int(b.five); fa != fb {
-				return fa < fb
+			if a.okF != b.okF {
+				return a.okF
 			}
-			if wa, wb := int(a.week), int(b.week); wa != wb {
-				return wa < wb
+			if a.okF {
+				if fa, fb := int(a.five), int(b.five); fa != fb {
+					return fa < fb
+				}
+			}
+			if a.okW != b.okW {
+				return a.okW
+			}
+			if a.okW {
+				if wa, wb := int(a.week), int(b.week); wa != wb {
+					return wa < wb
+				}
 			}
 		}
 		if !a.s.LastUsed.Equal(b.s.LastUsed) {
@@ -949,7 +961,7 @@ func Pick(statuses []Status, now time.Time) (Status, string, error) {
 	if best.tier == 1 {
 		return best.s, "no usage data; least recently used", nil
 	}
-	reason := Describe(best.s.Usage, now)
+	reason := describeFor(best.s.Usage, now, best.s.UsageFailed)
 	if !best.s.Live {
 		reason += ", as of " + Ago(now, best.s.Usage.FetchedAt)
 	}
@@ -959,15 +971,35 @@ func Pick(statuses []Status, now time.Time) (Status, string, error) {
 	return best.s, reason, nil
 }
 
-func Describe(s *Snapshot, now time.Time) string {
+func windowAt(w *Window, now time.Time, usageFailed bool) (float64, bool) {
+	if w == nil {
+		return 0, false
+	}
+	if w.hasReset(now) {
+		if usageFailed {
+			return 0, false
+		}
+		return 0, true
+	}
+	return w.Utilization, true
+}
+
+func describeFor(s *Snapshot, now time.Time, usageFailed bool) string {
+	if s == nil {
+		return ""
+	}
 	var parts []string
-	if v, ok := s.FiveHour.At(now); ok {
+	if v, ok := windowAt(s.FiveHour, now, usageFailed); ok {
 		parts = append(parts, fmt.Sprintf("5h %.0f%%", v))
 	}
-	if v, ok := s.SevenDay.At(now); ok {
+	if v, ok := windowAt(s.SevenDay, now, usageFailed); ok {
 		parts = append(parts, fmt.Sprintf("7d %.0f%%", v))
 	}
 	return strings.Join(parts, ", ")
+}
+
+func Describe(s *Snapshot, now time.Time) string {
+	return describeFor(s, now, false)
 }
 
 func Ago(now, t time.Time) string {

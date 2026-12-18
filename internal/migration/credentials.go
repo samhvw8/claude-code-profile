@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/samhvw8/claude-code-profile/internal/store"
 )
 
 const (
@@ -420,7 +422,7 @@ func writeKeychainServicesCache(kcPath string, info os.FileInfo, prefix string, 
 		Services:     services,
 	})
 	if err == nil {
-		_ = writeFileAtomic(cp, data, 0600)
+		_ = store.WriteAtomicNoSync(cp, data, 0600)
 	}
 }
 
@@ -435,7 +437,7 @@ func (FileStore) Get(path string) ([]byte, string, bool, error) {
 }
 
 func (FileStore) Set(path, _ string, secret []byte) error {
-	return writeFileAtomic(path, secret, 0600)
+	return store.WriteAtomicNoSync(path, secret, 0600)
 }
 
 func (FileStore) Delete(path, _ string) (string, error) {
@@ -443,27 +445,4 @@ func (FileStore) Delete(path, _ string) (string, error) {
 		return "", err
 	}
 	return "", nil
-}
-
-func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	if real, err := filepath.EvalSymlinks(path); err == nil {
-		path = real
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".ccp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(mode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

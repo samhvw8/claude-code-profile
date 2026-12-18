@@ -2,6 +2,7 @@ package migration
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 )
 
@@ -31,20 +32,24 @@ func (r *Rollback) Execute() error {
 	var firstErr error
 
 	// Undo moves first (in reverse order)
+	moveFailed := false
 	for _, move := range slices.Backward(r.moves) {
-
-		if err := os.Rename(move.src, move.dst); err != nil {
+		_ = os.MkdirAll(filepath.Dir(move.dst), 0o755)
+		if err := moveItem(move.src, move.dst); err != nil {
+			moveFailed = true
 			if firstErr == nil {
 				firstErr = err
 			}
 		}
 	}
 
-	// Remove directories (in reverse order)
-	for _, v := range slices.Backward(r.dirs) {
-		if err := os.RemoveAll(v); err != nil {
-			if firstErr == nil {
-				firstErr = err
+	// Remove created directories only if every moved item restored safely
+	if !moveFailed {
+		for _, v := range slices.Backward(r.dirs) {
+			if err := os.RemoveAll(v); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
 			}
 		}
 	}

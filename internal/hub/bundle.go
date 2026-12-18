@@ -10,6 +10,43 @@ import (
 
 const BundleManifestFile = "bundle.yaml"
 
+type ComponentRef struct {
+	Type string
+	Name string
+}
+
+type ComponentList struct {
+	Skills            []string `yaml:"skills,omitempty"`
+	Agents            []string `yaml:"agents,omitempty"`
+	Hooks             []string `yaml:"hooks,omitempty"`
+	Rules             []string `yaml:"rules,omitempty"`
+	Commands          []string `yaml:"commands,omitempty"`
+	OutputStyles      []string `yaml:"output-styles,omitempty"`
+	SettingsTemplates []string `yaml:"settings-templates,omitempty"`
+}
+
+func (c ComponentList) AllComponents() []ComponentRef {
+	buckets := []struct {
+		typ   string
+		names []string
+	}{
+		{"skills", c.Skills},
+		{"agents", c.Agents},
+		{"hooks", c.Hooks},
+		{"rules", c.Rules},
+		{"commands", c.Commands},
+		{"output-styles", c.OutputStyles},
+		{"settings-templates", c.SettingsTemplates},
+	}
+	var out []ComponentRef
+	for _, b := range buckets {
+		for _, n := range b.names {
+			out = append(out, ComponentRef{Type: b.typ, Name: n})
+		}
+	}
+	return out
+}
+
 type Bundle struct {
 	Name        string        `yaml:"name"`
 	Description string        `yaml:"description,omitempty"`

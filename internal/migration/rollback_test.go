@@ -177,3 +177,23 @@ func TestRollback_Execute_ContinuesOnError(t *testing.T) {
 		t.Error("real dir should be removed")
 	}
 }
+
+func TestRollback_PreservesDirsIfMoveRestoreFails(t *testing.T) {
+	tmp := t.TempDir()
+	createdDir := filepath.Join(tmp, "ccp-created")
+	if err := os.MkdirAll(createdDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	missingSrc := filepath.Join(createdDir, "never-moved")
+	origDst := filepath.Join(tmp, "original", "item")
+
+	r := NewRollback()
+	r.AddDir(createdDir)
+	r.AddMove(missingSrc, origDst)
+	if err := r.Execute(); err == nil {
+		t.Fatal("expected Execute error when move source does not exist")
+	}
+	if _, err := os.Stat(createdDir); err != nil {
+		t.Errorf("createdDir %q was deleted even though move-back failed: %v", createdDir, err)
+	}
+}

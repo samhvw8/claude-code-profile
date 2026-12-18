@@ -384,6 +384,42 @@ func containsAt(s, substr string, start int) bool {
 	return false
 }
 
+func TestResetter_Execute_RunsBeforeRemoveCcpAndPreservesHooks(t *testing.T) {
+	paths, _ := setupTestPaths(t)
+	profileDir := paths.ProfileDir("default")
+	if err := os.MkdirAll(profileDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	settings := `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"` + profileDir + `/hooks/h.sh"}]}]}}`
+	if err := os.WriteFile(filepath.Join(profileDir, "settings.json"), []byte(settings), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(profileDir, paths.ClaudeDir); err != nil {
+		t.Fatal(err)
+	}
+
+	r := NewResetter(paths)
+	hookCalledWithCcpIntact := false
+	r.BeforeRemoveCcp = func() {
+		if _, err := os.Stat(paths.CcpDir); err == nil {
+			hookCalledWithCcpIntact = true
+		}
+	}
+	if err := r.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if !hookCalledWithCcpIntact {
+		t.Error("BeforeRemoveCcp did not run while CcpDir still existed")
+	}
+	restoredSettings, err := os.ReadFile(filepath.Join(paths.ClaudeDir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(string(restoredSettings), "$HOME/.claude/hooks/h.sh") {
+		t.Errorf("restored settings did not rewrite hook path: %s", restoredSettings)
+	}
+}
+
 // Helper to check config.Paths has ProfileDir method
 func init() {
 	// Ensure config.Paths has the methods we need
