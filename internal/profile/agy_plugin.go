@@ -54,7 +54,8 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir, finalDir string, state
 			hasCcpFiles = true
 		}
 		hooksPath := filepath.Join(finalDir, agyPluginDir, agyPluginHooksFile)
-		if rendered := hookadapt.AgyCodec{}.RenderHandlers(hooks, hooksPath, agyAdapterBinary()); rendered["ccp"] != nil {
+		rendered := hookadapt.AgyCodec{}.RenderHandlers(hooks, hooksPath, agyAdapterBinary())
+		if rendered["ccp"] != nil {
 			hooksDoc["ccp"] = rendered["ccp"]
 		}
 	}
