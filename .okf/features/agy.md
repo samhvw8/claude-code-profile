@@ -135,14 +135,16 @@ back to the main or account data directory
 
 # Multi-account support (`--harness agy`)
 
-`ccp account add <name> [<profile>] --harness agy` creates an account bound to a profile with
-`harness = "agy"` in `.ccp-account.toml` (`~/.ccp/accounts/<name>/`, no symlinks) and an isolated
+`ccp account add <name> --harness agy` creates an unbound account with
+`harness = "agy"` in `.ccp-account.toml` (`~/.ccp/accounts/<name>/`, no symlinks, no profile binding) and an isolated
 agy data folder `~/.gemini/antigravity-cli-ccp-<name>/`. `ccp run --account <name>` (or
-`ccp run <profile> --account auto -- agy`, or `--account auto` with no command when every candidate account is agy) runs `agy`, with any flags given after `--` (`ccp run --account <name> -- --model <m>`), with `--app_data_dir=antigravity-cli-ccp-<name>`
-and `SSH_CLIENT="ccp 0 0"` plus `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (on any profile; the bound one is only the default, `--relink` changes it) so `agy` uses file-based token storage instead of the shared Keychain,
+`ccp run [<profile>] --account auto -- agy`, or `--account auto` with no command when every candidate account is agy) runs `agy`, with any flags given after `--` (`ccp run --account <name> -- --model <m>`), with `--app_data_dir=antigravity-cli-ccp-<name>`
+and `SSH_CLIENT="ccp 0 0"` plus `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` (on any profile, or profileless when none is active) so `agy` uses file-based token storage instead of the shared Keychain,
 passes `--settings=~/.ccp/state/agy-settings/<name>.json` (main settings plus the account's extra list
 items in `permissions.{allow,deny,ask}` and `trustedWorkspaces`; ccp never writes agy's own
-`settings.json`), and leaves `CLAUDE_CONFIG_DIR` on the profile folder. When `~/.gemini/config`
+`settings.json`), and sets `CLAUDE_CONFIG_DIR` when running on a profile. When no profile is
+active and none is named, `ccp run` launches directly with `--app_data_dir` and `--settings` (no
+`--gemini_dir`). When a profile is given and `~/.gemini/config`
 already holds the requested profile and its `GEMINI.md` matches (and no `--style` override is
 given), `ccp run` launches against `~/.gemini/config` directly; otherwise it renders an isolated
 `--gemini_dir` under `~/.ccp/state/render/agy/<key>/` and passes a relative `--app_data_dir` so
@@ -150,8 +152,8 @@ the account's login and history stay in `~/.gemini/antigravity-cli-ccp-<name>/`.
 2026-12-09 (agy 1.5.27), `ccp` reads live agy quota through the official `agy [--app_data_dir=...] usage --json`
 subcommand (cached in `.ccp-usage.json`), reports plain un-managed `agy` under `Other logins`, and
 ranks `--account auto` / `auto:<pool>` by lowest quota utilization first (falling back to LRU when
-usage fails). `ccp account use [<name>|auto|auto:<pool>] --profile <p> --harness agy` persists
-`account_agy` in `profile.toml` and installs the `~/.ccp/bin/agy` shim. Rationale and limits:
+usage fails). `ccp account use [<name>|auto|auto:<pool>] [-g|--profile <p>] --harness agy` persists
+`[account_rules]` in `ccp.toml` (for `-g`) or `account_agy` in `profile.toml`, and installs the `~/.ccp/bin/agy` shim. Rationale and limits:
 [agy accounts decision](/decisions/agy-accounts-file-token-mode.md).
 
 [^agy-loader-tests]: agy v1.5.6 loads `AGENTS.md`/`GEMINI.md` always-on without frontmatter, `rules/*.md` only with `trigger` frontmatter, `skills/<name>/SKILL.md` with a non-empty description, and `agents/<name>.md` with `name`, `description`, `tools`, `subagent`, `mainAgent`, `model`.

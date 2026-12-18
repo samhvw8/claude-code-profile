@@ -44,11 +44,11 @@ Design rationale: [codex harness and accounts decision](/decisions/codex-harness
 
 - **Per-session isolation (`ccp run`):** Reuses global `CODEX_HOME` only when it already mirrors the target profile with matching `mcp.json` and no `--style` override and no `--account`; otherwise renders `~/.ccp/state/render/codex/<key>/` with allowlisted symlinks to user `sessions/`, `log/`, `sqlite/`, `memories/`, `models_cache.json`, `history.jsonl`, `version.json`, and `auth.json` (when not bound to a ccp account), and launches with `CODEX_HOME=<render>`.
 - **Project shims (`ccp use --harness codex`):** Sets `CCP_CODEX_PROFILE` in `mise.local.toml` (`.envrc` fallback) and ensures `~/.ccp/bin/harnesses/codex` is written.
-- **Global account shim (`ccp account use --profile <p> --harness codex`):** Saves `account_codex` in `profile.toml` and installs `~/.ccp/bin/codex`, so plain `codex` applies the profile's account or `auto:<pool>` rule.
+- **Global account shim (`ccp account use [-g|--profile <p>] --harness codex`):** Saves `[account_rules]` in `ccp.toml` (with `-g`) or `account_codex` in `profile.toml` and installs `~/.ccp/bin/codex`, so plain `codex` applies the global or per-profile account rule.
 
 # Multi-account support (`--harness codex`)
 
-`ccp account add <name> [<profile>] --harness codex` creates `~/.ccp/accounts/<name>/` (`harness = "codex"`) and a `codex-home/` directory (`0700`):
+`ccp account add <name> --harness codex` creates an unbound `~/.ccp/accounts/<name>/` (`harness = "codex"`, no profile binding) and a `codex-home/` directory (`0700`):
 
 - On `ccp run --account <name>`, `ccp` always renders an isolated `CODEX_HOME`, copies/writes `config.toml` (`0600`) with `cli_auth_credentials_store = "file"`, and symlinks `<render>/auth.json -> <account>/codex-home/auth.json` (even before login, when dangling).
 - Signing in with `codex login` or `codex login --with-api-key` writes credentials through that symlink straight into `<account>/codex-home/auth.json` (`0600`).

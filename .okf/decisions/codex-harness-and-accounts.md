@@ -51,3 +51,16 @@ Register `codex` as a built-in harness (`profile.HarnessCodex`) alongside `claud
 - `ccp codex sync`: `codex debug prompt-input` saw merged `AGENTS.md` (`CLAUDE.md` + rules + style), linked `skills/`, and `agents/*.toml`.
 - `ccp run --account cx1 -- codex mcp list --json`: loaded injected `mcp.json` server cleanly.
 - `ccp run --account cx1 --style none -- codex debug prompt-input`: confirmed `--style none` omitted the style section from `AGENTS.md`.
+
+# Unbound codex accounts (2026-12-16)
+
+- `codex` accounts follow the same unbound model as `agy` (`IsProfilelessHarness`): `ccp account add <name> --harness codex` omits `profile` in `.ccp-account.toml`, legacy `profile` fields are normalized to empty on read, and `RelinkCodexAccount` is removed (`--relink` returns a Claude-only error).
+- `CodexSessionLaunch` supports profileless launches (`p == nil`) by rendering `_none--acct-<name>` with `lockRenderDir` protection, `account/codex-home/` state, user's global non-auth entries (`AGENTS.md`, `skills`, `rules`, `plugins`, `skills_cache`), `config.toml` (`cli_auth_credentials_store = "file"`), and `atomicSymlink` `auth.json` symlink.
+- Plain `--account auto -- codex` selects across all `codex` accounts (`AccountsByHarness`) by LRU.
+- `ValidateAccountName` rejects `--acct-` substrings so `CodexRenderDirAccount` and `RemoveCodexAccountRenders` isolate each account's render directories without suffix collisions, and `codexSyncSkills` updates skill links before pruning unused hop symlinks.
+
+# Hook IR translation (`internal/hookadapt`, 2026-12-18)
+
+- Instead of copying raw Claude `hooks.json` entries to Codex unchanged, `internal/hookadapt` defines a canonical two-layer IR (`Spec`/`Capabilities` + `Event`/`Verdict`/`Codec`) shared by `AgyCodec` (`ccp hook-adapt agy`) and `CodexCodec` (`ccp hook-adapt codex`).
+- `codexSyncTo` writes both `claude-hooks.json` (ported Claude command hooks, `0600`) and `hooks.json` (Codex-adapted dispatcher commands calling `ccp hook-adapt codex <event> <claude-hooks.json>`, `0600`), referencing the permanent snapshot directory in immutable `RenderCodexSession` builds.
+- `CodexCodec` covers all 14 Codex CLI 0.178.0 hook events (`SessionStart`, `SubagentStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PreCompact`, `PostCompact`, `SubagentStop`, `Stop`, `SessionEnd`, `PreModelRequest`, `PostModelRequest`, `Interrupt`), translates tool matchers (`Edit`/`Write`/`MultiEdit` -> `apply_patch`, `Task`/`Agent` -> `spawn_agent`), extracts `file_path` and `Write`/`Edit` classification from `apply_patch` payloads, flags hosted-tool matchers (`WebSearch`, `WebFetch`), omits `"ask"`/`continue`/`stopReason`/`suppressOutput`/`decision` on `PreToolUse` so Codex never fails the hook, and gives `continue: false` precedence on `Stop`/`SubagentStop`.

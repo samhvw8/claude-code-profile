@@ -160,6 +160,22 @@ bound to the profile and prints a note instead. A binding still needs a non-empt
 picks (`--account auto:<pool> -- agy`) take agy members from every profile
 ([account pools](/decisions/account-pools.md)).
 
+# Unbound agy accounts (2026-12-16)
+
+Supersedes the non-empty `profile` requirement above (`IsProfilelessHarness` in `internal/profile/accounts.go`):
+
+- `ccp account add <name> --harness agy` creates an **unbound** account (`profile` omitted in
+  `.ccp-account.toml`, zero profile argument allowed or required, even with zero profiles on disk).
+- Legacy `.ccp-account.toml` files that still contain `profile = "<p>"` with `harness = "agy"` are
+  normalized to `Profile = ""` on read for zero-friction upgrade and trigger zero doctor notes or
+  `ccp profile delete` notices.
+- `RelinkAgyAccount` and `relinkAgyAccountDir` are removed; `--relink` on `agy` returns a
+  Claude-only error, and `ccp run --account <name>` / `ccp run --account auto -- agy` work both
+  with an active/named profile and profileless (`p == nil`, launching directly with `--app_data_dir`
+  and `--settings`).
+- Plain `--account auto -- agy` selects across all `agy` accounts (`AccountsByHarness`), while
+  `--account auto:<pool>` continues to filter by pool.
+
 # Harness detection for auto (2026-11-24)
 
 A named account always started its own harness. `ccp run --account auto` and `auto:<pool>` now do

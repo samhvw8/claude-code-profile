@@ -7,9 +7,11 @@ decided: 2026-11-22
 generated: { by: antigravity/gemini-4-neon, at: 2026-11-22T00:46:00Z }
 ---
 
-# Decision
+# Decision (Updated 2026-12-17 — Removed in favor of `internal/harness` + self-contained `pi`)
 
-Custom harnesses extend `ccp` through a hidden `ccp harness` command (`list`, `sync`, `check`,
+The custom TOML/executable plugin SDK (`~/.ccp/harnesses/<id>.toml`, `ccp harness list/sync/check/remove`) was removed on branch `thanos-lego-bricks`. All 6 supported CLIs (`claude`, `agy`, `codex`, `opencode`, `omp`, `pi`) are composed as data records in `internal/harness` backed by shared `internal/store`, `internal/plan`, and `internal/tree` primitives, with `pi` implemented directly in `internal/profile/pi.go` (`~/.ccp/state/harnesses/pi.json`).
+
+Originally (2026-11-22), custom harnesses extended `ccp` through a hidden `ccp harness` command (`list`, `sync`, `check`,
 `remove`) backed by two non-JS plugin formats that both produce one shared `HarnessPlan`:
 
 1. **Declarative TOML manifests** (`~/.ccp/harnesses/<id>.toml`, plus embedded built-in manifests

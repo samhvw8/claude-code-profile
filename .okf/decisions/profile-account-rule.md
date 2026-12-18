@@ -73,3 +73,20 @@ PATH that is not in the shim's folder, a mise shims folder or any `.ccp/bin`
 - A ccp older than this change ignores the `account` key when it reads `profile.toml` but drops it
   when it rewrites the file (for example on a hub link). Install the release before setting rules.
 - The shim adds one `ccp run` per `claude` start; usage reads stay cached 5 minutes per account.
+
+# Addendum (2026-12-16): global harness account rules (`-g`)
+
+`ccp account use <rule> -g [--harness <claude|agy|codex>]` writes a global default rule into
+`~/.ccp/ccp.toml` under `[account_rules]` (`<harness> = "<rule>"`). Precedence from highest to
+lowest:
+
+1. Explicit `--account` on `ccp run`
+2. Per-profile `profile.toml` rule (`account`, `account_agy`, `account_codex`)
+3. Global `ccp.toml` `[account_rules]` default (`effectiveAccountRule`)
+
+Limits and display:
+- Global rules for `claude` allow `auto` or `auto:<pool>` only (named Claude accounts belong to a
+  single profile). `agy` and `codex` allow named accounts, `auto`, and `auto:<pool>`, and run
+  profileless through `~/.ccp/bin/agy` and `~/.ccp/bin/codex` even when no profile is active.
+- `ccp account list` shows global rules under **Account rules** (`global (<harness>)`), and
+  `ccp which --all` / `--harness` reports `account_rule_scope` (`"global"` or `"profile"`).

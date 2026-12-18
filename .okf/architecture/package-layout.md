@@ -23,16 +23,20 @@ Module path: `github.com/samhvw8/claude-code-profile`. The binary's `main` packa
 internal/
 ├── accountusage/ # OAuth usage/profile polling & least-used selection (--account auto)
 ├── config/       # Path resolution, types, CcpConfig (ccp.toml), CcpLock (ccp.lock), hook JSON types
+├── harness/      # Composable data-driven Harness registry (6 CLIs + optional AccountDriver)
 ├── hookadapt/    # Runs Claude Code hooks under another harness's hook events (agy payload and answer translation)
 ├── hub/          # Hub scanning, item management, settings templates, bundles, item-name validation
-├── migration/    # Init, reset, legacy YAML/flatten/fragment & account login migrations
-├── picker/       # Bubble Tea multi-select TUI with fuzzy search
-├── profile/      # Profile CRUD, manifest, settings generation, sync, drift, harness & omp/agy/codex/opencode/pi sync/render
+├── migration/    # Init, reset, hook/credential helpers
+├── plan/         # Pure profile/harness/style/account precedence resolver
+├── profile/      # Profile CRUD, manifest, settings generation, sync, drift, and harness renderers
 │   ├── codex.go          # Global CODEX_HOME sync, TOML agent conversion, merged AGENTS.md + style
 │   ├── codex_accounts.go # Codex account metadata and codex-home/auth.json isolation
-│   └── render_codex.go   # Per-session CODEX_HOME render, mcp.json -> config.toml injection, auth link
+│   ├── pi.go             # Self-contained pi agent sync/reset/managed links & copies
+│   └── render_codex.go   # Content-addressed immutable CODEX_HOME renders & mcp_servers injection
 ├── source/       # Unified source system (providers, registries, installer, shadow links)
-└── symlink/      # Platform-specific symlink operations (unix/windows build tags)
+├── store/        # Shared atomic file/symlink writers (WriteAtomic) and sibling flock primitives
+├── symlink/      # Platform-specific symlink operations (unix/windows build tags)
+└── tree/         # Immutable File/Symlink Tree, O(1) Materialize snapshots, and write-ahead OwnedSyncer
 
 cmd/              # Cobra commands consolidated by command/feature area
 └── ccp/          # main package — the binary entry point

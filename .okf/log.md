@@ -1,8 +1,15 @@
 # Update Log
 
-## 2026-12-17
-* 19:43 **Creation**: Added [agy] custom_agents = false TOML config in profile.toml and cut release v0.71.0.
+## 2026-12-18
+* 06:54 **Update**: Fixed 6 bugs uncovered by red-team fuzzing and simulated E2E: Codex render fingerprint version+binary invalidation, Codex PreToolUse additionalContext preservation, PostToolUse IR block preservation (Codex native block + Agy stash lowering), mixed apply_patch Write/Edit matching + string tool_input handling, and flocked agy stash append/drain race.
+* 00:17 **Update**: Implemented two-layer canonical Hook IR (internal/hookadapt/ir.go) with AgyCodec and 14-event CodexCodec; generalized ccp hook-adapt <harness>; wired codex and agy sync/immutable renders through IR compilation and tests.
 
+## 2026-12-17
+* 23:57 **Update**: Fixed omp v19.7.1 CLI flag contract (output-schema, output-schema-mode), isolated XDG env in TestWorkspaceProfileInheritance_AllHarnesses, cleaned stale CLI hints in cmd/{profile,hub,run}.go, and migrated .okf bundle to v0.3.
+* 23:54 **Update**: Added 5 Go fuzz targets, 3 adversarial -race suites, and real-binary legacy E2E suite; hardened ValidateProfileName against control bytes and leading dash; cleaned stale --relink help in cmd/run.go; verified 5x10s fuzzing, 2x20k TLA+ simulations, full -race/go test, and verify.sh 7/7.
+* 23:22 **Update**: Thanos Lego-brick refactor: 4 bricks (store/plan/tree/harness), immutable renders, deleted custom plugin SDK and unused commands, collapsed formal suite to 2 TLA+ specs and 2 Lean 4 proofs
+* 21:14 **Update**: Fix all TLA+ and Lean 4 formal verification findings across locking, renders, sync, init/reset, which/shims, and usage Pick
+* 19:43 **Creation**: Added [agy] custom_agents = false TOML config in profile.toml and cut release v0.71.0.
 ## 2026-12-10
 * 18:08 **Update**: Released v0.70.0.
 * 07:37 **Update**: Added ccp which --all/-a, --harness/-H, and --json to inspect effective profiles, sources, account rules, and shim status per harness in the current folder.

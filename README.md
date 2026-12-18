@@ -1,36 +1,58 @@
-# ccp - Claude Code Profile Manager
+<div align="center">
 
-A CLI tool for managing multiple Claude Code **configuration profiles** via a central hub of reusable components.
+<img src="docs/assets/hero.png" alt="ccp - One Hub. Six Harnesses. Zero Drift." width="100%" />
 
-## What This Project Does
+<p>
+  <a href="https://github.com/samhvw8/claude-code-profile/releases/tag/v0.72.0"><img src="https://img.shields.io/badge/release-v0.72.0-E07A5F?style=flat-square" alt="Release v0.72.0" /></a>
+  <a href="https://go.dev/"><img src="https://img.shields.io/badge/go-1.27.1-38BDF8?style=flat-square&logo=go&logoColor=white" alt="Go 1.27.1" /></a>
+  <a href="verify/formal/"><img src="https://img.shields.io/badge/verified-TLA%2B%20%26%20Lean%204-2EA043?style=flat-square" alt="TLA+ and Lean 4 Verified" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-8B949E?style=flat-square" alt="MIT License" /></a>
+</p>
 
-**ccp** solves the configuration management problem for Claude Code power users:
+<p>
+  <strong>Manage skills, agents, hooks, rules, settings templates, and accounts from one central hub across six coding agents.</strong>
+</p>
 
-- **Central Hub**: Store all your skills, agents, hooks, rules, commands and output styles in one place (`~/.ccp/hub/`)
-- **Multiple Profiles**: Create purpose-specific configurations (quickfix, full-stack-dev, documentation)
-- **Settings Templates**: Complete `settings.json` templates referenced by name — what you see is what you get
-- **Sources**: Install skills and agents from GitHub or skills.sh; each item links into its source clone, so an update is one command
-- **Project Setup**: Copy hub items into any project's `.claude/` for team-shareable, git-committable config, or link a source's skills into one project for this machine only
-- **Concurrent Profiles**: Run different profiles simultaneously in different projects via mise/direnv
-- **Accounts**: Run one profile under several Claude logins, pick one per terminal, or let ccp pick the one with the most plan limit left
-- **Other Agents**: Mirror a profile into omp, opencode, Antigravity CLI (agy) and pi
-- **Symlink Architecture**: Profiles link to hub items, ensuring single-source-of-truth maintenance
-- **Instant Switching**: Switch between profiles globally or per-project via `CLAUDE_CONFIG_DIR`
+<p>
+  <a href="#installation">Install</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#six-built-in-harnesses">Six Harnesses</a> ·
+  <a href="#cross-harness-hook-ir">Hook IR</a> ·
+  <a href="#accounts-and-pools">Accounts</a> ·
+  <a href="#command-reference">Commands</a> ·
+  <a href="#verification">Verification</a>
+</p>
 
-## Problem
+</div>
 
-Claude Code reads one configuration folder. Different work modes need different skills, rules and settings, and Claude Code has no way to save, switch or share a configuration. Copying skills between setups creates maintenance work and configuration drift.
+---
+
+Coding agents each expect their own folder, rule frontmatter, hook wire format, and login store. Editing copies in six places creates drift immediately.
+
+`ccp` keeps one hub of skills, agents, hooks, rules, commands, output styles, and complete `settings.json` templates in `~/.ccp/hub/`. Profiles link what each workflow needs, render isolated snapshots per session, translate Claude Code hooks onto Codex CLI and Antigravity (`agy`), and let plain binaries inherit the current workspace profile through `~/.ccp/bin/` shims.
+
+## What ccp Gives You
+
+- **One central hub (`~/.ccp/hub/`):** Store skills, agents, hooks, rules, commands, output styles, and `settings-templates/` once and link them into any profile.
+- **Six built-in harnesses:** Keep **Claude Code**, **Codex CLI**, **Antigravity (`agy`)**, **omp**, **opencode**, and **pi** aligned with the active profile.
+- **Cross-harness Hook IR (`ccp hook-adapt`):** Translate Claude `hooks.json` rules, tool matchers, and JSON decisions onto Codex's 14 hook events (`apply_patch` -> `Edit`/`Write`, `spawn_agent` -> `Agent`/`Task`) and `agy`'s plugin hook contract.
+- **Isolated concurrent sessions:** `ccp run` materializes content-addressed snapshots under `~/.ccp/state/render/` so concurrent terminals on different profiles never touch global configs.
+- **Multi-account & quota-aware selection:** Run one Claude profile under multiple logins or pools (`auto:<pool>`), plus unbound multi-account credentials for `agy` and `codex`.
+- **Workspace profile inheritance:** Global shims in `~/.ccp/bin/` resolve the active profile per directory (`CCP_<H>_PROFILE` > `CLAUDE_CONFIG_DIR` > global `~/.claude` link).
 
 ## Installation
 
-```bash
-go install github.com/samhvw8/claude-code-profile/cmd/ccp@latest
-```
-
-Or install a prebuilt release binary with [mise](https://mise.jdx.dev):
+Install the prebuilt binary with [mise](https://mise.jdx.dev):
 
 ```bash
 mise use -g github:samhvw8/claude-code-profile
+```
+
+Or install with Go:
+
+```bash
+go install github.com/samhvw8/claude-code-profile/cmd/ccp@latest
 ```
 
 Or build from source:
@@ -44,363 +66,193 @@ go build -o ccp ./cmd/ccp
 ## Quick Start
 
 ```bash
-# Initialize from existing ~/.claude
+# 1. Migrate ~/.claude into ~/.ccp/{hub,profiles/default} and install ~/.ccp/bin shims
 ccp init
 
-# Search and install packages
+# 2. Search and install skills or packs from GitHub / skills.sh
 ccp find debugging
-ccp install owner/repo
+ccp install owner/repo skills/debugging --link default
 
-# Create a new profile
-ccp profile create quickfix --skills=debugging-core,git-basics
+# 3. Create a purpose-built profile and switch to it in this repo
+ccp profile create work --template opus-full --skills debugging
+ccp use work
 
-# Or use interactive mode
-ccp profile create dev -i
-
-# Switch active profile
-ccp use quickfix
-
-# Copy hub items into a project's .claude/
-ccp project add skills/coding agents/reviewer
-
-# Or link a repo's skills into this project only (this machine, kept out of git)
-ccp project install https://github.com/owner/repo skills/x --link
+# 4. Inspect effective profiles across all six agents and run isolation probes
+ccp which --all
+ccp doctor --probe all
 ```
 
 ## Architecture
 
-```
+<div align="center">
+  <img src="docs/assets/architecture.png" alt="ccp Composable Brick Architecture: store, plan, tree, hookadapt across six harnesses" width="100%" />
+</div>
+
+`ccp` separates mechanism into four small internal packages (`store` atomic locks, `plan` pure launch precedence, `tree` content-addressed snapshots & owned-file ledgers, and `hookadapt` the two-layer Hook IR) under a declarative six-harness registry (`internal/harness`).
+
+```text
 ~/.ccp/
-├── hub/                              # Single source of truth
+├── hub/                        # Single source of truth
 │   ├── skills/
 │   ├── agents/
 │   ├── hooks/
 │   ├── rules/
 │   ├── commands/
 │   ├── output-styles/
-│   ├── bundles/                      # Coupled items that link as one unit
-│   └── settings-templates/           # Complete settings.json templates
-│
-├── store/                            # Shared downloadable resources
-│   └── plugins/
-│       ├── marketplaces/
-│       └── cache/
-│
-├── sources/                          # Cloned source repositories
-│
+│   └── settings-templates/
 ├── profiles/
-│   ├── default/                      # Migrated from original ~/.claude
-│   │   ├── CLAUDE.md
-│   │   ├── settings.json
-│   │   ├── skills/                   # Symlinks → hub/skills/*
-│   │   ├── agents/                   # Symlinks → hub/agents/*
-│   │   ├── hooks/
-│   │   ├── rules/
-│   │   ├── profile.toml              # Manifest
-│   │   └── ...
-│   │
-│   └── shared/                       # Shared data (tasks, todos, etc.)
-│       ├── tasks/
-│       ├── todos/
-│       └── ...
-│
-├── accounts/                         # One folder per Claude login
-│   └── work1/                        # Own login; links everything else
-│       └── .ccp-account.toml         #   to its profile
-│
-├── state/                            # Machine-local: settings snapshots
-├── ccp.toml                          # Config + installed sources
-└── ccp.lock                          # Commit pinned for each source
+│   ├── default/                # Active Claude profile (CLAUDE.md, settings.json, symlinks, profile.toml)
+│   └── shared/                 # Shared runtime data (tasks, todos, history)
+├── accounts/                   # Per-login folders for claude, agy, and codex
+├── sources/                    # Cloned upstream git/package repositories (pinned in ccp.lock)
+├── bin/                        # Global shims on PATH (claude, codex, agy, opencode, omp, pi)
+├── state/
+│   ├── render/                 # Content-addressed immutable per-session snapshots
+│   └── <harness>.json          # Owned-file ledgers (never deletes user-authored files)
+├── ccp.toml                    # Global settings, rules, and installed sources
+└── ccp.lock                    # Pinned commit SHAs for reproducible bootstrap
 
-~/.claude → ~/.ccp/profiles/default   # Symlink to active profile
+~/.claude -> ~/.ccp/profiles/default
 ```
 
-## Commands
+## Six Built-in Harnesses
 
-### Core
+Every non-Claude harness stays opt-in until you run its first `ccp <harness> sync` (or `ccp profile sync --harness <h>`). After that, `ccp use -g`, `ccp link`, `ccp unlink`, `ccp profile sync`, and `ccp bootstrap` keep all opted-in harnesses synchronized.
+
+| Harness | Global Target | Mirrored Assets | Session Isolation (`ccp run`) | Multi-Account |
+|---------|---------------|-----------------|-------------------------------|---------------|
+| **Claude Code** | `~/.claude` | Native hub symlinks, `CLAUDE.md`, compiled `settings.json` | `CLAUDE_CONFIG_DIR` | Bound logins + pools (`--account auto:<pool>`) |
+| **Codex CLI** | `~/.codex` | `AGENTS.md`, skills (via hop symlinks), prompts, `agents/*.toml`, adapted `hooks.json` | `CODEX_HOME` snapshot + `mcp.json` injection | Unbound `codex-home/auth.json` + LRU pools |
+| **Antigravity (`agy`)** | `~/.gemini/config` | `AGENTS.md`/`GEMINI.md`, skill links, rules, `agents/`, `plugins/ccp/` (hooks, MCP, commands) | Per-session `--gemini_dir` snapshot + `plugins/` allowlist | Unbound `--app_data_dir` tokens + quota pick |
+| **omp (`oh-my-pi`)** | `~/.omp/agent` | `AGENTS.md`, `RULES.md`, skills, commands, agents, output style | `overlay.yml` / isolated agent config | Uses native `omp` providers |
+| **opencode** | `~/.config/opencode` | Agents, commands, output style rules | `OPENCODE_CONFIG_DIR` snapshot | Uses native `opencode` providers |
+| **pi** | `~/.pi/agent` | `AGENTS.md`, skills, `prompts/`, `APPEND_SYSTEM.md` | `CCP_PI_AGENT_DIR` / `--agent-dir` | Uses native `pi` providers |
+
+> [!TIP]
+> Set `[agy] custom_agents = false` in a profile's `profile.toml` to skip mirroring `agents/*.md` into `agy` and attach a fail-closed `PreToolUse` gate blocking `define_subagent` and non-built-in `invoke_subagent` types.
+
+## Cross-Harness Hook IR
+
+Claude Code hooks (`~/.ccp/hub/hooks/*/hooks.json`) compile through `internal/hookadapt` instead of running raw across mismatched agents:
+
+| Step | Claude Source | Codex Lowering (`CodexCodec`) | Agy Lowering (`AgyCodec`) |
+|------|---------------|-------------------------------|---------------------------|
+| **Static compile** | `Spec` rules from `hooks.json` | Filters 14 Codex events + command handlers; warns on unhooked hosted tools (`WebSearch`, `WebFetch`); keeps raw rules in `claude-hooks.json` (`0600`) | Filters 5 `agy` events + command handlers; skips scripts your own `hooks.json` already runs |
+| **Matcher rewrite** | Regex (`Write\|Edit`, `Bash`, `Task`) | `Edit`/`Write`/`MultiEdit` -> `apply_patch`, `Task`/`Agent` -> `spawn_agent`; complex regexes pass through `hook-adapt` | `Bash` -> `run_command\|manage_task`, `Edit` -> `edit_file\|replace_file_content`, etc. |
+| **Runtime Decode** | Native Claude payload | Normalizes `apply_patch` (`file_path`, `Write`/`Edit` on mixed/add patches) & `spawn_agent` (`Agent`/`Task`) with `CCP_HARNESS=codex` | Normalizes tool calls, args, and `mcp__<server>__<tool>` with `CCP_HARNESS=agy` |
+| **Runtime Encode** | Hook stdout / exit code `2` | Maps `additionalContext`, blocks `PostToolUse` / `Stop` (`continue: false` wins), validates `updatedInput.command`, omits `ask` safely on `PreToolUse` | Stashes tool context safely under flock to the next `PreInvocation`, maps `overwrite` and `terminationBehavior` |
+
+## Accounts and Pools
+
+Each account keeps its own credentials in `~/.ccp/accounts/<name>/` while reading skills, rules, and templates from the profile.
+
+```bash
+# Claude accounts (bound to a profile, optional pool)
+ccp account add work1 work --pool company
+ccp account add work2 work --pool company
+ccp run work --account auto:company        # picks account with most quota left
+
+# Unbound agy & codex accounts (usable on any profile)
+ccp account add agy1 --harness agy
+ccp account add cdx1 --harness codex
+ccp run work --account agy1 -- --model gemini-3-pro
+
+# Bind an account rule so plain binaries in ~/.ccp/bin follow it
+ccp account use auto:company --profile work
+ccp account use cdx1 --harness codex --profile work
+```
+
+### Workspace Profile Inheritance
+
+Every global shim in `~/.ccp/bin/` resolves profiles in strict order (`CCP_BYPASS=1` skips all overrides and runs the real underlying binary):
+
+1. `CCP_<HARNESS>_PROFILE` set in the directory's `mise.toml` (written by `ccp use <profile> --harness <h>`)
+2. Workspace `CLAUDE_CONFIG_DIR` (written by `ccp use <profile>`)
+3. Global `~/.claude` symlink (`ccp use <profile> -g`)
+
+```bash
+cd ~/work/api
+ccp use work
+ccp use personal --harness codex
+ccp which --all --json
+```
+
+## Command Reference
+
+<details>
+<summary><strong>Core: Init, Switching, Status, Diagnostics, and Accounts</strong></summary>
 
 | Command | Description |
 |---------|-------------|
-| `ccp init` | Migrate existing ~/.claude to ~/.ccp structure |
-| `ccp migrate` | Run migrations from older ccp versions |
-| `ccp use <profile> [-g]` | Switch profile (project or global) |
-| `ccp which` | Show current active profile |
-| `ccp status` | Show ccp status and health, and each account's plan usage |
-| `ccp account [list]` | List accounts with their profile, pool and plan usage |
-| `ccp account add <name> [<profile>] [--pool <p>]` | Create an account for a profile, optionally in a pool |
-| `ccp account pool <name> <pool>\|--clear` | Put an account in a pool (for `--account auto:<pool>`), or take it out |
-| `ccp account remove <name> [--all] [--force]` | Delete an account's login, or with `--all` its login and data; refused while a session runs on it |
-| `ccp doctor [--fix]` | Diagnose and fix common issues |
-| `ccp bootstrap` | New machine: sync sources from `ccp.toml`, then fix all profiles |
-| `ccp config shell` | Print the `ccp-use` shell function |
-| `ccp reset` | Remove ccp and restore `~/.claude` as a plain folder |
+| `ccp init [--dry-run] [--force]` | Migrate `~/.claude` into `~/.ccp/` and install `~/.ccp/bin/` shims |
+| `ccp use <profile> [-g] [--harness <h>] [--clear] [--show]` | Set or inspect active global or workspace profile |
+| `ccp which [-a\|--all] [-H\|--harness <h>] [-j\|--json] [--path]` | Inspect effective profiles, sources, account rules, and shims |
+| `ccp status [-j\|--json]` | Show active profile, synced harnesses, and account usage |
+| `ccp account [list\|add\|pool\|use\|remove]` | Manage Claude/agy/codex credential folders, pools, and default rules |
+| `ccp doctor [--fix] [--probe <harness\|all>] [--verify-omp]` | Diagnose links, run live harness isolation probes, and repair issues |
+| `ccp migrate [--dry-run]` | Install or refresh `~/.ccp/bin/` global harness shims |
+| `ccp reset [--force]` | Remove ccp ownership and restore `~/.claude` cleanly |
 
-### Profile Management
+</details>
+
+<details>
+<summary><strong>Profiles, Templates & Output Styles</strong></summary>
 
 | Command | Description |
 |---------|-------------|
-| `ccp profile create <name>` | Create new profile (flags or `-i` interactive) |
-| `ccp profile list` | List all profiles |
-| `ccp profile edit <name>` | Add/remove hub items |
-| `ccp profile sync [--all] [--harness h,...]` | Regenerate symlinks and settings; the active profile also syncs every opted-in harness |
-| `ccp profile fix <name>` | Reconcile profile to match manifest |
-| `ccp profile delete <name>` | Delete a profile |
+| `ccp profile create <name> [-i] [--from <p>] [--template <t>]` | Create a profile from flags, interactively, or cloned from another |
+| `ccp profile list [-j\|--json]` | List all profiles |
+| `ccp profile edit <name>` | Add or remove linked hub items |
+| `ccp profile capture [name] [--dry-run]` | Capture manual `settings.json` changes into the profile fragment |
+| `ccp profile check <name>` / `fix [name] [-f] [--all]` | Detect and repair broken links or manifest drift |
+| `ccp profile sync [name] [--all] [--harness <h>] [-f]` | Regenerate profile links, `settings.json`, and opted-in harnesses |
+| `ccp profile style [style\|none] [--profile <name>]` | Inspect or set the active output style across Claude and mirrored agents |
+| `ccp profile delete <name> [-f]` | Delete a profile |
+| `ccp template [list\|show\|create\|edit\|extract\|delete]` | Manage complete `settings.json` base templates |
 
-### Hub Management
+</details>
 
-| Command | Description |
-|---------|-------------|
-| `ccp hub list [type]` | List hub contents |
-| `ccp hub add <type> <path>` | Add item to hub |
-| `ccp hub show <type/name>` | Show hub item details |
-| `ccp hub edit <type/name>` | Edit a hub item in $EDITOR |
-| `ccp hub update` | Update hub items from their source repositories |
-| `ccp hub remove <type/name>` | Remove item from hub |
-| `ccp link [profile] [item]` | Link hub item to profile |
-| `ccp unlink <profile> <item>` | Unlink hub item from profile |
-
-An output style (`output-styles/<name>.md`) becomes selectable in Claude Code once linked; the profile's `outputStyle` setting picks one.
-
-### Bundles
-
-A bundle groups coupled items (for example a skill, its hook and its agent) that must travel together. Its members can't be linked on their own: the bundle links, unlinks and is removed as one unit.
+<details>
+<summary><strong>Hub, External Sources & Machine Bootstrap</strong></summary>
 
 | Command | Description |
 |---------|-------------|
-| `ccp bundle create <name>` | Create a bundle from hub items |
-| `ccp bundle list` | List bundles in the hub |
-| `ccp bundle show <name>` | Show a bundle's members |
-| `ccp bundle remove <name>` | Remove a bundle from the hub |
+| `ccp hub [list\|add\|show\|edit\|update\|remove]` | Manage hub skills, agents, hooks, rules, commands, and styles |
+| `ccp link [profile] [item]` / `unlink <profile> <item>` | Link or unlink hub items on a profile |
+| `ccp find <query>` | Search skills.sh or GitHub registries |
+| `ccp source [add\|list\|install\|update\|remove]` | Track upstream git/HTTP repositories in `ccp.toml` + `ccp.lock` |
+| `ccp install [source] [items...] [--link <p>] [--clone]` | Shadow-link or clone upstream items into `~/.ccp/hub/` |
+| `ccp bootstrap [--push]` | Reinstall sources at `ccp.lock` commits and sync all profiles on a new machine |
 
-### Project Setup
+</details>
 
-| Command | Description |
-|---------|-------------|
-| `ccp project add [items...] [-i]` | Copy hub items into project's `.claude/` |
-| `ccp project install <source> [items...] [-a] [-i]` | Copy items from a source into project's `.claude/` |
-| `ccp project install <source> [items...] --link` | Link items instead, recorded in the project's own `ccp.toml`/`ccp.lock` |
-| `ccp project install` | Recreate the links of the project's `ccp.toml` (new machine, deleted link) |
-| `ccp project update [source]` | Update the project's linked sources and its `ccp.lock` |
-| `ccp project list` | List items in project's `.claude/` (linked items show their source) |
-| `ccp project remove [items...]` | Remove items from project's `.claude/` (a link only; the clone stays) |
+<details>
+<summary><strong>Other Harnesses (Sync, Status & Clean Removal)</strong></summary>
 
-Copies are local to the project and can be committed. Links point into `~/.ccp/sources/`, so they are for this machine only: ccp writes the source to `<project>/ccp.toml` (not the synced `~/.ccp/ccp.toml`) and adds `ccp.toml`, `ccp.lock` and each link to `.git/info/exclude`. A real file or folder in the way is never replaced.
+Each subcommand mirrors the profile safely with owned-file tracking so user files stay untouched:
 
-### Other Agents (omp, opencode, agy, pi)
+- `ccp codex [sync|status|remove] [profile]`
+- `ccp agy [sync|status|remove] [profile]`
+- `ccp opencode [sync|status|remove] [profile]`
+- `ccp omp [sync|link|unlink|list] [profile]`
+- `ccp pi [sync|status|remove] [profile]`
 
-omp (oh-my-pi) reads its own config from `~/.omp/agent/` and only loads `~/.claude` when its `enabledProviders` setting opts in, so ccp mirrors a profile into omp's agent directory. Only items omp actually loads are linked (skills with descriptions, agents with a description and a resolvable model, commands); rules and Claude hooks are reported as inert instead, because omp surfaces a rule only with `description`/`alwaysApply` frontmatter and imports hooks as modules. `ccp omp` is hidden — run `ccp omp --help` for it.
+</details>
 
-| Command | Description |
-|---------|-------------|
-| `ccp omp link skills/debugging commands/ship.md` | Link hub items into `~/.omp/agent/` |
-| `ccp omp link` | Interactive selection of items not linked yet |
-| `ccp omp sync [profile]` | Mirror a profile's skills and commands to omp |
-| `ccp omp list [profile] [--json]` | List links and show what a sync would change |
-| `ccp omp unlink skills/debugging` | Remove ccp links from omp |
-| `ccp omp unlink` / `--all` | Interactive selection, or remove everything ccp set up |
-| `ccp omp --profile work sync` | Target an omp named profile |
+## Verification
 
-Once anything is linked, `ccp use <profile> -g` syncs omp against the profile you switched to, including its global context: `~/.omp/agent/AGENTS.md` → the profile's `CLAUDE.md`, and `RULES.md` generated from the profile's rules. `ccp doctor` reports omp links too: broken ones (the hub item is gone) and drift against the active profile.
+State transitions, lock boundaries, precedence rules, and adapter safety invariants in `ccp` are formally specified and machine-checked under [`verify/formal/`](verify/formal/):
 
-The other agents have a hidden `sync` command each. After the first sync, ccp keeps them current on `ccp use -g`, on link and unlink in the active profile, and on `ccp bootstrap`. ccp records the files it writes and replaces or removes only those; a file you wrote or edited is left alone and reported.
-
-| Command | Description |
-|---------|-------------|
-| `ccp opencode sync [profile]` | Write converted copies of the profile's agents and commands into `~/.config/opencode`, plus its output style |
-| `ccp agy sync [profile]` | Mirror the profile into Antigravity CLI (`~/.gemini/config`): `AGENTS.md` links to `CLAUDE.md`, skills are linked, rules and agents are converted copies, the output style goes into `GEMINI.md` |
-| `ccp pi sync [profile]` | Write the profile's output style into pi's `APPEND_SYSTEM.md` |
-
-### Package Management
-
-| Command | Description |
-|---------|-------------|
-| `ccp find <query>` | Search skills.sh for packages |
-| `ccp install [owner/repo] [items...]` | Install from a package, or sync all sources from `ccp.toml` |
-| `ccp install owner/repo <item> --link .` | Install and link to the active profile (or name a profile) |
-| `ccp install owner/repo <item> --clone` | Copy the item into the hub as a local item you can edit |
-| `ccp source list` | List installed sources |
-| `ccp source update` | Update installed sources |
-| `ccp source remove <name>` | Remove a source |
-
-An installed item is a shadow: a symlink into the source's clone, so `ccp source update` updates it in place. `ccp.lock` pins each source's commit, and `ccp install` with no arguments checks out those commits on another machine.
-
-### Settings Templates
-
-| Command | Description |
-|---------|-------------|
-| `ccp template list` | List settings templates |
-| `ccp template show <name>` | Display template JSON |
-| `ccp template create <name>` | Create new template |
-| `ccp template edit <name>` | Edit in $EDITOR |
-| `ccp template extract <name>` | Extract from profile's settings |
-
-## Profile Activation
-
-### Global (symlink)
-
-```bash
-ccp use quickfix -g
-# ~/.claude → ~/.ccp/profiles/quickfix
-```
-
-### Per-Project (mise)
-
-`ccp use dev` in a project writes this for you:
-
-```toml
-# mise.toml
-[env]
-CLAUDE_CONFIG_DIR = "~/.ccp/profiles/dev"
-```
-
-### Per-Project (direnv)
-
-```bash
-# .envrc
-export CLAUDE_CONFIG_DIR="$HOME/.ccp/profiles/dev"
-```
-
-### One terminal or one command
-
-```bash
-ccp session dev                      # a new shell with the profile active
-ccp run dev -- claude --continue     # one command; the default command is claude
-eval "$(ccp env dev)"                # this terminal only
-```
-
-Everything after `--` is the command and its arguments. When the first word after `--` starts with `-`, the words are arguments for the default command (`ccp run dev -- --continue` runs `claude --continue`).
-
-Claude Code loads the profile's `CLAUDE.md` and rules from `CLAUDE_CONFIG_DIR` (or the `~/.claude` symlink) by itself. Don't wrap `claude` in an alias that adds `--add-dir`: since Claude Code 2.1.326 that asks for workspace trust on every start.
-
-## Accounts
-
-One profile can run under several Claude logins. Each account is a folder in `~/.ccp/accounts/<name>/` with its own login; everything else links to the profile, so skills, settings and history stay the same.
-
-Add each account, then log in once. Type `/login` in Claude Code:
-
-```bash
-ccp account add work1 work       # account work1 for profile work
-ccp run --account work1          # log in with /login
-ccp account add work2 work
-ccp run --account work2
-ccp account                      # list accounts and their usage
-```
-
-An account can also be an Antigravity CLI (`agy`) login. `ccp run` on it starts `agy`:
-
-```bash
-ccp account add agy1 work --harness agy
-ccp run --account agy1                   # sign in once
-ccp run --account agy1 -- --model <m>    # agy flags only: no need to name agy
-```
-
-Then use them:
-
-```bash
-ccp run --account work2                          # this account, its own profile
-ccp run work --account auto                      # the account with the most limit left
-ccp run work --account auto -- claude --resume   # with claude flags
-ccp run work --account auto -- --resume          # flags only: they go to the default command (claude, or agy when every account is agy)
-eval "$(ccp env work --account auto)"            # this terminal only
-ccp status                                       # each account's 5-hour and weekly usage
-```
-
-To make plain `claude` pick the account by itself, bind an account rule to the profile. `ccp use` picks the profile a place loads; `ccp account use` picks the account that profile runs on, wherever it loads:
-
-```bash
-ccp account use auto --profile work   # or a name (work1), or auto:<pool>
-# once: put ~/.ccp/bin first on PATH (ccp prints the mise _.path line)
-cd ~/work/acme && ccp use work        # this folder loads profile work
-claude                                # runs on work's account with the most limit left
-```
-
-The rule is `account = "..."` in the profile's `profile.toml`, followed by the shim `~/.ccp/bin/claude`. A session already on an account keeps it. With no rule, or no usable account, `claude` runs as it would without the shim (with a line on stderr in the second case). `ccp use <p> --accounts` is deprecated.
-
-Seats used from several profiles can share a **pool**:
-
-```bash
-ccp account pool work1 company           # work1 joins pool company (any profile)
-ccp run client --account auto:company    # the pool's freest account, relinked to client if no session runs on it
-ccp account use auto:company --profile client # plain claude on client picks from the pool
-```
-
-`ccp account pool` works on an account that already exists and keeps its login. An account is in one pool at most; `ccp account pool work1 --clear` takes it out.
-
-`ccp run` relinks a Claude account only while no Claude Code process runs on it; `ccp env` and `ccp session` never relink and only take pool members already linked to the profile.
-
-`--account auto` picks among the accounts linked to the profile, once, when the command starts. It reads each account's plan usage from Claude's usage endpoint (cached 5 minutes) and prefers an account under 80% of its 5-hour limit and 95% of its weekly limit. When usage is unknown or equal, it picks the account used least recently. ccp never refreshes a token and never switches accounts in a running session: to move off a busy account, start Claude Code again.
-
-Remove an account when you no longer need it. ccp refuses while a session runs on it:
-
-```bash
-ccp account remove work1         # delete only the login; the folder and pool stay, so you can log in again
-ccp account remove work1 --all   # delete the login and the account folder (for agy, also its data folder)
-```
-
-`ccp migrate --accounts [--dry-run]` moves each profile's existing login into the account of the same name.
-
-To make your personal login the default account, run this from a plain terminal (not inside Claude Code, or the migration refuses):
-
-```bash
-ccp migrate --accounts                      # profile default's login -> account default
-ccp account use default --profile default   # rule + the shim ~/.ccp/bin/claude
-# once per machine: put ~/.ccp/bin first on PATH, e.g. in ~/.config/mise/config.local.toml
-#   [env]
-#   _.path = ["{{env.HOME}}/.ccp/bin"]
-claude auth status                          # new shell: configDirectory ~/.ccp/accounts/default
-```
-
-There is no separate global account: the global default is the rule of the global profile (`~/.claude`). On another machine that shares `profile.toml` through dotfiles, upgrade ccp to 0.62.0 or later **before** pulling (an older ccp drops the `account` line when it rewrites the file), then migrate and add the PATH entry there.
-
-## Profile Manifest
-
-Each profile has a `profile.toml` manifest:
-
-```toml
-version = 3
-name = "quickfix"
-description = "Minimal bug-fixing configuration"
-settings-template = "opus-full"   # Optional settings template
-
-[hub]
-skills = ["debugging-core", "git-basics"]
-hooks = ["pre-commit-lint"]
-rules = ["minimal-change"]
-commands = ["quick-test"]
-```
-
-Data directories (tasks, todos, history) are always shared across profiles.
-
-## Shell Completion
-
-```bash
-# Bash
-source <(ccp completion bash)
-
-# Zsh
-ccp completion zsh > "${fpath[1]}/_ccp"
-
-# Fish
-ccp completion fish | source
-```
-
-## Machine Migration
-
-Keep `~/.ccp/ccp.toml`, `~/.ccp/ccp.lock`, the hub and the profiles in your dotfiles (chezmoi, a dotfiles repo, stow). On the new machine:
-
-```bash
-# restore your dotfiles, then:
-ccp bootstrap   # syncs sources at the pinned commits and fixes all profiles
-```
-
-With chezmoi, `ccp bootstrap --push` adds local-only hub items, `ccp.toml` and the profiles to chezmoi.
+- **TLA+ (`everystate`):** [`ImmutableRenderAndAccount.tla`](verify/formal/ImmutableRenderAndAccount.tla) and [`OwnedSyncAndReset.tla`](verify/formal/OwnedSyncAndReset.tla) verified exhaustively and across 20,000 simulated traces per model.
+- **Lean 4:** [`PlanAndPickProofs.lean`](verify/formal/lean/PlanAndPickProofs.lean) and [`TreeAndIsolationProofs.lean`](verify/formal/lean/TreeAndIsolationProofs.lean) proving precedence, bypass isolation, and cross-profile pool safety.
+- **Go Fuzzing & End-to-End Harness:** Fuzz targets across `store`, `plan`, `tree`, `profile`, and `hookadapt`, `-race` stress tests, and 7 real-binary E2E journeys in `mise run verify`.
 
 ## Development
 
 ```bash
-go test ./...              # Run tests
-go build -o ccp ./cmd/ccp  # Build
-go install ./cmd/ccp       # Install locally
+go build -o ccp ./cmd/ccp   # Build binary
+go test ./...               # Run test suite
+mise run verify             # Run go vet, 7 real-binary E2E scenarios, and formal checks
 ```
 
 ## License
