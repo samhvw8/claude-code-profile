@@ -190,6 +190,7 @@ func runClaudeHooks(harnessName string, entries []config.HookEntry, subject stri
 			ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "sh", "-c", c.Command)
+			configureHookProcessGroup(cmd)
 			cmd.Stdin = bytes.NewReader(input)
 			var out, errOut bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &out, &errOut

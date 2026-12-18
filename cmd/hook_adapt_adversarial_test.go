@@ -84,7 +84,7 @@ func TestAdversarial_HookTimeoutAndNoiseResilience(t *testing.T) {
 			map[string]any{
 				"matcher": "Bash",
 				"hooks": []any{
-					map[string]any{"type": "command", "command": "sleep 3", "timeout": 1},
+					map[string]any{"type": "command", "command": "sleep 5 & wait", "timeout": 1},
 					map[string]any{"type": "command", "command": "echo 'garbage non json line'; exit 0", "timeout": 2},
 				},
 			},

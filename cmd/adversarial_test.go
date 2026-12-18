@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -65,6 +66,13 @@ func TestAdversarial_ConcurrentPrepareRunAndProfileSwitch(t *testing.T) {
 	home := filepath.Dir(paths.GlobalClaudeDir)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	fakeBin := t.TempDir()
+	for _, bin := range []string{"claude", "agy", "codex", "opencode", "omp", "pi"} {
+		if err := os.WriteFile(filepath.Join(fakeBin, bin), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if _, err := profile.CreateAgyAccount(paths, "agy-1"); err != nil {
 		t.Fatal(err)
 	}
