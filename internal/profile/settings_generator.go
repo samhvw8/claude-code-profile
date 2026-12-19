@@ -11,8 +11,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
 )
 
 func resolveHooksJSON(profileHookDir, fallbackDir string, errCtx string, hooks map[config.HookType][]config.SettingsHookEntry) (bool, error) {
@@ -125,7 +125,7 @@ func buildLegacyCommand(hookManifest *hub.HookManifest, profileHooksDir, hookNam
 }
 
 func snapshotPath(paths *config.Paths, profileDir string) string {
-	return filepath.Join(paths.CcpDir, "state", "settings", filepath.Base(profileDir)+".json")
+	return filepath.Join(paths.HordoDir, "state", "settings", filepath.Base(profileDir)+".json")
 }
 
 // MoveSettingsSnapshot follows a profile rename; RemoveSettingsSnapshot a delete.
@@ -442,7 +442,7 @@ func readSettingsMap(profileDir string) (map[string]any, error) {
 	}
 	var m map[string]any
 	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("settings.json is not valid JSON (%v): fix it, or regenerate it with 'ccp profile sync --force', which keeps the old file as settings.json.bak", err)
+		return nil, fmt.Errorf("settings.json is not valid JSON (%v): fix it, or regenerate it with 'hordo profile sync --force', which keeps the old file as settings.json.bak", err)
 	}
 	if m == nil {
 		m = make(map[string]any)

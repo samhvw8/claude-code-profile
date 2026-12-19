@@ -7,7 +7,7 @@ import (
 )
 
 type Paths struct {
-	CcpDir, ClaudeDir, GlobalClaudeDir, HubDir, ProfilesDir, SharedDir, StoreDir string
+	HordoDir, ClaudeDir, GlobalClaudeDir, HubDir, ProfilesDir, SharedDir, StoreDir string
 }
 
 type HubItemType string
@@ -72,14 +72,25 @@ func SharedPluginStoreItems() []PluginStoreItem {
 	return []PluginStoreItem{PluginStoreMarketplaces, PluginStoreCache, PluginStoreKnownMarketplaces, PluginStoreInstallCountsCache}
 }
 
+// Env returns os.Getenv(primary) when non-empty, falling back to os.Getenv(legacy).
+func Env(primary, legacy string) string {
+	if v := os.Getenv(primary); v != "" {
+		return v
+	}
+	if legacy != "" {
+		return os.Getenv(legacy)
+	}
+	return ""
+}
+
 func ResolvePaths() (*Paths, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
-	ccpDir := os.Getenv("CCP_DIR")
-	if ccpDir == "" {
-		ccpDir = filepath.Join(home, ".ccp")
+	hordoDir := Env("HORDO_DIR", "CCP_DIR")
+	if hordoDir == "" {
+		hordoDir = filepath.Join(home, ".hordo")
 	}
 	globalClaudeDir := filepath.Join(home, ".claude")
 	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
@@ -87,22 +98,22 @@ func ResolvePaths() (*Paths, error) {
 		claudeDir = globalClaudeDir
 	}
 	return &Paths{
-		CcpDir:          ccpDir,
+		HordoDir:        hordoDir,
 		ClaudeDir:       claudeDir,
 		GlobalClaudeDir: globalClaudeDir,
-		HubDir:          filepath.Join(ccpDir, "hub"),
-		ProfilesDir:     filepath.Join(ccpDir, "profiles"),
-		SharedDir:       filepath.Join(ccpDir, "profiles", "shared"),
-		StoreDir:        filepath.Join(ccpDir, "store"),
+		HubDir:          filepath.Join(hordoDir, "hub"),
+		ProfilesDir:     filepath.Join(hordoDir, "profiles"),
+		SharedDir:       filepath.Join(hordoDir, "profiles", "shared"),
+		StoreDir:        filepath.Join(hordoDir, "store"),
 	}, nil
 }
 
 func (p *Paths) ProfileDir(name string) string { return filepath.Join(p.ProfilesDir, name) }
-func (p *Paths) AccountsDir() string           { return filepath.Join(p.CcpDir, "accounts") }
+func (p *Paths) AccountsDir() string           { return filepath.Join(p.HordoDir, "accounts") }
 func (p *Paths) AccountDir(name string) string { return filepath.Join(p.AccountsDir(), name) }
-func (p *Paths) HarnessesDir() string          { return filepath.Join(p.CcpDir, "harnesses") }
-func (p *Paths) HarnessStateDir() string       { return filepath.Join(p.CcpDir, "state", "harnesses") }
-func (p *Paths) RenderRootDir() string         { return filepath.Join(p.CcpDir, "state", "render") }
+func (p *Paths) HarnessesDir() string          { return filepath.Join(p.HordoDir, "harnesses") }
+func (p *Paths) HarnessStateDir() string       { return filepath.Join(p.HordoDir, "state", "harnesses") }
+func (p *Paths) RenderRootDir() string         { return filepath.Join(p.HordoDir, "state", "render") }
 func (p *Paths) RenderDir(harness, key string) string {
 	return filepath.Join(p.RenderRootDir(), harness, key)
 }
@@ -117,8 +128,8 @@ func (p *Paths) SharedDataDir(dataType DataItemType) string {
 	return filepath.Join(p.SharedDir, string(dataType))
 }
 func (p *Paths) PluginsDir() string   { return filepath.Join(p.HubDir, "plugins") }
-func (p *Paths) SourcesDir() string   { return filepath.Join(p.CcpDir, "sources") }
-func (p *Paths) RegistryPath() string { return filepath.Join(p.CcpDir, "registry.toml") }
+func (p *Paths) SourcesDir() string   { return filepath.Join(p.HordoDir, "sources") }
+func (p *Paths) RegistryPath() string { return filepath.Join(p.HordoDir, "registry.toml") }
 func (p *Paths) SourceDir(sourceID string) string {
 	return filepath.Join(p.SourcesDir(), strings.ReplaceAll(sourceID, "/", "--"))
 }

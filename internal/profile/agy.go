@@ -8,8 +8,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/symlink"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/symlink"
 )
 
 func AgyConfigDir() string {
@@ -21,7 +21,7 @@ func AgyConfigDir() string {
 }
 
 func agyStatePath(paths *config.Paths) string {
-	return filepath.Join(paths.CcpDir, "state", "agy.json")
+	return filepath.Join(paths.HordoDir, "state", "agy.json")
 }
 
 func AgyOptedIn(paths *config.Paths) bool {
@@ -245,7 +245,7 @@ func agySyncSkills(paths *config.Paths, p *Profile, skillsDir string, result *Ag
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	realDir, realCcp := ompRealPath(skillsDir), ompRealPath(paths.CcpDir)
+	realDir, realCcp := ompRealPath(skillsDir), ompRealPath(paths.HordoDir)
 	for _, e := range entries {
 		if _, wanted := want[e.Name()]; wanted || keep[e.Name()] {
 			continue
@@ -302,7 +302,7 @@ func agySyncAgentsMd(paths *config.Paths, p *Profile, dir string, result *AgyRes
 	symMgr := symlink.New()
 	agentsPath, claudeMd := filepath.Join(dir, "AGENTS.md"), filepath.Join(p.Path, "CLAUDE.md")
 	if _, err := os.Stat(claudeMd); err == nil {
-		linked, err := ompReplaceLink(symMgr, agentsPath, claudeMd, paths.CcpDir)
+		linked, err := ompReplaceLink(symMgr, agentsPath, claudeMd, paths.HordoDir)
 		switch {
 		case errors.Is(err, errOmpPathOccupied):
 			result.Occupied = append(result.Occupied, "AGENTS.md")
@@ -313,7 +313,7 @@ func agySyncAgentsMd(paths *config.Paths, p *Profile, dir string, result *AgyRes
 		}
 		return nil
 	}
-	if _, _, isCcpLink := resolveCcpLink(symMgr, agentsPath, paths.CcpDir); isCcpLink {
+	if _, _, isCcpLink := resolveCcpLink(symMgr, agentsPath, paths.HordoDir); isCcpLink {
 		if err := os.Remove(agentsPath); err != nil {
 			return err
 		}
@@ -333,13 +333,13 @@ func AgyManagedLinks(paths *config.Paths) []string {
 		entries, _ := os.ReadDir(filepath.Join(dir, "skills"))
 		for _, e := range entries {
 			path := filepath.Join(dir, "skills", e.Name())
-			if _, _, ok := resolveCcpLink(symMgr, path, paths.CcpDir); ok {
+			if _, _, ok := resolveCcpLink(symMgr, path, paths.HordoDir); ok {
 				links = append(links, path)
 			}
 		}
 	}
 	agentsPath := filepath.Join(dir, "AGENTS.md")
-	if _, _, ok := resolveCcpLink(symMgr, agentsPath, paths.CcpDir); ok {
+	if _, _, ok := resolveCcpLink(symMgr, agentsPath, paths.HordoDir); ok {
 		links = append(links, agentsPath)
 	}
 	return links

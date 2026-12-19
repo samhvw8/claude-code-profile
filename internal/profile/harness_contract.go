@@ -290,8 +290,8 @@ func ProbeCodexNoLeak(exe, scratchDir string) error {
 			return err
 		}
 	}
-	env := WithEnv(withoutEnvSlice(os.Environ(), "CODEX_HOME", "CCP_RENDER"),
-		"CODEX_HOME="+home, "CCP_BYPASS=1")
+	env := WithEnv(withoutEnvSlice(os.Environ(), "CODEX_HOME", "HORDO_RENDER", "CCP_RENDER"),
+		"CODEX_HOME="+home, "HORDO_BYPASS=1", "CCP_BYPASS=1")
 	run := func(args ...string) (string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -359,7 +359,7 @@ func ProbeOmpNoLeak(exe, scratchDir string) error {
 	cmd := exec.CommandContext(ctx, exe, "--append-system-prompt="+appendPath, "--mode", "rpc", "--no-session")
 	cmd.Stdin = strings.NewReader("{\"id\":\"probe\",\"type\":\"get_state\"}\n")
 	cmd.Env = WithEnv(withoutEnvSlice(os.Environ(), "CLAUDE_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE"),
-		"PI_CODING_AGENT_DIR="+globalDir, "PI_CONFIG_FILES="+overlayPath, "CCP_BYPASS=1")
+		"PI_CODING_AGENT_DIR="+globalDir, "PI_CONFIG_FILES="+overlayPath, "HORDO_BYPASS=1", "CCP_BYPASS=1")
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if err := cmd.Run(); err != nil {

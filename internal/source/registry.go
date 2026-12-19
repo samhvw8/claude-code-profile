@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 const RegistryVersion = 1
@@ -44,18 +44,18 @@ func (r *Registry) relativePath(path string) string {
 }
 
 func LoadRegistry(path string) (*Registry, error) {
-	ccpDir := filepath.Dir(path)
-	ccpConfig, err := config.LoadCcpConfig(ccpDir)
+	hordoDir := filepath.Dir(path)
+	hordoConfig, err := config.LoadHordoConfig(hordoDir)
 	if err != nil {
-		return nil, fmt.Errorf("load ccp.toml: %w", err)
+		return nil, fmt.Errorf("load hordo.toml: %w", err)
 	}
-	if len(ccpConfig.Sources) > 0 {
-		lock, err := config.LoadCcpLock(ccpDir)
+	if len(hordoConfig.Sources) > 0 {
+		lock, err := config.LoadHordoLock(hordoDir)
 		if err != nil {
-			return nil, fmt.Errorf("load ccp.lock: %w", err)
+			return nil, fmt.Errorf("load hordo.lock: %w", err)
 		}
-		r := NewRegistry(ccpDir)
-		for id, src := range ccpConfig.Sources {
+		r := NewRegistry(hordoDir)
+		for id, src := range hordoConfig.Sources {
 			locked, ok := lock.Sources[id]
 			if !ok {
 				locked = config.LockedSource{Commit: src.Commit, Checksum: src.Checksum}
@@ -69,10 +69,10 @@ func LoadRegistry(path string) (*Registry, error) {
 		return r, nil
 	}
 
-	data, err := os.ReadFile(filepath.Join(ccpDir, "registry.toml"))
+	data, err := os.ReadFile(filepath.Join(hordoDir, "registry.toml"))
 	if err != nil {
 		if os.IsNotExist(err) {
-			return NewRegistry(ccpDir), nil
+			return NewRegistry(hordoDir), nil
 		}
 		return nil, err
 	}
@@ -83,7 +83,7 @@ func LoadRegistry(path string) (*Registry, error) {
 	if err := toml.Unmarshal(data, &legacy); err != nil {
 		return nil, fmt.Errorf("parse registry.toml: %w", err)
 	}
-	r := &Registry{Sources: legacy.Sources, ccpDir: ccpDir}
+	r := &Registry{Sources: legacy.Sources, ccpDir: hordoDir}
 	if r.Sources == nil {
 		r.Sources = make(map[string]Source)
 	}
@@ -94,12 +94,12 @@ func (r *Registry) Save() error {
 	if err := os.MkdirAll(r.ccpDir, 0755); err != nil {
 		return err
 	}
-	ccpConfig, err := config.LoadCcpConfig(r.ccpDir)
+	ccpConfig, err := config.LoadHordoConfig(r.ccpDir)
 	if err != nil {
-		ccpConfig = config.DefaultCcpConfig()
+		ccpConfig = config.DefaultHordoConfig()
 	}
 	ccpConfig.Sources = make(map[string]config.SourceConfig)
-	lock := &config.CcpLock{Sources: make(map[string]config.LockedSource)}
+	lock := &config.HordoLock{Sources: make(map[string]config.LockedSource)}
 	for id, src := range r.Sources {
 		ccpConfig.Sources[id] = config.SourceConfig{
 			Registry: src.Registry, Provider: src.Provider, URL: src.URL,

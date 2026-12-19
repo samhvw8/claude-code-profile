@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 const githubAPIBase = "https://api.github.com"

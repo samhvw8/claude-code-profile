@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
 )
 
 // OutputStyle is the style a profile's settings select.
@@ -84,7 +84,7 @@ func ActiveOutputStyle(p *Profile) StyleSelection {
 			Unknown: true,
 		}
 	}
-	return StyleSelection{Note: fmt.Sprintf("outputStyle '%s' matches no linked output style — link it with 'ccp link %s output-styles/<file>'", selected, p.Name)}
+	return StyleSelection{Note: fmt.Sprintf("outputStyle '%s' matches no linked output style — link it with 'hordo link %s output-styles/<file>'", selected, p.Name)}
 }
 
 // ListOutputStyles returns the linked output styles in profile p, sorted by file name.
@@ -123,7 +123,7 @@ func ResolveOutputStyle(p *Profile, override string) (StyleSelection, error) {
 		return StyleSelection{}, fmt.Errorf("output style %q is ambiguous: matches %s", trimmed, strings.Join(ambig, " and "))
 	}
 	if len(styles) == 0 {
-		return StyleSelection{}, fmt.Errorf("profile %q has no linked output styles — link one with 'ccp link %s output-styles/<file>'", p.Name, p.Name)
+		return StyleSelection{}, fmt.Errorf("profile %q has no linked output styles — link one with 'hordo link %s output-styles/<file>'", p.Name, p.Name)
 	}
 	names := make([]string, len(styles))
 	for i, s := range styles {

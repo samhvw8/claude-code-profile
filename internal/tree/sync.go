@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/samhvw8/claude-code-profile/internal/store"
+	"github.com/samhvw8/harness-ordo/internal/store"
 )
 
 // OwnedState records files and symlinks managed by ccp for a target directory.

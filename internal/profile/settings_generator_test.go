@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
 )
 
 func TestResolvePluginRootPath(t *testing.T) {
@@ -371,7 +371,7 @@ func TestRegenerateSettings_WritesValidJSON(t *testing.T) {
 	os.MkdirAll(hubDir, 0755)
 	os.MkdirAll(filepath.Join(profileDir, "hooks"), 0755)
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{
 		Hub: HubLinks{},
 	}
@@ -426,7 +426,7 @@ func TestRegenerateSettings_WithTemplateAndHooks(t *testing.T) {
 	hookData, _ := json.Marshal(hooksJSON)
 	os.WriteFile(filepath.Join(hookDir, "hooks.json"), hookData, 0644)
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{
 		SettingsTemplate: "regen-tmpl",
 		Hub:              HubLinks{Hooks: []string{"regen-hook"}},
@@ -682,7 +682,7 @@ func TestGenerateSettingsHooks_HubFallbackWithoutProfileSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{
 		Hub: HubLinks{
 			Hooks:   []string{"impeccable"},
@@ -787,7 +787,7 @@ func TestGenerateSettingsHooks_DeduplicatesHubAndBundleHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{
 		Hub: HubLinks{
 			Hooks:   []string{"shared-hook"},
@@ -820,7 +820,7 @@ func TestGenerateSettingsHooks_MalformedHooksJSONReturnsError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{Hub: HubLinks{Hooks: []string{"broken-json"}}}
 
 	if _, err := GenerateSettingsHooks(paths, profileDir, manifest); err == nil {

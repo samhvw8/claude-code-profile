@@ -4,9 +4,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/symlink"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/symlink"
 )
 
 // DriftType represents the type of configuration drift.

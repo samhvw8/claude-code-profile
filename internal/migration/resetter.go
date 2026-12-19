@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 // Resetter handles the reset/uninstall process.
@@ -17,11 +17,11 @@ type Resetter struct {
 
 func NewResetter(paths *config.Paths) *Resetter { return &Resetter{paths: paths} }
 
-// Execute restores the active profile to ~/.claude and removes ~/.ccp.
+// Execute restores the active profile to ~/.claude and removes ~/.hordo.
 func (r *Resetter) Execute() error {
 	rawTarget, err := os.Readlink(r.paths.ClaudeDir)
 	if err != nil {
-		return fmt.Errorf("failed to read symlink %s: %w (is ccp initialized?)", r.paths.ClaudeDir, err)
+		return fmt.Errorf("failed to read symlink %s: %w (is hordo initialized?)", r.paths.ClaudeDir, err)
 	}
 	activeProfile := rawTarget
 	if !filepath.IsAbs(activeProfile) {
@@ -58,8 +58,8 @@ func (r *Resetter) Execute() error {
 	if r.BeforeRemoveCcp != nil {
 		r.BeforeRemoveCcp()
 	}
-	if err := os.RemoveAll(r.paths.CcpDir); err != nil {
-		return fmt.Errorf("failed to remove ccp dir %s: %w (manual cleanup may be needed)", r.paths.CcpDir, err)
+	if err := os.RemoveAll(r.paths.HordoDir); err != nil {
+		return fmt.Errorf("failed to remove hordo dir %s: %w (manual cleanup may be needed)", r.paths.HordoDir, err)
 	}
 	return nil
 }

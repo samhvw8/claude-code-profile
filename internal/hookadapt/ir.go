@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 // Result holds the process outcome of one executed Claude hook command.

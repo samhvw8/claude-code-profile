@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/symlink"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/symlink"
 )
 
 // ompTestEnv builds a ccp layout plus a stand-in omp agent directory, and
@@ -28,7 +28,7 @@ func ompTestEnv(t *testing.T) (*config.Paths, string) {
 	os.Unsetenv("PI_PROFILE")
 
 	return &config.Paths{
-		CcpDir:      ccpDir,
+		HordoDir:      ccpDir,
 		HubDir:      filepath.Join(ccpDir, "hub"),
 		ProfilesDir: filepath.Join(ccpDir, "profiles"),
 		SharedDir:   filepath.Join(ccpDir, "profiles", "shared"),
@@ -215,7 +215,7 @@ func TestOmpLinkLeavesForeignContentAlone(t *testing.T) {
 		ompTestWrite(t, filepath.Join(agentDir, "skills", "review", "SKILL.md"), "# mine\n")
 
 		_, err := OmpLink(paths, []string{"skills/review"})
-		if err == nil || !strings.Contains(err.Error(), "occupied by a file ccp did not create") {
+		if err == nil || !strings.Contains(err.Error(), "occupied by a file hordo did not create") {
 			t.Fatalf("OmpLink() error = %v, want refusing to overwrite", err)
 		}
 		data, err := os.ReadFile(filepath.Join(agentDir, "skills", "review", "SKILL.md"))
@@ -229,7 +229,7 @@ func TestOmpLinkLeavesForeignContentAlone(t *testing.T) {
 		ompTestForeignLink(t, filepath.Join(agentDir, "skills", "other"))
 
 		_, err := OmpLink(paths, []string{"skills/other"})
-		if err == nil || !strings.Contains(err.Error(), "occupied by a file ccp did not create") {
+		if err == nil || !strings.Contains(err.Error(), "occupied by a file hordo did not create") {
 			t.Fatalf("OmpLink() error = %v, want refusing to overwrite", err)
 		}
 	})
@@ -1642,5 +1642,37 @@ func TestOmpLoadabilityHonorsConfigAgentModelOverrides(t *testing.T) {
 	state, reason := ompLoadabilityOf(config.HubAgents, agentPath)
 	if state != ompLoads {
 		t.Errorf("ompLoadabilityOf() with config.yml override = (%v, %q), want ompLoads", state, reason)
+	}
+}
+
+func TestOmpSyncRecognizesLegacyGeneratedMarker(t *testing.T) {
+	paths, agentDir := ompTestEnv(t)
+	rulesPath := filepath.Join(agentDir, "RULES.md")
+	ompTestWrite(t, rulesPath, legacyGeneratedMarker+" — every rule in profile 'dev'; regenerate with 'ccp omp sync'. -->\n\nold\n")
+
+	p := ompTestProfile(t, paths, NewManifest("dev", ""))
+	ompTestWrite(t, filepath.Join(p.Path, "rules", "tone.md"), "# Tone\nBe brief.\n")
+
+	if _, err := OmpSync(paths, p); err != nil {
+		t.Fatalf("OmpSync() update legacy RULES.md: %v", err)
+	}
+	data, err := os.ReadFile(rulesPath)
+	if err != nil {
+		t.Fatalf("read RULES.md: %v", err)
+	}
+	if !strings.HasPrefix(string(data), generatedMarker) {
+		t.Errorf("RULES.md not updated to hordo marker:\n%s", data)
+	}
+
+	// Dropping rules removes a legacy-marked RULES.md too.
+	ompTestWrite(t, rulesPath, legacyGeneratedMarker+" — every rule in profile 'dev'. -->\n\nold\n")
+	if err := os.Remove(filepath.Join(p.Path, "rules", "tone.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := OmpSync(paths, p); err != nil {
+		t.Fatalf("OmpSync() remove legacy RULES.md: %v", err)
+	}
+	if _, err := os.Stat(rulesPath); !os.IsNotExist(err) {
+		t.Errorf("legacy RULES.md not removed when profile has no rules")
 	}
 }

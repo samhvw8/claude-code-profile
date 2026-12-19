@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 // SyncSummary captures the result of mirroring or tearing down a profile in a harness.

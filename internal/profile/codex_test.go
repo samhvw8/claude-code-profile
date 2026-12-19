@@ -10,7 +10,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func setupCodexTest(t *testing.T) (*config.Paths, *Manager, string) {

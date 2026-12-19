@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/testutil"
+	"github.com/samhvw8/harness-ordo/internal/testutil"
 )
 
 // A repo that keeps its items only under .claude/ installs them by the path

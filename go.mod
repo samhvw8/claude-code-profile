@@ -1,4 +1,4 @@
-module github.com/samhvw8/claude-code-profile
+module github.com/samhvw8/harness-ordo
 
 go 1.27.1
 

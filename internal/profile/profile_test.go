@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
 )
 
 func TestNewManifest(t *testing.T) {
@@ -130,7 +130,7 @@ func TestProfileManager_SetActive_GlobalVsProject(t *testing.T) {
 	globalClaudeDir := filepath.Join(testDir, "global-claude-link")
 
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       projectClaudeDir, // as if CLAUDE_CONFIG_DIR is set
 		GlobalClaudeDir: globalClaudeDir,
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -182,7 +182,7 @@ func TestProfileManager_SetActive_GlobalVsProject(t *testing.T) {
 func TestProfileManager_SetActive_NonexistentProfile(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -204,7 +204,7 @@ func TestProfileManager_GetActive_NotSymlink(t *testing.T) {
 	os.MkdirAll(claudeDir, 0755) // real dir, not symlink
 
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       claudeDir,
 		GlobalClaudeDir: claudeDir,
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -227,7 +227,7 @@ func TestProfileManager_SetActive_SwapExistingSymlink(t *testing.T) {
 	claudeLink := filepath.Join(testDir, "claude-link")
 
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       claudeLink,
 		GlobalClaudeDir: claudeLink,
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -265,7 +265,7 @@ func TestProfileManager_SetActive_SwapExistingSymlink(t *testing.T) {
 func TestProfileManager(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -332,7 +332,7 @@ func TestProfileManager(t *testing.T) {
 func TestProfileManager_Create_AlreadyExists(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -367,7 +367,7 @@ func TestProfileManager_Create_AlreadyExists(t *testing.T) {
 func TestProfileManager_Create_WithHubItemSymlinks(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -435,7 +435,7 @@ func TestProfileManager_Create_WithHubItemSymlinks(t *testing.T) {
 func TestProfileManager_Create_SharedDataDirs(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -482,7 +482,7 @@ func TestProfileManager_Create_SharedDataDirs(t *testing.T) {
 func TestProfileManager_Create_SettingsJSON_WithHooks(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -543,7 +543,7 @@ func TestProfileManager_Create_SettingsJSON_WithHooks(t *testing.T) {
 func TestProfileManager_LinkHubItem(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -591,7 +591,7 @@ func TestProfileManager_LinkHubItem(t *testing.T) {
 func TestProfileManager_LinkHubItem_NonexistentProfile(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -610,7 +610,7 @@ func TestProfileManager_LinkHubItem_NonexistentProfile(t *testing.T) {
 func TestProfileManager_LinkHubItem_MissingHubItem(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -637,7 +637,7 @@ func TestProfileManager_LinkHubItem_MissingHubItem(t *testing.T) {
 func TestProfileManager_UnlinkHubItem(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -682,7 +682,7 @@ func TestProfileManager_UnlinkHubItem(t *testing.T) {
 func TestProfileManager_UnlinkHubItem_NonexistentProfile(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -701,7 +701,7 @@ func TestProfileManager_UnlinkHubItem_NonexistentProfile(t *testing.T) {
 func TestProfileManager_Get_NonexistentReturnsNil(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -723,7 +723,7 @@ func TestProfileManager_Get_NonexistentReturnsNil(t *testing.T) {
 func TestProfileManager_Get_DirWithoutManifest(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -751,7 +751,7 @@ func TestProfileManager_Get_DirWithoutManifest(t *testing.T) {
 func TestProfileManager_List_SkipsSharedDir(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -785,7 +785,7 @@ func TestProfileManager_List_SkipsSharedDir(t *testing.T) {
 func TestProfileManager_List_EmptyProfilesDir(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -808,7 +808,7 @@ func TestProfileManager_List_EmptyProfilesDir(t *testing.T) {
 func TestProfileManager_Exists_NotDir(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:      testDir,
+		HordoDir:      testDir,
 		ProfilesDir: filepath.Join(testDir, "profiles"),
 	}
 	os.MkdirAll(paths.ProfilesDir, 0755)
@@ -1084,7 +1084,7 @@ func TestProfileManager_GetActive_SymlinkExists(t *testing.T) {
 	claudeLink := filepath.Join(testDir, "claude-link")
 
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       claudeLink,
 		GlobalClaudeDir: claudeLink,
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -1123,7 +1123,7 @@ func TestProfileManager_GetActive_PathDoesNotExist(t *testing.T) {
 	claudeLink := filepath.Join(testDir, "claude-link-nonexistent")
 
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       claudeLink,
 		GlobalClaudeDir: claudeLink,
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -1143,7 +1143,7 @@ func TestProfileManager_GetActive_PathDoesNotExist(t *testing.T) {
 func TestProfileManager_Delete_Nonexistent(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:      testDir,
+		HordoDir:      testDir,
 		ProfilesDir: filepath.Join(testDir, "profiles"),
 	}
 
@@ -1158,7 +1158,7 @@ func TestProfileManager_Delete_Nonexistent(t *testing.T) {
 func TestProfileManager_Exists_TrueAndFalse(t *testing.T) {
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude-link"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude-link"),
 		HubDir:          filepath.Join(testDir, "hub"),
@@ -1187,7 +1187,7 @@ func TestProfileManager_Exists_TrueAndFalse(t *testing.T) {
 
 func TestSettingsManager_LoadSettings_NonexistentFile(t *testing.T) {
 	testDir := t.TempDir()
-	paths := &config.Paths{CcpDir: testDir}
+	paths := &config.Paths{HordoDir: testDir}
 	sm := NewSettingsManager(paths)
 
 	settings, err := sm.LoadSettings(testDir)
@@ -1204,7 +1204,7 @@ func TestSettingsManager_LoadSettings_NonexistentFile(t *testing.T) {
 
 func TestSettingsManager_LoadSettings_WithHooks(t *testing.T) {
 	testDir := t.TempDir()
-	paths := &config.Paths{CcpDir: testDir}
+	paths := &config.Paths{HordoDir: testDir}
 	sm := NewSettingsManager(paths)
 
 	settingsContent := `{
@@ -1245,7 +1245,7 @@ func TestSettingsManager_LoadSettings_WithHooks(t *testing.T) {
 
 func TestSettingsManager_SaveSettings(t *testing.T) {
 	testDir := t.TempDir()
-	paths := &config.Paths{CcpDir: testDir}
+	paths := &config.Paths{HordoDir: testDir}
 	sm := NewSettingsManager(paths)
 
 	settings := &Settings{
@@ -1282,7 +1282,7 @@ func TestSettingsManager_SaveSettings(t *testing.T) {
 
 func TestSettingsManager_SyncHooksFromManifest(t *testing.T) {
 	testDir := t.TempDir()
-	paths := &config.Paths{CcpDir: testDir}
+	paths := &config.Paths{HordoDir: testDir}
 	sm := NewSettingsManager(paths)
 
 	manifest := &Manifest{
@@ -1318,7 +1318,7 @@ func TestSettingsManager_SyncHooksFromManifest(t *testing.T) {
 
 func TestSettingsManager_SyncHooksFromManifest_DefaultCommand(t *testing.T) {
 	testDir := t.TempDir()
-	paths := &config.Paths{CcpDir: testDir}
+	paths := &config.Paths{HordoDir: testDir}
 	sm := NewSettingsManager(paths)
 
 	// Hook with no command, should default to bash <hookPath>
@@ -1423,7 +1423,7 @@ func TestManifest_RemoveHookConfig(t *testing.T) {
 func TestProfileNameValidation_BlocksTraversalAndInvalidNames(t *testing.T) {
 	tmp := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:      tmp,
+		HordoDir:      tmp,
 		HubDir:      filepath.Join(tmp, "hub"),
 		ProfilesDir: filepath.Join(tmp, "profiles"),
 		SharedDir:   filepath.Join(tmp, "shared"),

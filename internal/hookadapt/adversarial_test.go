@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func TestAdversarial_CodexPreToolUseAdditionalContext(t *testing.T) {

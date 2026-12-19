@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func TestNewMigrator(t *testing.T) {
@@ -225,7 +225,7 @@ func TestMigrator_Execute_DryRun(t *testing.T) {
 	}
 
 	// Verify nothing was created
-	if _, err := os.Stat(paths.CcpDir); !os.IsNotExist(err) {
+	if _, err := os.Stat(paths.HordoDir); !os.IsNotExist(err) {
 		t.Error("ccp dir should not exist after dry run")
 	}
 }
@@ -254,7 +254,7 @@ func TestMigrator_Execute_HappyPath(t *testing.T) {
 	}
 
 	// Verify ccp structure was created
-	if _, err := os.Stat(paths.CcpDir); os.IsNotExist(err) {
+	if _, err := os.Stat(paths.HordoDir); os.IsNotExist(err) {
 		t.Error("ccp dir should exist")
 	}
 	if _, err := os.Stat(paths.HubDir); os.IsNotExist(err) {

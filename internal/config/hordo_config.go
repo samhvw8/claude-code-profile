@@ -6,10 +6,10 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/samhvw8/claude-code-profile/internal/store"
+	"github.com/samhvw8/harness-ordo/internal/store"
 )
 
-type CcpConfig struct {
+type HordoConfig struct {
 	GitHub          GitHubConfig            `toml:"github"`
 	SkillsSh        SkillsShConfig          `toml:"skillssh"`
 	DefaultRegistry string                  `toml:"default_registry"`
@@ -18,7 +18,7 @@ type CcpConfig struct {
 }
 
 // GlobalAccountRule returns the global default account rule for harness, or "".
-func (c *CcpConfig) GlobalAccountRule(harness string) string {
+func (c *HordoConfig) GlobalAccountRule(harness string) string {
 	if c == nil {
 		return ""
 	}
@@ -29,7 +29,7 @@ func (c *CcpConfig) GlobalAccountRule(harness string) string {
 }
 
 // SetGlobalAccountRule sets or clears the global default account rule for harness.
-func (c *CcpConfig) SetGlobalAccountRule(harness, rule string) {
+func (c *HordoConfig) SetGlobalAccountRule(harness, rule string) {
 	if c == nil {
 		return
 	}
@@ -71,8 +71,8 @@ type SkillsShConfig struct {
 	Limit   int    `toml:"limit"`
 }
 
-func DefaultCcpConfig() *CcpConfig {
-	return &CcpConfig{
+func DefaultHordoConfig() *HordoConfig {
+	return &HordoConfig{
 		DefaultRegistry: "skills.sh",
 		GitHub: GitHubConfig{
 			Topics:  []string{"agent-skills", "claude-code", "claude-skills", "awesome-skills", "claude-plugin"},
@@ -82,22 +82,25 @@ func DefaultCcpConfig() *CcpConfig {
 	}
 }
 
-func LoadCcpConfig(ccpDir string) (*CcpConfig, error) {
-	data, err := os.ReadFile(filepath.Join(ccpDir, "ccp.toml"))
+func LoadHordoConfig(hordoDir string) (*HordoConfig, error) {
+	data, err := os.ReadFile(filepath.Join(hordoDir, "hordo.toml"))
+	if os.IsNotExist(err) {
+		data, err = os.ReadFile(filepath.Join(hordoDir, "ccp.toml"))
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
-			return DefaultCcpConfig(), nil
+			return DefaultHordoConfig(), nil
 		}
 		return nil, err
 	}
-	cfg := DefaultCcpConfig()
+	cfg := DefaultHordoConfig()
 	if err := toml.Unmarshal(data, cfg); err != nil {
 		return nil, err
 	}
 	return cfg, nil
 }
 
-func (c *CcpConfig) Save(ccpDir string) error {
+func (c *HordoConfig) Save(hordoDir string) error {
 	out := *c
 	if len(c.AccountRules) > 0 {
 		out.AccountRules = make(map[string]string, len(c.AccountRules))
@@ -121,22 +124,22 @@ func (c *CcpConfig) Save(ccpDir string) error {
 	if err != nil {
 		return err
 	}
-	return store.WriteAtomic(filepath.Join(ccpDir, "ccp.toml"), data, 0644)
+	return store.WriteAtomic(filepath.Join(hordoDir, "hordo.toml"), data, 0644)
 }
 
-var globalConfig *CcpConfig
+var globalConfig *HordoConfig
 
-func GetConfig() *CcpConfig {
+func GetConfig() *HordoConfig {
 	if globalConfig != nil {
 		return globalConfig
 	}
 	paths, err := ResolvePaths()
 	if err != nil {
-		return DefaultCcpConfig()
+		return DefaultHordoConfig()
 	}
-	cfg, err := LoadCcpConfig(paths.CcpDir)
+	cfg, err := LoadHordoConfig(paths.HordoDir)
 	if err != nil {
-		return DefaultCcpConfig()
+		return DefaultHordoConfig()
 	}
 	globalConfig = cfg
 	return globalConfig

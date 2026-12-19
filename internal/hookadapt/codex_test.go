@@ -3,7 +3,7 @@ package hookadapt
 import (
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func TestCodexDecode_ApplyPatchAndSpawnAgent(t *testing.T) {
@@ -122,7 +122,7 @@ func TestCodexEncode_PermissionRequestStopAndMatchers(t *testing.T) {
 	ported.AddHook(config.HookStop, "ignored", "echo stop", 5)
 	ported.AddHook(HookInterrupt, "", "echo int", 1)
 
-	doc := c.RenderHandlers(ported, "/path/to/claude-hooks.json", "/usr/local/bin/ccp")
+	doc := c.RenderHandlers(ported, "/path/to/claude-hooks.json", "/usr/local/bin/hordo")
 	hooksMap := doc["hooks"].(map[string]any)
 
 	pre := hooksMap["PreToolUse"].([]any)[0].(map[string]any)
@@ -130,7 +130,7 @@ func TestCodexEncode_PermissionRequestStopAndMatchers(t *testing.T) {
 		t.Errorf("PreToolUse matcher = %v, want Bash|apply_patch", pre["matcher"])
 	}
 	preH := pre["hooks"].([]any)[0].(map[string]any)
-	if preH["timeout"] != 17 || preH["command"] != "/usr/local/bin/ccp hook-adapt codex PreToolUse /path/to/claude-hooks.json" {
+	if preH["timeout"] != 17 || preH["command"] != "/usr/local/bin/hordo hook-adapt codex PreToolUse /path/to/claude-hooks.json" {
 		t.Errorf("PreToolUse handler = %v", preH)
 	}
 	for _, evName := range []string{"UserPromptSubmit", "Stop", "Interrupt"} {

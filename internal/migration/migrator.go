@@ -8,10 +8,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
-	"github.com/samhvw8/claude-code-profile/internal/symlink"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/symlink"
 )
 
 // MigrationPlan describes what will be migrated during ccp init.
@@ -94,14 +94,14 @@ func (m *Migrator) Plan() (*MigrationPlan, error) {
 	return plan, nil
 }
 
-// GuardClaudeDir refuses migrating when ClaudeDir is a real folder inside CcpDir.
+// GuardClaudeDir refuses migrating when ClaudeDir is a real folder inside HordoDir.
 func GuardClaudeDir(paths *config.Paths) error {
 	info, err := os.Lstat(paths.ClaudeDir)
 	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
 		return nil
 	}
 	if profile.InsideCcp(paths, paths.ClaudeDir) {
-		return fmt.Errorf("the Claude config folder %s is inside %s (a ccp profile or account, from CLAUDE_CONFIG_DIR); unset CLAUDE_CONFIG_DIR and rerun", paths.ClaudeDir, paths.CcpDir)
+		return fmt.Errorf("the Claude config folder %s is inside %s (a hordo profile or account, from CLAUDE_CONFIG_DIR); unset CLAUDE_CONFIG_DIR and rerun", paths.ClaudeDir, paths.HordoDir)
 	}
 	return nil
 }
@@ -114,10 +114,10 @@ func (m *Migrator) Execute(plan *MigrationPlan, dryRun bool) error {
 	if dryRun {
 		return nil
 	}
-	if err := os.MkdirAll(m.paths.CcpDir, 0755); err != nil {
-		return m.rollbackAndReturn(fmt.Errorf("failed to create ccp dir %s: %w (check permissions)", m.paths.CcpDir, err))
+	if err := os.MkdirAll(m.paths.HordoDir, 0755); err != nil {
+		return m.rollbackAndReturn(fmt.Errorf("failed to create hordo dir %s: %w (check permissions)", m.paths.HordoDir, err))
 	}
-	m.rollback.AddDir(m.paths.CcpDir)
+	m.rollback.AddDir(m.paths.HordoDir)
 
 	if err := m.createHubStructure(); err != nil {
 		return m.rollbackAndReturn(err)
@@ -366,7 +366,7 @@ func (m *Migrator) cleanupSourceDir() error {
 
 func (m *Migrator) rollbackAndReturn(err error) error {
 	if rbErr := m.rollback.Execute(); rbErr != nil {
-		return fmt.Errorf("%w (rollback also failed: %v; manual cleanup of %s may be needed)", err, rbErr, m.paths.CcpDir)
+		return fmt.Errorf("%w (rollback also failed: %v; manual cleanup of %s may be needed)", err, rbErr, m.paths.HordoDir)
 	}
 	return err
 }

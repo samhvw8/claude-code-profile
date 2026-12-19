@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/store"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/store"
 )
 
 func TestRenderFingerprintCacheHitAndInvalidation(t *testing.T) {
@@ -27,7 +27,7 @@ func TestRenderFingerprintCacheHitAndInvalidation(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", filepath.Join(home, ".ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(home, ".hordo"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("OMP_PROFILE", "")
@@ -215,7 +215,7 @@ func TestOmpSyncStampHitAndInvalidation(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", filepath.Join(home, ".ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(home, ".hordo"))
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("OMP_PROFILE", "")
 	t.Setenv("PI_PROFILE", "")
@@ -291,7 +291,7 @@ func TestRenderCacheAndOmpStamp_HarnessScopedRuleEditInvalidates(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", filepath.Join(home, ".ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(home, ".hordo"))
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 
 	paths, err := config.ResolvePaths()
@@ -357,7 +357,7 @@ func TestRenderCacheAgy_HookAndGlobalPluginMCPInvalidates(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", filepath.Join(home, ".ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(home, ".hordo"))
 
 	paths, err := config.ResolvePaths()
 	if err != nil {
@@ -401,7 +401,7 @@ func TestRenderCacheAgy_HookAndGlobalPluginMCPInvalidates(t *testing.T) {
 	if agyRoot2 == agyRoot {
 		t.Errorf("expected new agy snapshot after hook edit")
 	}
-	if got, err := os.ReadFile(filepath.Join(agyRoot2, "config", "plugins", "ccp", "claude-hooks.json")); err != nil || !strings.Contains(string(got), "HOOK_V2") {
+	if got, err := os.ReadFile(filepath.Join(agyRoot2, "config", "plugins", "hordo", "claude-hooks.json")); err != nil || !strings.Contains(string(got), "HOOK_V2") {
 		t.Errorf("agy render cache served stale hooks.json: err=%v got=%q", err, got)
 	}
 
@@ -412,7 +412,7 @@ func TestRenderCacheAgy_HookAndGlobalPluginMCPInvalidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(agyRoot3, "config", "plugins", "ccp", "mcp_config.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(agyRoot3, "config", "plugins", "hordo", "mcp_config.json")); !os.IsNotExist(err) {
 		t.Errorf("agy render cache failed to drop conflicting mcp_config.json after global plugin change (err=%v)", err)
 	}
 }
@@ -429,7 +429,7 @@ func TestRenderCacheAndOmpStamp_BundleManifestEditInvalidates(t *testing.T) {
 		}
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", filepath.Join(home, ".ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(home, ".hordo"))
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 
 	paths, err := config.ResolvePaths()

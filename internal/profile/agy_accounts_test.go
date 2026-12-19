@@ -10,11 +10,14 @@ import (
 )
 
 func TestAgyLaunch_ReturnsBothFlagAndSSH(t *testing.T) {
-	if got := AgyAppDataDirName("work1"); got != "antigravity-cli-ccp-work1" {
+	if got := AgyAppDataDirName("work1"); got != "antigravity-cli-hordo-work1" {
 		t.Errorf("AgyAppDataDirName = %q", got)
 	}
+	if got := LegacyAgyAppDataDirName("work1"); got != "antigravity-cli-ccp-work1" {
+		t.Errorf("LegacyAgyAppDataDirName = %q", got)
+	}
 	flagArg, env := AgyLaunch("work1")
-	if flagArg != "--app_data_dir=antigravity-cli-ccp-work1" {
+	if flagArg != "--app_data_dir=antigravity-cli-hordo-work1" {
 		t.Errorf("flagArg = %q", flagArg)
 	}
 	// agy 1.5.16+ ignores SSH_CLIENT while the macOS Keychain is unlocked, so
@@ -51,7 +54,7 @@ func TestCreateAgyAccount_CreatesBothFoldersAndNoAgySettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dir != filepath.Join(paths.CcpDir, "accounts", "agy1") {
+	if dir != filepath.Join(paths.HordoDir, "accounts", "agy1") {
 		t.Errorf("dir = %q", dir)
 	}
 	bound, harness, err := AccountInfo(dir)
@@ -240,7 +243,7 @@ func TestWriteAgySessionSettings_MergesIntoCcpFileAndNeverWritesAgyFiles(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(paths.CcpDir, "state", "agy-settings", "agy1.json"); sessionPath != want {
+	if want := filepath.Join(paths.HordoDir, "state", "agy-settings", "agy1.json"); sessionPath != want {
 		t.Errorf("session path = %q, want %q", sessionPath, want)
 	}
 

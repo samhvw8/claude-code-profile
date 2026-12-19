@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 	"gopkg.in/yaml.v3"
 )
 

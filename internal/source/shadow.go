@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/symlink"
+	"github.com/samhvw8/harness-ordo/internal/symlink"
 )
 
 type InstallMode int
@@ -345,7 +345,7 @@ func (i *Installer) LocalEdits(sourceID string) ([]string, error) {
 		return nil, err
 	}
 	if src.Path == "" {
-		return nil, fmt.Errorf("source %s has no path in ccp.toml", sourceID)
+		return nil, fmt.Errorf("source %s has no path in hordo.toml", sourceID)
 	}
 	if !isGitRepo(src.Path) {
 		return nil, nil

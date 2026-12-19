@@ -8,7 +8,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func TestCodexSessionLaunch_IsolationMCPAndAccounts(t *testing.T) {
@@ -92,7 +92,7 @@ func TestCodexSessionLaunch_IsolationMCPAndAccounts(t *testing.T) {
 	if !strings.Contains(string(acctCfgBytes), `cli_auth_credentials_store = 'file'`) && !strings.Contains(string(acctCfgBytes), `cli_auth_credentials_store = "file"`) {
 		t.Errorf("expected file credential store in account config.toml:\n%s", acctCfgBytes)
 	}
-	otherDir := filepath.Join(paths.CcpDir, "state", "render", HarnessCodex, "work--acct-c2")
+	otherDir := filepath.Join(paths.HordoDir, "state", "render", HarnessCodex, "work--acct-c2")
 	if err := os.MkdirAll(otherDir, 0o700); err != nil {
 		t.Fatal(err)
 	}

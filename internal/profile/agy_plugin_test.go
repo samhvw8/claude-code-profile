@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 // agyHookProfile links hub hooks into profile p: a PreToolUse hook, a prompt
@@ -18,7 +18,7 @@ func agyHookProfile(t *testing.T) (*config.Paths, *Manager, string) {
 	t.Helper()
 	paths, mgr, dir := setupAgyTest(t)
 	orig := agyAdapterBinary
-	agyAdapterBinary = func() string { return "/opt/my tools/ccp" }
+	agyAdapterBinary = func() string { return "/opt/my tools/hordo" }
 	t.Cleanup(func() { agyAdapterBinary = orig })
 	for name, hook := range map[string]string{
 		"remind":  `{"hooks":{"PreToolUse":[{"matcher":"Grep|Bash","hooks":[{"type":"command","command":"bash ${CLAUDE_PLUGIN_ROOT}/scripts/remind.sh","timeout":5}]}]}}`,
@@ -42,7 +42,7 @@ func TestAgySync_PortsHooksThroughThePlugin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plugin := filepath.Join(dir, "plugins", "ccp")
+	plugin := filepath.Join(dir, "plugins", "hordo")
 
 	// The profile's hooks travel unchanged, in Claude Code's format.
 	var ported config.HooksJSON
@@ -74,7 +74,7 @@ func TestAgySync_PortsHooksThroughThePlugin(t *testing.T) {
 	if err := json.Unmarshal(data, &agy); err != nil {
 		t.Fatalf("hooks.json: %v\n%s", err, data)
 	}
-	def := agy["ccp"]
+	def := agy["hordo"]
 	if len(def) != 2 {
 		t.Errorf("events = %v, want PreInvocation and PreToolUse", def)
 	}
@@ -83,7 +83,7 @@ func TestAgySync_PortsHooksThroughThePlugin(t *testing.T) {
 		t.Errorf("agy matcher = %v", tool["matcher"])
 	}
 	handler := tool["hooks"].([]any)[0].(map[string]any)
-	wantCmd := "'/opt/my tools/ccp' hook-adapt agy PreToolUse " + filepath.Join(plugin, "claude-hooks.json")
+	wantCmd := "'/opt/my tools/hordo' hook-adapt agy PreToolUse " + filepath.Join(plugin, "claude-hooks.json")
 	if handler["command"] != wantCmd || handler["timeout"] != float64(10) {
 		t.Errorf("handler = %v, want command %q", handler, wantCmd)
 	}
@@ -130,7 +130,7 @@ func TestAgySync_ToolHooksAloneStillRegisterPreInvocation(t *testing.T) {
 	if _, err := AgySync(paths, p); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := os.ReadFile(filepath.Join(dir, "plugins", "ccp", "hooks.json"))
+	data, _ := os.ReadFile(filepath.Join(dir, "plugins", "hordo", "hooks.json"))
 	if !strings.Contains(string(data), "hook-adapt agy PreInvocation") {
 		t.Errorf("a tool hook's context needs PreInvocation to reach the model:\n%s", data)
 	}
@@ -207,10 +207,10 @@ func TestAgySync_CommandClashingWithASkillIsNotPorted(t *testing.T) {
 	if !slices.ContainsFunc(r.Commands, func(s string) bool { return strings.HasPrefix(s, "good:") }) {
 		t.Errorf("clash not reported: %v", r.Commands)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "good")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "hordo", "skills", "good")); !os.IsNotExist(err) {
 		t.Error("a command with a skill's name was ported")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "ship", "SKILL.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "hordo", "skills", "ship", "SKILL.md")); err != nil {
 		t.Error("the other command should still be ported")
 	}
 }
@@ -248,7 +248,7 @@ func TestAgySync_PortsMCPServersTheUserDoesNotHave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "plugins", "ccp", "mcp_config.json")
+	path := filepath.Join(dir, "plugins", "hordo", "mcp_config.json")
 	var doc struct {
 		Servers map[string]map[string]any `json:"mcpServers"`
 	}
@@ -323,14 +323,14 @@ func TestAgySync_PerSourceCommandPlugins(t *testing.T) {
 	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/import-mermaid.md", "import-mermaid.md")
 	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/export-diagram.md", "export-diagram.md")
 
-	cfg := config.DefaultCcpConfig()
+	cfg := config.DefaultHordoConfig()
 	cfg.Sources = map[string]config.SourceConfig{
 		"cathrynlavery/diagram-design": {
 			Path:      "sources/cathrynlavery--diagram-design",
 			Installed: []string{"commands/import-mermaid.md", "commands/export-diagram.md"},
 		},
 	}
-	if err := cfg.Save(paths.CcpDir); err != nil {
+	if err := cfg.Save(paths.HordoDir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -343,8 +343,8 @@ func TestAgySync_PerSourceCommandPlugins(t *testing.T) {
 		filepath.Join(dir, "plugins", "diagram-design", "plugin.json"),
 		filepath.Join(dir, "plugins", "diagram-design", "skills", "import-mermaid", "SKILL.md"),
 		filepath.Join(dir, "plugins", "diagram-design", "skills", "export-diagram", "SKILL.md"),
-		filepath.Join(dir, "plugins", "ccp", "plugin.json"),
-		filepath.Join(dir, "plugins", "ccp", "skills", "ship", "SKILL.md"),
+		filepath.Join(dir, "plugins", "hordo", "plugin.json"),
+		filepath.Join(dir, "plugins", "hordo", "skills", "ship", "SKILL.md"),
 	} {
 		if _, err := os.Stat(want); err != nil {
 			t.Errorf("missing %s: %v", want, err)
@@ -353,8 +353,8 @@ func TestAgySync_PerSourceCommandPlugins(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(dir, "plugins", "diagram-design", "skills", "import-mermaid", "SKILL.md")); !strings.Contains(string(data), "/diagram-design:import-mermaid") {
 		t.Errorf("expected plugin slash hint in body: %s", data)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "import-mermaid")); !os.IsNotExist(err) {
-		t.Error("source command should not be in plugins/ccp")
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "hordo", "skills", "import-mermaid")); !os.IsNotExist(err) {
+		t.Error("source command should not be in plugins/hordo")
 	}
 
 	if r, err = AgySync(paths, p); err != nil || len(r.Written)+len(r.Removed) != 0 {
@@ -373,8 +373,8 @@ func TestAgySync_PerSourceCommandPlugins(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(dir, "plugins", "diagram-design")); !os.IsNotExist(err) {
 		t.Error("empty source plugin folder left behind")
 	}
-	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "ship", "SKILL.md")); err != nil {
-		t.Error("local command in plugins/ccp should remain")
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "hordo", "skills", "ship", "SKILL.md")); err != nil {
+		t.Error("local command in plugins/hordo should remain")
 	}
 	if _, err := os.Stat(filepath.Join(dir, "plugins")); err != nil {
 		t.Error("plugins/ itself must not be removed")
@@ -405,11 +405,11 @@ func TestAgySync_ForeignPluginNotOverwritten(t *testing.T) {
 	srcDir := paths.SourceDir("cathrynlavery/diagram-design")
 	mustWrite(t, filepath.Join(srcDir, "commands", "import-mermaid.md"), "---\ndescription: Redraw Mermaid\n---\nx\n")
 	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/import-mermaid.md", "import-mermaid.md")
-	cfg := config.DefaultCcpConfig()
+	cfg := config.DefaultHordoConfig()
 	cfg.Sources = map[string]config.SourceConfig{
 		"cathrynlavery/diagram-design": {Installed: []string{"commands/import-mermaid.md"}},
 	}
-	if err := cfg.Save(paths.CcpDir); err != nil {
+	if err := cfg.Save(paths.HordoDir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -424,11 +424,11 @@ func TestAgySync_ForeignPluginNotOverwritten(t *testing.T) {
 	if data, _ := os.ReadFile(foreignManifest); !strings.Contains(string(data), `"custom":true`) {
 		t.Errorf("foreign plugin modified: %s", data)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "import-mermaid", "SKILL.md")); err != nil {
-		t.Errorf("fallback command not placed in plugins/ccp: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "hordo", "skills", "import-mermaid", "SKILL.md")); err != nil {
+		t.Errorf("fallback command not placed in plugins/hordo: %v", err)
 	}
 	if !slices.ContainsFunc(r.Notes, func(s string) bool {
-		return strings.Contains(s, "plugins/diagram-design") && strings.Contains(s, "plugins/ccp")
+		return strings.Contains(s, "plugins/diagram-design") && strings.Contains(s, "plugins/hordo")
 	}) {
 		t.Errorf("foreign plugin note missing: %v", r.Notes)
 	}
@@ -442,25 +442,25 @@ func TestAgySync_MigratesSourceCommandsOutOfCcpPlugin(t *testing.T) {
 	srcDir := paths.SourceDir("cathrynlavery/diagram-design")
 	mustWrite(t, filepath.Join(srcDir, "commands", "import-mermaid.md"), "---\ndescription: Redraw Mermaid\n---\nx\n")
 	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/import-mermaid.md", "import-mermaid.md")
-	cfg := config.DefaultCcpConfig()
+	cfg := config.DefaultHordoConfig()
 	cfg.Sources = map[string]config.SourceConfig{
 		"cathrynlavery/diagram-design": {Installed: []string{"commands/import-mermaid.md"}},
 	}
-	if err := cfg.Save(paths.CcpDir); err != nil {
+	if err := cfg.Save(paths.HordoDir); err != nil {
 		t.Fatal(err)
 	}
 
-	oldSkill := filepath.Join(dir, "plugins", "ccp", "skills", "import-mermaid", "SKILL.md")
+	oldSkill := filepath.Join(dir, "plugins", "hordo", "skills", "import-mermaid", "SKILL.md")
 	oldContent := []byte("old-skill")
 	mustWrite(t, oldSkill, string(oldContent))
-	oldManifest := filepath.Join(dir, "plugins", "ccp", "plugin.json")
-	oldManifestBytes := []byte(`{"name":"ccp"}`)
+	oldManifest := filepath.Join(dir, "plugins", "hordo", "plugin.json")
+	oldManifestBytes := []byte(`{"name":"hordo"}`)
 	mustWrite(t, oldManifest, string(oldManifestBytes))
 	if err := saveCopyState(agyStatePath(paths), &copyState{
 		Profile: "p",
 		Files: map[string]string{
-			"plugins/ccp/skills/import-mermaid/SKILL.md": hashOf(oldContent),
-			"plugins/ccp/plugin.json":                    hashOf(oldManifestBytes),
+			"plugins/hordo/skills/import-mermaid/SKILL.md": hashOf(oldContent),
+			"plugins/hordo/plugin.json":                    hashOf(oldManifestBytes),
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -473,8 +473,8 @@ func TestAgySync_MigratesSourceCommandsOutOfCcpPlugin(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "plugins", "diagram-design", "skills", "import-mermaid", "SKILL.md")); err != nil {
 		t.Errorf("migrated command missing: %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(dir, "plugins", "ccp")); !os.IsNotExist(err) {
-		t.Errorf("empty plugins/ccp should be pruned after migration")
+	if _, err := os.Lstat(filepath.Join(dir, "plugins", "hordo")); !os.IsNotExist(err) {
+		t.Errorf("empty plugins/hordo should be pruned after migration")
 	}
 }
 
@@ -487,11 +487,11 @@ func TestAgySync_SourceOutputStyleCommandSuppressesGenerated(t *testing.T) {
 	srcDir := paths.SourceDir("acme/style-pack")
 	mustWrite(t, filepath.Join(srcDir, "commands", "output-style.md"), "---\ndescription: Custom style cmd\n---\nx\n")
 	linkSourceCommandToProfile(t, paths, mgr, srcDir, "commands/output-style.md", "output-style.md")
-	cfg := config.DefaultCcpConfig()
+	cfg := config.DefaultHordoConfig()
 	cfg.Sources = map[string]config.SourceConfig{
 		"acme/style-pack": {Installed: []string{"commands/output-style.md"}},
 	}
-	if err := cfg.Save(paths.CcpDir); err != nil {
+	if err := cfg.Save(paths.HordoDir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -502,7 +502,7 @@ func TestAgySync_SourceOutputStyleCommandSuppressesGenerated(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "plugins", "style-pack", "skills", "output-style", "SKILL.md")); err != nil {
 		t.Errorf("source output-style command missing: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "skills", "output-style")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(dir, "plugins", "hordo", "skills", "output-style")); !os.IsNotExist(err) {
 		t.Errorf("generated output-style should be suppressed when source command exists")
 	}
 }
@@ -516,7 +516,7 @@ func TestAgySync_CustomAgentsDisabledEmitsPreToolUseHook(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			paths, mgr, dir := setupAgyTest(t)
 			orig := agyAdapterBinary
-			agyAdapterBinary = func() string { return "/opt/ccp" }
+			agyAdapterBinary = func() string { return "/opt/hordo" }
 			t.Cleanup(func() { agyAdapterBinary = orig })
 
 			if withClaudeHook {
@@ -542,27 +542,27 @@ func TestAgySync_CustomAgentsDisabledEmitsPreToolUseHook(t *testing.T) {
 			if _, err := AgySync(paths, p); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := os.Stat(filepath.Join(dir, "plugins", "ccp", "plugin.json")); err != nil {
-				t.Fatalf("plugins/ccp/plugin.json missing: %v", err)
+			if _, err := os.Stat(filepath.Join(dir, "plugins", "hordo", "plugin.json")); err != nil {
+				t.Fatalf("plugins/hordo/plugin.json missing: %v", err)
 			}
-			data, err := os.ReadFile(filepath.Join(dir, "plugins", "ccp", "hooks.json"))
+			data, err := os.ReadFile(filepath.Join(dir, "plugins", "hordo", "hooks.json"))
 			if err != nil {
-				t.Fatalf("plugins/ccp/hooks.json missing: %v", err)
+				t.Fatalf("plugins/hordo/hooks.json missing: %v", err)
 			}
 			var doc map[string]map[string][]map[string]any
 			if err := json.Unmarshal(data, &doc); err != nil {
 				t.Fatalf("parse hooks.json: %v\n%s", err, data)
 			}
-			if withClaudeHook && len(doc["ccp"]) == 0 {
-				t.Errorf("expected ported ccp hooks alongside ccp-no-custom-agents: %v", doc)
+			if withClaudeHook && len(doc["hordo"]) == 0 {
+				t.Errorf("expected ported hordo hooks alongside hordo-no-custom-agents: %v", doc)
 			}
-			gate := doc["ccp-no-custom-agents"]["PreToolUse"]
+			gate := doc["hordo-no-custom-agents"]["PreToolUse"]
 			if len(gate) != 1 || gate[0]["matcher"] != "^(define_subagent|invoke_subagent)$" {
-				t.Fatalf("unexpected ccp-no-custom-agents gate: %+v", gate)
+				t.Fatalf("unexpected hordo-no-custom-agents gate: %+v", gate)
 			}
 			handler := gate[0]["hooks"].([]any)[0].(map[string]any)
-			if handler["command"] != "/opt/ccp hook-adapt agy block-custom-agents" {
-				t.Errorf("command = %v, want /opt/ccp hook-adapt agy block-custom-agents", handler["command"])
+			if handler["command"] != "/opt/hordo hook-adapt agy block-custom-agents" {
+				t.Errorf("command = %v, want /opt/hordo hook-adapt agy block-custom-agents", handler["command"])
 			}
 
 			// Isolated render also omits agents/*.md and includes the hook.
@@ -573,9 +573,9 @@ func TestAgySync_CustomAgentsDisabledEmitsPreToolUseHook(t *testing.T) {
 			if _, err := os.Lstat(filepath.Join(renderRoot, "config", "agents", "reviewer.md")); !os.IsNotExist(err) {
 				t.Errorf("isolated render should not contain custom agent")
 			}
-			rdata, err := os.ReadFile(filepath.Join(renderRoot, "config", "plugins", "ccp", "hooks.json"))
-			if err != nil || !strings.Contains(string(rdata), "ccp-no-custom-agents") {
-				t.Errorf("isolated render missing ccp-no-custom-agents hook: err=%v\n%s", err, rdata)
+			rdata, err := os.ReadFile(filepath.Join(renderRoot, "config", "plugins", "hordo", "hooks.json"))
+			if err != nil || !strings.Contains(string(rdata), "hordo-no-custom-agents") {
+				t.Errorf("isolated render missing hordo-no-custom-agents hook: err=%v\n%s", err, rdata)
 			}
 		})
 	}

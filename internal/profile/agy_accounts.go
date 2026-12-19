@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func WithEnv(base []string, kv ...string) []string {
@@ -40,7 +40,9 @@ const (
 	AgyForceFileTokenEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
 )
 
-func AgyAppDataDirName(account string) string { return "antigravity-cli-ccp-" + account }
+func AgyAppDataDirName(account string) string { return "antigravity-cli-hordo-" + account }
+
+func LegacyAgyAppDataDirName(account string) string { return "antigravity-cli-ccp-" + account }
 
 func AgyMainDataDir() (string, error) {
 	home, err := os.UserHomeDir()
@@ -146,7 +148,7 @@ func AgySessionSettingsPath(paths *config.Paths, account string) (string, error)
 	if err := ValidateAccountName(account); err != nil {
 		return "", err
 	}
-	return filepath.Join(paths.CcpDir, "state", "agy-settings", account+".json"), nil
+	return filepath.Join(paths.HordoDir, "state", "agy-settings", account+".json"), nil
 }
 
 func WriteAgySessionSettings(paths *config.Paths, account string) (string, error) {

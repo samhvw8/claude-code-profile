@@ -9,7 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 const harnessOmp = "omp"
@@ -45,7 +45,7 @@ func renderOmpSessionStage(paths *config.Paths, p *Profile, styleOverride, stage
 	return renderWithCache(harnessOmp, paths, p, styleOverride, stageRoot, "", []string{".ccp-state.json", "overlay.yml", "APPEND_SYSTEM.md"}, func(root string) error {
 		desiredLinks := ompDesiredLinks(paths, p.Manifest)
 		for _, itemType := range OmpLinkTypes {
-			if err := syncRenderSymlinks(filepath.Join(root, string(itemType)), desiredLinks[itemType], paths.CcpDir); err != nil {
+			if err := syncRenderSymlinks(filepath.Join(root, string(itemType)), desiredLinks[itemType], paths.HordoDir); err != nil {
 				return err
 			}
 		}
@@ -88,11 +88,11 @@ func renderOmpSessionStage(paths *config.Paths, p *Profile, styleOverride, stage
 
 func OmpSessionLaunch(paths *config.Paths, p *Profile, styleOverride string, userArgs, baseEnv []string) (flags []string, env []string, unsetEnv []string, usedRender string, err error) {
 	unsetEnv = []string{"CLAUDE_CONFIG_DIR"}
-	nestedRender := envValue(baseEnv, "PI_CONFIG_FILES") != "" || envValue(baseEnv, "CCP_RENDER") != ""
+	nestedRender := envValue(baseEnv, "PI_CONFIG_FILES") != "" || envValue(baseEnv, "HORDO_RENDER") != "" || envValue(baseEnv, "CCP_RENDER") != ""
 	if strings.TrimSpace(styleOverride) == "" && !nestedRender &&
 		envValue(baseEnv, "OMP_PROFILE") == "" && envValue(baseEnv, "PI_PROFILE") == "" &&
 		ompGlobalMatchesProfile(paths, p) {
-		return nil, []string{"CCP_PROFILE=" + p.Name}, unsetEnv, "", nil
+		return nil, []string{"HORDO_PROFILE=" + p.Name}, unsetEnv, "", nil
 	}
 	renderRoot, err := RenderOmpSession(paths, p, styleOverride)
 	if err != nil {
@@ -103,8 +103,8 @@ func OmpSessionLaunch(paths *config.Paths, p *Profile, styleOverride string, use
 	}
 	env = []string{
 		"PI_CONFIG_FILES=" + appendEnvList(envValue(baseEnv, "PI_CONFIG_FILES"), filepath.Join(renderRoot, "overlay.yml")),
-		"CCP_PROFILE=" + p.Name,
-		"CCP_RENDER=" + renderRoot,
+		"HORDO_PROFILE=" + p.Name,
+		"HORDO_RENDER=" + renderRoot,
 	}
 	return flags, env, unsetEnv, renderRoot, nil
 }

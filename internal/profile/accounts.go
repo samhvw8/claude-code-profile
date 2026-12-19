@@ -11,7 +11,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 const (
@@ -305,7 +305,7 @@ func CcpConfigDirProfile(paths *config.Paths, dir string) (profileName string, o
 
 func InsideCcp(paths *config.Paths, dir string) bool {
 	roots := []string{
-		absClean(paths.CcpDir), resolveDeepestPath(absClean(paths.CcpDir)),
+		absClean(paths.HordoDir), resolveDeepestPath(absClean(paths.HordoDir)),
 		resolveDeepestPath(absClean(paths.ProfilesDir)), resolveDeepestPath(absClean(paths.AccountsDir())),
 	}
 	for _, d := range []string{absClean(dir), resolveDeepestPath(absClean(dir))} {
@@ -423,11 +423,11 @@ func LinkAccount(paths *config.Paths, account, profileName string) (dir string, 
 	existing, err := readBinding(dir)
 	switch {
 	case IsProfilelessHarness(existing.Harness):
-		return "", nil, fmt.Errorf("%s account %q is not linked to a profile; run it with 'ccp run --account %s'", existing.Harness, account, account)
+		return "", nil, fmt.Errorf("%s account %q is not linked to a profile; run it with 'hordo run --account %s'", existing.Harness, account, account)
 	case err != nil && !errors.Is(err, os.ErrNotExist) && IsAgyAccountDir(account, dir):
-		return "", nil, fmt.Errorf("agy account %q is not linked to a profile; run it with 'ccp run --account %s'", account, account)
+		return "", nil, fmt.Errorf("agy account %q is not linked to a profile; run it with 'hordo run --account %s'", account, account)
 	case err != nil && !errors.Is(err, os.ErrNotExist) && IsCodexAccountDir(dir):
-		return "", nil, fmt.Errorf("codex account %q is not linked to a profile; run it with 'ccp run --account %s'", account, account)
+		return "", nil, fmt.Errorf("codex account %q is not linked to a profile; run it with 'hordo run --account %s'", account, account)
 	}
 	switch {
 	case err == nil && existing.Profile == profileName:
@@ -536,7 +536,7 @@ func accountSeed(paths *config.Paths, dir, profileDir string) ([]byte, string, e
 	src := ProfileStatePath(paths, profileDir)
 	warning := ""
 	if cfg := filepath.Join(filepath.Dir(src), ".config.json"); NonEmptyConfigJSON(cfg) {
-		warning = fmt.Sprintf("%s holds Claude Code state that ccp does not copy; the account is seeded from %s only", cfg, src)
+		warning = fmt.Sprintf("%s holds Claude Code state that hordo does not copy; the account is seeded from %s only", cfg, src)
 	}
 	data, err := os.ReadFile(src)
 	if errors.Is(err, os.ErrNotExist) {

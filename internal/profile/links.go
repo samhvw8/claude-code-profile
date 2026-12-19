@@ -5,8 +5,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/symlink"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/symlink"
 )
 
 // SyncLinks reconciles a profile's hub item symlinks with its manifest.
@@ -50,7 +50,7 @@ func SyncLinks(paths *config.Paths, p *Profile, logf func(format string, args ..
 			}
 			linkPath := filepath.Join(itemDir, entry.Name())
 			if !ccpMayRemove(paths, itemType, linkPath) {
-				logf("  Keeping %s: %s (not a hub link — link the style through ccp to manage it)\n", itemType, entry.Name())
+				logf("  Keeping %s: %s (not a hub link — link the style through hordo to manage it)\n", itemType, entry.Name())
 				continue
 			}
 			if isLink, _ := symMgr.IsSymlink(linkPath); isLink {
@@ -83,7 +83,7 @@ func SyncLinks(paths *config.Paths, p *Profile, logf func(format string, args ..
 func profileItemDir(profilePath string, itemType config.HubItemType) (string, error) {
 	dir := filepath.Join(profilePath, string(itemType))
 	if info, err := os.Lstat(dir); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return "", fmt.Errorf("%s is a symlink, not a directory ccp manages: remove it (the link only, not its target), then run 'ccp profile sync %s'",
+		return "", fmt.Errorf("%s is a symlink, not a directory hordo manages: remove it (the link only, not its target), then run 'hordo profile sync %s'",
 			dir, filepath.Base(profilePath))
 	}
 	return dir, nil

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/testutil"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/testutil"
 )
 
 const shadowSource = "owner/repo"
@@ -19,7 +19,7 @@ const shadowSource = "owner/repo"
 func setupShadow(t *testing.T) (*Installer, *config.Paths, string) {
 	t.Helper()
 	dir := t.TempDir()
-	paths := &config.Paths{CcpDir: dir, HubDir: filepath.Join(dir, "hub")}
+	paths := &config.Paths{HordoDir: dir, HubDir: filepath.Join(dir, "hub")}
 	sourceDir := paths.SourceDir(shadowSource)
 
 	createTestFile(t, sourceDir, "skills/x/SKILL.md", "---\nname: x\n---\n# X")
@@ -453,7 +453,7 @@ func TestLocalEdits_Scope(t *testing.T) {
 func TestLocalEdits_EmptyPathIsAnError(t *testing.T) {
 	registry := NewRegistry(t.TempDir())
 	registry.AddSource("x/y", Source{Provider: "git"})
-	i := NewInstaller(&config.Paths{CcpDir: t.TempDir()}, registry)
+	i := NewInstaller(&config.Paths{HordoDir: t.TempDir()}, registry)
 	if _, err := i.LocalEdits("x/y"); err == nil {
 		t.Error("an empty path was accepted (it would check the current directory)")
 	}

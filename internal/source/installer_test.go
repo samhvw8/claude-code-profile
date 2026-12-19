@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func TestIsValidItemFile(t *testing.T) {
@@ -399,7 +399,7 @@ func TestParseFrontmatterName(t *testing.T) {
 func TestInstallPath_RootSkill(t *testing.T) {
 	ccpDir := t.TempDir()
 	hubDir := t.TempDir()
-	paths := &config.Paths{CcpDir: ccpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: ccpDir, HubDir: hubDir}
 	registry := NewRegistry(ccpDir)
 
 	sourceID := "owner/frontend-audit-skill"
@@ -439,7 +439,7 @@ func TestInstallPath_RootSkill(t *testing.T) {
 func TestInstallPath_SubdirSkill(t *testing.T) {
 	ccpDir := t.TempDir()
 	hubDir := t.TempDir()
-	paths := &config.Paths{CcpDir: ccpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: ccpDir, HubDir: hubDir}
 	registry := NewRegistry(ccpDir)
 
 	sourceID := "owner/monorepo"
@@ -468,7 +468,7 @@ func TestInstallPath_SubdirSkill(t *testing.T) {
 func TestInstallPath_NoSkillMd(t *testing.T) {
 	ccpDir := t.TempDir()
 	hubDir := t.TempDir()
-	paths := &config.Paths{CcpDir: ccpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: ccpDir, HubDir: hubDir}
 	registry := NewRegistry(ccpDir)
 
 	sourceID := "owner/empty"

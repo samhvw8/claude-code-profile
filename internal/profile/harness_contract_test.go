@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func TestParseAndVerifyOpencodeHelpContract(t *testing.T) {
@@ -193,6 +193,7 @@ func TestInstalledHarnessCLIContractParity(t *testing.T) {
 		"HOME="+tmp,
 		"XDG_CONFIG_HOME="+xdgCfg,
 		"XDG_DATA_HOME="+xdgData,
+		"HORDO_BYPASS=1",
 		"CCP_BYPASS=1",
 	)
 
@@ -250,7 +251,7 @@ func TestAgySessionLaunch_SymlinkedParentNonExistentAppData(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", filepath.Join(home, ".ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(home, ".hordo"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
 	paths, err := config.ResolvePaths()
@@ -300,7 +301,7 @@ func TestOmpSessionLaunch_NoConfigYmlIsolatesWhenClaudeDiffers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", filepath.Join(home, ".ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(home, ".hordo"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("OMP_PROFILE", "")

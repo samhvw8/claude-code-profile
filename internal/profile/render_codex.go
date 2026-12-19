@@ -11,8 +11,8 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/tree"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/tree"
 )
 
 var (
@@ -127,7 +127,7 @@ func ensureCodexAccountAuthLink(src, dst string) error {
 // RemoveCodexAccountRenders removes render directories for account under lock,
 // matching strictly by CodexRenderDirAccount so "--acct-" substrings cannot collide.
 func RemoveCodexAccountRenders(paths *config.Paths, account string) error {
-	codexRenderBase := filepath.Join(paths.CcpDir, "state", "render", harnessCodex)
+	codexRenderBase := filepath.Join(paths.HordoDir, "state", "render", harnessCodex)
 	entries, err := os.ReadDir(codexRenderBase)
 	if os.IsNotExist(err) {
 		return nil
@@ -193,17 +193,17 @@ func CodexSessionLaunch(paths *config.Paths, p *Profile, account, styleOverride 
 		}
 		env = []string{
 			"CODEX_HOME=" + renderRoot,
-			"CCP_RENDER=" + renderRoot,
+			"HORDO_RENDER=" + renderRoot,
 		}
 		return nil, env, renderRoot, nil
 	}
-	nestedRender := envValue(baseEnv, "CODEX_HOME") != "" || envValue(baseEnv, "CCP_RENDER") != ""
+	nestedRender := envValue(baseEnv, "CODEX_HOME") != "" || envValue(baseEnv, "HORDO_RENDER") != "" || envValue(baseEnv, "CCP_RENDER") != ""
 	if account == "" &&
 		strings.TrimSpace(styleOverride) == "" &&
 		!nestedRender &&
 		CodexSyncedProfile(paths) == p.Name &&
 		!codexProfileHasUnmergedMCP(p, CodexHomeDir()) {
-		return nil, []string{"CCP_PROFILE=" + p.Name}, "", nil
+		return nil, []string{"HORDO_PROFILE=" + p.Name}, "", nil
 	}
 	renderRoot, err := RenderCodexSessionForAccount(paths, p, account, styleOverride)
 	if err != nil {
@@ -211,8 +211,8 @@ func CodexSessionLaunch(paths *config.Paths, p *Profile, account, styleOverride 
 	}
 	env = []string{
 		"CODEX_HOME=" + renderRoot,
-		"CCP_PROFILE=" + p.Name,
-		"CCP_RENDER=" + renderRoot,
+		"HORDO_PROFILE=" + p.Name,
+		"HORDO_RENDER=" + renderRoot,
 	}
 	return nil, env, renderRoot, nil
 }

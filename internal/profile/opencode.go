@@ -7,8 +7,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/tree"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/tree"
 )
 
 func OpencodeConfigDir() string {
@@ -23,7 +23,7 @@ func OpencodeConfigDir() string {
 }
 
 func opencodeStatePath(paths *config.Paths) string {
-	return filepath.Join(paths.CcpDir, "state", "opencode.json")
+	return filepath.Join(paths.HordoDir, "state", "opencode.json")
 }
 
 type copyState = tree.OwnedState

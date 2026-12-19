@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 const harnessOpencode = "opencode"
@@ -50,11 +50,11 @@ func renderOpencodeSessionStage(paths *config.Paths, p *Profile, styleOverride, 
 		if claudeMdPath := filepath.Join(p.Path, "CLAUDE.md"); fileStatExists(claudeMdPath) {
 			claudeMdTarget = claudeMdPath
 		}
-		if err := ensureRenderSymlink(filepath.Join(root, "AGENTS.md"), claudeMdTarget, paths.CcpDir); err != nil {
+		if err := ensureRenderSymlink(filepath.Join(root, "AGENTS.md"), claudeMdTarget, paths.HordoDir); err != nil {
 			return err
 		}
 		skills := ompDesiredLinks(paths, p.Manifest)[config.HubSkills]
-		if err := syncRenderSymlinks(filepath.Join(root, "skills"), skills, paths.CcpDir); err != nil {
+		if err := syncRenderSymlinks(filepath.Join(root, "skills"), skills, paths.HordoDir); err != nil {
 			return err
 		}
 		stylePath := filepath.Join(root, opencodeStyleFile)
@@ -87,14 +87,14 @@ func OpencodeSessionLaunch(paths *config.Paths, p *Profile, styleOverride string
 
 	callerCCD := envValue(baseEnv, "CLAUDE_CONFIG_DIR")
 	conflictingCCD := callerCCD != "" && !SamePath(callerCCD, paths.GlobalClaudeDir) && !SamePath(callerCCD, p.Path)
-	nestedRender := envValue(baseEnv, "OPENCODE_CONFIG_DIR") != "" || envValue(baseEnv, "CCP_RENDER") != ""
+	nestedRender := envValue(baseEnv, "OPENCODE_CONFIG_DIR") != "" || envValue(baseEnv, "HORDO_RENDER") != "" || envValue(baseEnv, "CCP_RENDER") != ""
 
 	if strings.TrimSpace(styleOverride) == "" &&
 		OpencodeSyncedProfile(paths) == p.Name &&
 		p.Name == profileActiveGlobalName(paths) &&
 		!conflictingCCD && !nestedRender &&
 		globalCarrierCurrent(paths, p, carrierGroupOpencode, OpencodeConfigDir(), opencodeStyleFile) {
-		return nil, []string{"CCP_PROFILE=" + p.Name}, "", nil
+		return nil, []string{"HORDO_PROFILE=" + p.Name}, "", nil
 	}
 
 	renderRoot, err := RenderOpencodeSession(paths, p, styleOverride)
@@ -107,8 +107,8 @@ func OpencodeSessionLaunch(paths *config.Paths, p *Profile, styleOverride string
 	env = []string{
 		"OPENCODE_CONFIG_DIR=" + renderRoot,
 		"OPENCODE_DISABLE_CLAUDE_CODE=1",
-		"CCP_PROFILE=" + p.Name,
-		"CCP_RENDER=" + renderRoot,
+		"HORDO_PROFILE=" + p.Name,
+		"HORDO_RENDER=" + renderRoot,
 	}
 	return flags, env, renderRoot, nil
 }

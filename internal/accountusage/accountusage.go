@@ -19,9 +19,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 const (
@@ -158,7 +158,7 @@ func NewReader(version string) (*Reader, error) {
 			Timeout:       5 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		UserAgent:  "ccp/" + version,
+		UserAgent:  "hordo/" + version,
 		Now:        time.Now,
 		FreshFor:   FreshFor,
 		RunAgy:     defaultAgyRunner,
@@ -463,7 +463,7 @@ func defaultAgyRunner(ctx context.Context, dir string, args, env []string) ([]by
 	}
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = dir
-	cmd.Env = profile.WithEnv(env, "CCP_BYPASS=1")
+	cmd.Env = profile.WithEnv(env, "HORDO_BYPASS=1", "CCP_BYPASS=1")
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.Output()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -549,7 +549,7 @@ func stripCCPSshClient(env []string) (cleaned []string, realSSH bool) {
 		}
 		switch k {
 		case "SSH_CLIENT":
-			if v == "ccp 0 0" {
+			if v == "ccp 0 0" || v == "hordo 0 0" {
 				continue
 			}
 			if v != "" {
@@ -566,7 +566,7 @@ func stripCCPSshClient(env []string) (cleaned []string, realSSH bool) {
 }
 
 func (r *Reader) ReadOtherLogins(paths *config.Paths) []OtherLogin {
-	cacheDir := filepath.Join(paths.CcpDir, "state", "usage")
+	cacheDir := filepath.Join(paths.HordoDir, "state", "usage")
 	type probe func() *OtherLogin
 	newProbe := func(kind, where, cacheKey, prof, credKey, stateDir string) probe {
 		return func() *OtherLogin {

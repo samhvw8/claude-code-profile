@@ -4,8 +4,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 // RuleScope identifies where an account rule originated.
@@ -135,7 +135,7 @@ func EffectiveAccountRule(paths *config.Paths, m *profile.Manifest, harness stri
 		profRule = m.AccountForHarness(harness)
 	}
 	if paths != nil {
-		if cfg, err := config.LoadCcpConfig(paths.CcpDir); err == nil {
+		if cfg, err := config.LoadHordoConfig(paths.HordoDir); err == nil {
 			globRule = cfg.GlobalAccountRule(harness)
 		}
 	}

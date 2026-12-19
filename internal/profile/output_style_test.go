@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 // outputStyleTestProfile links one hub style into profile "p" and selects
@@ -490,7 +490,7 @@ func TestRemoveStyleCarriers_KeepsChangedFiles(t *testing.T) {
 	ocPath := filepath.Join(OpencodeConfigDir(), "output-style.md")
 	data, _ := os.ReadFile(ocPath)
 	mustWrite(t, ocPath, string(data)+"edited\n")
-	os.RemoveAll(paths.CcpDir) // what the resetter does to the ledger
+	os.RemoveAll(paths.HordoDir) // what the resetter does to the ledger
 
 	removed, kept := RemoveStyleCarriers(carriers)
 	if len(removed) != 1 || removed[0] != filepath.Join(piDir, "APPEND_SYSTEM.md") || len(kept) != 1 || kept[0] != ocPath {

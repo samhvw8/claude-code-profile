@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 // ccp writes relative ~/.claude symlinks for portability; reset must resolve
@@ -122,7 +122,7 @@ func TestResetter_Execute_HappyPath(t *testing.T) {
 	}
 
 	// Verify ~/.ccp was removed
-	if _, err := os.Stat(paths.CcpDir); !os.IsNotExist(err) {
+	if _, err := os.Stat(paths.HordoDir); !os.IsNotExist(err) {
 		t.Error("ccp dir should be removed")
 	}
 }
@@ -401,7 +401,7 @@ func TestResetter_Execute_RunsBeforeRemoveCcpAndPreservesHooks(t *testing.T) {
 	r := NewResetter(paths)
 	hookCalledWithCcpIntact := false
 	r.BeforeRemoveCcp = func() {
-		if _, err := os.Stat(paths.CcpDir); err == nil {
+		if _, err := os.Stat(paths.HordoDir); err == nil {
 			hookCalledWithCcpIntact = true
 		}
 	}
@@ -409,7 +409,7 @@ func TestResetter_Execute_RunsBeforeRemoveCcpAndPreservesHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !hookCalledWithCcpIntact {
-		t.Error("BeforeRemoveCcp did not run while CcpDir still existed")
+		t.Error("BeforeRemoveCcp did not run while HordoDir still existed")
 	}
 	restoredSettings, err := os.ReadFile(filepath.Join(paths.ClaudeDir, "settings.json"))
 	if err != nil {

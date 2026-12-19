@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func init() {
@@ -226,7 +226,7 @@ func (AgyCodec) RenderHandlers(ported *config.HooksJSON, hooksFile, adapterCmd s
 	if has(config.HookStop) {
 		def["Stop"] = []any{handler("Stop", config.HookStop)}
 	}
-	return map[string]any{"ccp": def}
+	return map[string]any{"hordo": def}
 }
 
 // AgyInput translates an agy payload into a Claude Code hook event and payload.

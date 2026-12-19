@@ -13,7 +13,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func setupRenderTestProfiles(t *testing.T) (*config.Paths, *Manager, *Profile, *Profile) {
@@ -31,7 +31,7 @@ func setupRenderTestProfiles(t *testing.T) (*config.Paths, *Manager, *Profile, *
 		t.Fatal(err)
 	}
 	for _, dir := range []string{
-		paths.CcpDir, paths.HubDir, paths.ProfilesDir, paths.SharedDir,
+		paths.HordoDir, paths.HubDir, paths.ProfilesDir, paths.SharedDir,
 		paths.HubItemDir(config.HubSkills),
 		paths.HubItemDir(config.HubAgents),
 		paths.HubItemDir(config.HubHooks),
@@ -157,7 +157,7 @@ func TestRenderAgySession_AndLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if usedRender != "" || len(flags) != 0 || !slices.Contains(env, "CCP_PROFILE=p1") {
+	if usedRender != "" || len(flags) != 0 || !slices.Contains(env, "HORDO_PROFILE=p1") {
 		t.Fatalf("plain fast path = flags:%v env:%v render:%q", flags, env, usedRender)
 	}
 
@@ -169,7 +169,7 @@ func TestRenderAgySession_AndLaunch(t *testing.T) {
 	if usedRender == "" || !slices.Contains(flags, "--gemini_dir="+usedRender) {
 		t.Fatalf("expected --gemini_dir, got flags=%v render=%q", flags, usedRender)
 	}
-	if !slices.Contains(env, "CCP_PROFILE=p2") || !slices.Contains(env, "CCP_RENDER="+usedRender) {
+	if !slices.Contains(env, "HORDO_PROFILE=p2") || !slices.Contains(env, "HORDO_RENDER="+usedRender) {
 		t.Fatalf("unexpected env = %v", env)
 	}
 
@@ -182,15 +182,15 @@ func TestRenderAgySession_AndLaunch(t *testing.T) {
 	if data, err := os.ReadFile(filepath.Join(cfgDir, "GEMINI.md")); err != nil || !strings.Contains(string(data), "Short sentences.") {
 		t.Errorf("GEMINI.md = %q, %v", data, err)
 	}
-	// plugins/ccp/skills/output-style/SKILL.md emitted and user plugin symlinked.
-	if data, err := os.ReadFile(filepath.Join(cfgDir, "plugins", "ccp", "skills", "output-style", "SKILL.md")); err != nil || !strings.Contains(string(data), "ccp profile style") {
+	// plugins/hordo/skills/output-style/SKILL.md emitted and user plugin symlinked.
+	if data, err := os.ReadFile(filepath.Join(cfgDir, "plugins", "hordo", "skills", "output-style", "SKILL.md")); err != nil || !strings.Contains(string(data), "hordo profile style") {
 		t.Errorf("output-style SKILL.md = %q, %v", data, err)
 	}
 	if info, err := os.Lstat(filepath.Join(cfgDir, "plugins", "myplugin")); err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Errorf("expected user plugin symlinked, got err=%v", err)
 	}
-	// Allowlist mcp_config.json deduplicated userOnly out of plugins/ccp/mcp_config.json.
-	mcpData, err := os.ReadFile(filepath.Join(cfgDir, "plugins", "ccp", "mcp_config.json"))
+	// Allowlist mcp_config.json deduplicated userOnly out of plugins/hordo/mcp_config.json.
+	mcpData, err := os.ReadFile(filepath.Join(cfgDir, "plugins", "hordo", "mcp_config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,11 +217,11 @@ func TestRenderAgySession_SkipsManagedPerSourcePlugins(t *testing.T) {
 	if err := mgr.LinkHubItem("p1", config.HubCommands, "import-mermaid.md"); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.DefaultCcpConfig()
+	cfg := config.DefaultHordoConfig()
 	cfg.Sources = map[string]config.SourceConfig{
 		"cathrynlavery/diagram-design": {Installed: []string{"commands/import-mermaid.md"}},
 	}
-	if err := cfg.Save(paths.CcpDir); err != nil {
+	if err := cfg.Save(paths.HordoDir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -457,7 +457,7 @@ func TestRenderPiSession_AndLaunch(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantFlags := []string{"--agent-dir", usedRender, "--session-dir", filepath.Join(piDir, "sessions")}
-	if !slices.Equal(flags, wantFlags) || !slices.Contains(env, "CCP_RENDER="+usedRender) {
+	if !slices.Equal(flags, wantFlags) || !slices.Contains(env, "HORDO_RENDER="+usedRender) {
 		t.Fatalf("pi launch = flags:%v env:%v, want %v", flags, env, wantFlags)
 	}
 	// Subcommand mode uses PI_CODING_AGENT_DIR env instead of prepending flags before subcommand.

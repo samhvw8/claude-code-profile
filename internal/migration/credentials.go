@@ -14,7 +14,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/store"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/store"
 )
 
 const (
@@ -384,15 +385,15 @@ type keychainServicesCache struct {
 }
 
 func keychainCachePath() string {
-	ccpDir := os.Getenv("CCP_DIR")
-	if ccpDir == "" {
+	hordoDir := config.Env("HORDO_DIR", "CCP_DIR")
+	if hordoDir == "" {
 		home, err := os.UserHomeDir()
 		if err != nil || home == "" {
 			return ""
 		}
-		ccpDir = filepath.Join(home, ".ccp")
+		hordoDir = filepath.Join(home, ".hordo")
 	}
-	return filepath.Join(ccpDir, "state", "keychain-services-cache.json")
+	return filepath.Join(hordoDir, "state", "keychain-services-cache.json")
 }
 
 func readKeychainServicesCache(kcPath string, info os.FileInfo, prefix string) ([]string, bool) {

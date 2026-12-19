@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 const harnessPi = "pi"
@@ -49,7 +49,7 @@ func RenderPiSessionAt(paths *config.Paths, p *Profile, styleOverride, renderRoo
 			linkGroups[dirName][filepath.Base(filepath.FromSlash(rel))] = target
 		}
 		for sub, desired := range linkGroups {
-			if err := syncRenderSymlinks(filepath.Join(root, sub), desired, paths.CcpDir); err != nil {
+			if err := syncRenderSymlinks(filepath.Join(root, sub), desired, paths.HordoDir); err != nil {
 				return err
 			}
 		}
@@ -66,18 +66,18 @@ func RenderPiSessionAt(paths *config.Paths, p *Profile, styleOverride, renderRoo
 }
 
 func PiSessionLaunch(paths *config.Paths, p *Profile, styleOverride string, userArgs, baseEnv []string) (flags []string, env []string, usedRender string, err error) {
-	nestedRender := envValue(baseEnv, "PI_CODING_AGENT_DIR") != "" || envValue(baseEnv, "CCP_RENDER") != ""
+	nestedRender := envValue(baseEnv, "PI_CODING_AGENT_DIR") != "" || envValue(baseEnv, "HORDO_RENDER") != "" || envValue(baseEnv, "CCP_RENDER") != ""
 	if strings.TrimSpace(styleOverride) == "" && !nestedRender &&
 		harnessSyncedProfileFast(paths, harnessPi) == p.Name &&
 		globalCarrierCurrent(paths, p, carrierGroupPi, PiAgentDir(), "APPEND_SYSTEM.md") {
-		return nil, []string{"CCP_PROFILE=" + p.Name}, "", nil
+		return nil, []string{"HORDO_PROFILE=" + p.Name}, "", nil
 	}
 	renderRoot, err := RenderPiSession(paths, p, styleOverride)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	globalDir := PiAgentDir()
-	env = []string{"CCP_PROFILE=" + p.Name, "CCP_RENDER=" + renderRoot}
+	env = []string{"HORDO_PROFILE=" + p.Name, "HORDO_RENDER=" + renderRoot}
 	if piSubcommands[firstPositionalArg(userArgs, piValueFlags)] {
 		if !hasCLIFlag(userArgs, "agent-dir") {
 			env = append(env, "PI_CODING_AGENT_DIR="+renderRoot)

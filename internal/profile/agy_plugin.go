@@ -9,21 +9,21 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hookadapt"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hookadapt"
 )
 
 const (
-	agyPluginDir       = "plugins/ccp"
+	agyPluginDir       = "plugins/hordo"
 	agyPluginHooksFile = "claude-hooks.json"
 )
 
 var agyAdapterBinary = func() string {
 	exe, err := os.Executable()
 	if err != nil {
-		return "ccp"
+		return "hordo"
 	}
-	if onPath, err := exec.LookPath("ccp"); err == nil {
+	if onPath, err := exec.LookPath("hordo"); err == nil {
 		a, errA := filepath.EvalSymlinks(onPath)
 		b, errB := filepath.EvalSymlinks(exe)
 		if errA == nil && errB == nil && a == b {
@@ -47,20 +47,20 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir, finalDir string, state
 		files[pluginDir+"/"+name] = append(data, '\n')
 		return true
 	}
-	hasCcpFiles := false
+	hasHordoFiles := false
 	hooksDoc := map[string]any{}
 	if hooks := agyPortedHooks(paths, p, dir, result); len(hooks.Hooks) > 0 {
 		if put(agyPluginDir, agyPluginHooksFile, hooks) {
-			hasCcpFiles = true
+			hasHordoFiles = true
 		}
 		hooksPath := filepath.Join(finalDir, agyPluginDir, agyPluginHooksFile)
 		rendered := hookadapt.AgyCodec{}.RenderHandlers(hooks, hooksPath, agyAdapterBinary())
-		if rendered["ccp"] != nil {
-			hooksDoc["ccp"] = rendered["ccp"]
+		if rendered["hordo"] != nil {
+			hooksDoc["hordo"] = rendered["hordo"]
 		}
 	}
 	if !p.Manifest.AgyCustomAgentsEnabled() {
-		hooksDoc["ccp-no-custom-agents"] = map[string]any{
+		hooksDoc["hordo-no-custom-agents"] = map[string]any{
 			"PreToolUse": []any{
 				map[string]any{
 					"matcher": "^(define_subagent|invoke_subagent)$",
@@ -77,10 +77,10 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir, finalDir string, state
 	}
 	if len(hooksDoc) > 0 {
 		if put(agyPluginDir, "hooks.json", hooksDoc) {
-			hasCcpFiles = true
+			hasHordoFiles = true
 		}
 	}
-	ccpCfg, _ := config.LoadCcpConfig(paths.CcpDir)
+	hordoCfg, _ := config.LoadHordoConfig(paths.HordoDir)
 	sourcePlugins := map[string]string{}
 	foreignWarned := map[string]bool{}
 	hasOutputStyleCmd := false
@@ -96,13 +96,13 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir, finalDir string, state
 			result.Commands = append(result.Commands, stem+": "+err.Error())
 			continue
 		}
-		pluginName, sourceLabel := resolveAgyCommandPlugin(paths, ccpCfg, name, commandsDir)
+		pluginName, sourceLabel := resolveAgyCommandPlugin(paths, hordoCfg, name, commandsDir)
 		if isForeignAgyPlugin(dir, pluginName, state) {
 			if !foreignWarned[pluginName] {
 				foreignWarned[pluginName] = true
-				result.Notes = append(result.Notes, fmt.Sprintf("plugins/%s: already exists (not managed by ccp); placed its commands in plugins/ccp", pluginName))
+				result.Notes = append(result.Notes, fmt.Sprintf("plugins/%s: already exists (not managed by hordo); placed its commands in plugins/hordo", pluginName))
 			}
-			pluginName, sourceLabel = "ccp", ""
+			pluginName, sourceLabel = "hordo", ""
 		}
 		out, err := convertAgyCommand(stem, pluginName, data, commandsDir)
 		if err != nil {
@@ -113,15 +113,15 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir, finalDir string, state
 		if stem == "output-style" {
 			hasOutputStyleCmd = true
 		}
-		if pluginName == "ccp" {
-			hasCcpFiles = true
+		if pluginName == "hordo" {
+			hasHordoFiles = true
 		} else if sourcePlugins[pluginName] == "" {
 			sourcePlugins[pluginName] = sourceLabel
 		}
 	}
 	if servers := agyPortedMCP(p, dir, result); len(servers) > 0 {
 		if put(agyPluginDir, "mcp_config.json", map[string]any{"mcpServers": servers}) {
-			hasCcpFiles = true
+			hasHordoFiles = true
 		}
 	}
 	if !hasOutputStyleCmd {
@@ -129,29 +129,29 @@ func agyPluginFiles(paths *config.Paths, p *Profile, dir, finalDir string, state
 			if styles, err := ListOutputStyles(p); err == nil && len(styles) > 0 {
 				if out, err := buildAgyOutputStyleSkill(p.Name, styles); err == nil {
 					files[agyPluginDir+"/skills/output-style/SKILL.md"] = out
-					hasCcpFiles = true
+					hasHordoFiles = true
 				}
 			}
 		}
 	}
-	if hasCcpFiles {
+	if hasHordoFiles {
 		put(agyPluginDir, "plugin.json", map[string]string{
-			"name":        "ccp",
+			"name":        "hordo",
 			"version":     "1.0.0",
-			"description": "Hooks, commands and MCP servers of the ccp profile " + p.Name + ". Written by 'ccp agy sync'.",
+			"description": "Hooks, commands and MCP servers of the hordo profile " + p.Name + ". Written by 'hordo agy sync'.",
 		})
 	}
 	for _, pluginName := range sortedKeys(sourcePlugins) {
 		put("plugins/"+pluginName, "plugin.json", map[string]string{
 			"name":        pluginName,
 			"version":     "1.0.0",
-			"description": "Commands from " + sourcePlugins[pluginName] + " in ccp profile " + p.Name + ". Written by 'ccp agy sync'.",
+			"description": "Commands from " + sourcePlugins[pluginName] + " in hordo profile " + p.Name + ". Written by 'hordo agy sync'.",
 		})
 	}
 	return files
 }
 
-func resolveAgyCommandPlugin(paths *config.Paths, cfg *config.CcpConfig, cmdFile, commandsDir string) (pluginName, sourceLabel string) {
+func resolveAgyCommandPlugin(paths *config.Paths, cfg *config.HordoConfig, cmdFile, commandsDir string) (pluginName, sourceLabel string) {
 	item := string(config.HubCommands) + "/" + cmdFile
 	var sourceID, sourceRoot string
 	if cfg != nil {
@@ -162,7 +162,7 @@ func resolveAgyCommandPlugin(paths *config.Paths, cfg *config.CcpConfig, cmdFile
 					sourceID = id
 					sourceRoot = src.Path
 					if sourceRoot != "" && !filepath.IsAbs(sourceRoot) {
-						sourceRoot = filepath.Join(paths.CcpDir, sourceRoot)
+						sourceRoot = filepath.Join(paths.HordoDir, sourceRoot)
 					}
 					if sourceRoot == "" {
 						sourceRoot = paths.SourceDir(id)
@@ -185,14 +185,14 @@ func resolveAgyCommandPlugin(paths *config.Paths, cfg *config.CcpConfig, cmdFile
 		}
 	}
 	if sourceID == "" {
-		return "ccp", ""
+		return "hordo", ""
 	}
 	if realCmd != "" && sourceRoot != "" {
 		realRoot := ompRealPath(sourceRoot)
 		if rel, err := filepath.Rel(realRoot, realCmd); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			for d := filepath.Dir(realCmd); ; d = filepath.Dir(d) {
 				if raw := readPluginManifestName(d); raw != "" {
-					if name := sanitizeAgyPluginName(raw); name != "" && name != "ccp" {
+					if name := sanitizeAgyPluginName(raw); name != "" && name != "hordo" {
 						return name, sourceID
 					}
 				}
@@ -209,8 +209,8 @@ func resolveAgyCommandPlugin(paths *config.Paths, cfg *config.CcpConfig, cmdFile
 		candidate = candidate[idx+2:]
 	}
 	name := sanitizeAgyPluginName(candidate)
-	if name == "" || name == "ccp" {
-		return "ccp", ""
+	if name == "" || name == "hordo" {
+		return "hordo", ""
 	}
 	return name, sourceID
 }
@@ -252,7 +252,7 @@ func sanitizeAgyPluginName(raw string) string {
 }
 
 func isForeignAgyPlugin(dir, pluginName string, state *copyState) bool {
-	if pluginName == "ccp" {
+	if pluginName == "hordo" {
 		return false
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "plugins", pluginName)); err != nil {
@@ -270,7 +270,7 @@ func isForeignAgyPlugin(dir, pluginName string, state *copyState) bool {
 }
 
 func agyManagedPlugins(paths *config.Paths) map[string]bool {
-	managed := map[string]bool{"ccp": true}
+	managed := map[string]bool{"hordo": true, "ccp": true}
 	state, err := loadCopyState(agyStatePath(paths))
 	if err != nil {
 		return managed
@@ -293,7 +293,7 @@ func buildAgyOutputStyleSkill(profileName string, styles []OutputStyle) ([]byte,
 		names[i] = s.Name
 	}
 	q := hookadapt.ShellQuote(profileName)
-	body := fmt.Sprintf("\nList or switch the active output style for profile %q (linked styles: %s).\n\n`$ARGUMENTS` below is the text the user wrote after `/ccp:output-style`.\n\n1. If `$ARGUMENTS` is empty, run `ccp profile style --profile %s` and show the available styles and which one is active.\n2. Otherwise run `ccp profile style --profile %s $ARGUMENTS` to update the profile's default style across Claude Code, agy (`GEMINI.md`), omp, opencode and pi (applied on the next session).\n3. For a single-session override without changing the profile default, tell the user to run `ccp run %s --style <name> -- agy`.\n",
+	body := fmt.Sprintf("\nList or switch the active output style for profile %q (linked styles: %s).\n\n`$ARGUMENTS` below is the text the user wrote after `/hordo:output-style`.\n\n1. If `$ARGUMENTS` is empty, run `hordo profile style --profile %s` and show the available styles and which one is active.\n2. Otherwise run `hordo profile style --profile %s $ARGUMENTS` to update the profile's default style across Claude Code, agy (`GEMINI.md`), omp, opencode and pi (applied on the next session).\n3. For a single-session override without changing the profile default, tell the user to run `hordo run %s --style <name> -- agy`.\n",
 		profileName, strings.Join(names, ", "), q, q, q)
 	return joinFrontmatter(struct {
 		Name        string `yaml:"name"`
@@ -333,8 +333,8 @@ func agyPortedMCP(p *Profile, dir string, result *AgyResult) map[string]any {
 		case !agyMCPNameRe.MatchString(name):
 			result.MCP = append(result.MCP, name+": server name has characters agy plugins reject (use A-Z, a-z, 0-9, _ or -)")
 			continue
-		case len("mcp_ccp_"+name+"_") >= 64:
-			result.MCP = append(result.MCP, fmt.Sprintf("%s: mcp_ccp_%s_ prefix (%d chars) leaves no room in agy's 64-char tool-name limit", name, name, len("mcp_ccp_"+name+"_")))
+		case len("mcp_hordo_"+name+"_") >= 64:
+			result.MCP = append(result.MCP, fmt.Sprintf("%s: mcp_hordo_%s_ prefix (%d chars) leaves no room in agy's 64-char tool-name limit", name, name, len("mcp_hordo_"+name+"_")))
 			continue
 		case taken[name] != "":
 			result.MCP = append(result.MCP, name+": "+taken[name])
@@ -357,8 +357,8 @@ func agyPortedMCP(p *Profile, dir string, result *AgyResult) map[string]any {
 			result.MCP = append(result.MCP, name+": it has no command and no url")
 			continue
 		}
-		if prefixLen := len("mcp_ccp_" + name + "_"); prefixLen >= 48 {
-			result.Notes = append(result.Notes, fmt.Sprintf("mcp/%s: prefix mcp_ccp_%s_ is %d chars; tool names over 64 chars total fail agy plugin validate", name, name, prefixLen))
+		if prefixLen := len("mcp_hordo_" + name + "_"); prefixLen >= 48 {
+			result.Notes = append(result.Notes, fmt.Sprintf("mcp/%s: prefix mcp_hordo_%s_ is %d chars; tool names over 64 chars total fail agy plugin validate", name, name, prefixLen))
 		}
 		out[name] = converted
 	}

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 var agyAllowlistEntries = []string{"mcp_config.json", "hooks.json", "hooks"}
@@ -82,10 +82,10 @@ func syncAgyUserPlugins(globalPluginsDir, renderPluginsDir string, managed map[s
 func AgySessionLaunch(paths *config.Paths, p *Profile, account, styleOverride, settingsPath string, userArgs []string) (flags []string, env []string, usedRender string, err error) {
 	if account != "" {
 		if hasCLIFlag(userArgs, "app_data_dir", "app-data-dir") {
-			return nil, nil, "", fmt.Errorf("do not pass --app_data_dir with --account; ccp sets it for account %q", account)
+			return nil, nil, "", fmt.Errorf("do not pass --app_data_dir with --account; hordo sets it for account %q", account)
 		}
 		if hasCLIFlag(userArgs, "settings") {
-			return nil, nil, "", fmt.Errorf("do not pass --settings with --account; ccp passes the main agy settings for account %q (put the keys in ~/.gemini/antigravity-cli/settings.json)", account)
+			return nil, nil, "", fmt.Errorf("do not pass --settings with --account; hordo passes the main agy settings for account %q (put the keys in ~/.gemini/antigravity-cli/settings.json)", account)
 		}
 	}
 
@@ -106,7 +106,7 @@ func AgySessionLaunch(paths *config.Paths, p *Profile, account, styleOverride, s
 
 	if strings.TrimSpace(styleOverride) == "" && AgySyncedProfile(paths) == p.Name &&
 		globalCarrierCurrent(paths, p, carrierGroupAgy, AgyConfigDir(), "GEMINI.md") {
-		env = []string{"CCP_PROFILE=" + p.Name}
+		env = []string{"HORDO_PROFILE=" + p.Name}
 		if account != "" {
 			flagArg, launchEnv := AgyLaunch(account)
 			flags = append(flags, flagArg)
@@ -119,10 +119,10 @@ func AgySessionLaunch(paths *config.Paths, p *Profile, account, styleOverride, s
 	}
 
 	if hasCLIFlag(userArgs, "gemini_dir", "gemini-dir") {
-		return nil, nil, "", fmt.Errorf("do not pass --gemini_dir when ccp isolates profile %q", p.Name)
+		return nil, nil, "", fmt.Errorf("do not pass --gemini_dir when hordo isolates profile %q", p.Name)
 	}
 	if hasCLIFlag(userArgs, "app_data_dir", "app-data-dir") {
-		return nil, nil, "", fmt.Errorf("do not pass --app_data_dir when ccp isolates profile %q", p.Name)
+		return nil, nil, "", fmt.Errorf("do not pass --app_data_dir when hordo isolates profile %q", p.Name)
 	}
 
 	renderRoot, err := RenderAgySession(paths, p, styleOverride)
@@ -144,7 +144,7 @@ func AgySessionLaunch(paths *config.Paths, p *Profile, account, styleOverride, s
 	}
 
 	flags = []string{"--gemini_dir=" + renderRoot, "--app_data_dir=" + relAppData}
-	env = []string{"CCP_PROFILE=" + p.Name, "CCP_RENDER=" + renderRoot}
+	env = []string{"HORDO_PROFILE=" + p.Name, "HORDO_RENDER=" + renderRoot}
 	if account != "" {
 		if settingsPath != "" {
 			flags = append(flags, "--settings="+settingsPath)

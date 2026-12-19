@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
 )
 
 // setupBundleTest builds a hub containing one bundle ("impeccable") with a
@@ -17,7 +17,7 @@ func setupBundleTest(t *testing.T) (*config.Paths, *Manager) {
 	t.Helper()
 	testDir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          testDir,
+		HordoDir:          testDir,
 		ClaudeDir:       filepath.Join(testDir, "claude"),
 		GlobalClaudeDir: filepath.Join(testDir, "claude"),
 		HubDir:          filepath.Join(testDir, "hub"),

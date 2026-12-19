@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 // accountTestPaths builds a ccp tree and a fake home under t.TempDir.
@@ -17,7 +17,7 @@ func accountTestPaths(t *testing.T, profiles ...string) *config.Paths {
 	home := filepath.Join(root, "home")
 	ccp := filepath.Join(root, "ccp")
 	paths := &config.Paths{
-		CcpDir:          ccp,
+		HordoDir:          ccp,
 		ClaudeDir:       filepath.Join(home, ".claude"),
 		GlobalClaudeDir: filepath.Join(home, ".claude"),
 		HubDir:          filepath.Join(ccp, "hub"),
@@ -104,7 +104,7 @@ func TestLinkAccount_ReturnsExactPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(paths.CcpDir, "accounts", "work1")
+	want := filepath.Join(paths.HordoDir, "accounts", "work1")
 	if dir != want {
 		t.Errorf("dir = %q, want %q", dir, want)
 	}
@@ -417,7 +417,7 @@ func TestConfigDirProfile_Normalizes(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	paths := &config.Paths{
-		CcpDir:          "ccp", // relative CCP_DIR
+		HordoDir:          "ccp", // relative CCP_DIR
 		GlobalClaudeDir: filepath.Join(root, "home", ".claude"),
 		ProfilesDir:     filepath.Join("ccp", "profiles"),
 	}
@@ -493,7 +493,7 @@ func TestLinkAccount_NullState(t *testing.T) {
 func TestLinkAccount_ReplacesLinkedLoginFiles(t *testing.T) {
 	paths := accountTestPaths(t, "p")
 	writeFile(t, filepath.Join(paths.ProfileDir("p"), ".claude.json"), `{"oauthAccount":{"e":"x"},"n":2}`)
-	other := filepath.Join(paths.CcpDir, "elsewhere")
+	other := filepath.Join(paths.HordoDir, "elsewhere")
 	writeFile(t, filepath.Join(other, ".claude.json"), `{"oauthAccount":{"e":"other"}}`)
 	writeFile(t, filepath.Join(other, ".credentials.json"), "tok")
 	dir := paths.AccountDir("w")
@@ -560,11 +560,11 @@ func TestGetCurrent(t *testing.T) {
 func TestInsideCcp(t *testing.T) {
 	paths := accountTestPaths(t, "p")
 	for dir, want := range map[string]bool{
-		paths.CcpDir:                  true,
+		paths.HordoDir:                  true,
 		paths.ProfileDir("p"):         true,
 		paths.AccountDir("w") + "/":   true,
 		paths.GlobalClaudeDir:         false,
-		paths.CcpDir + "-sibling/foo": false,
+		paths.HordoDir + "-sibling/foo": false,
 	} {
 		if got := InsideCcp(paths, dir); got != want {
 			t.Errorf("InsideCcp(%q) = %v, want %v", dir, got, want)
@@ -601,7 +601,7 @@ func TestInsideCcp_SymlinkedProfilesDir(t *testing.T) {
 	if err := os.Symlink(dotfiles, filepath.Join(ccp, "profiles")); err != nil {
 		t.Fatal(err)
 	}
-	paths := &config.Paths{CcpDir: ccp, ProfilesDir: filepath.Join(ccp, "profiles")}
+	paths := &config.Paths{HordoDir: ccp, ProfilesDir: filepath.Join(ccp, "profiles")}
 	for _, dir := range []string{filepath.Join(ccp, "profiles", "p"), filepath.Join(dotfiles, "p")} {
 		if !InsideCcp(paths, dir) {
 			t.Errorf("InsideCcp(%q) = false, want true", dir)

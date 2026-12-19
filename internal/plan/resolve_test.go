@@ -3,8 +3,8 @@ package plan
 import (
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func TestResolvePrecedence(t *testing.T) {
@@ -70,7 +70,7 @@ func TestResolveClaudeIgnoresHarnessEnvVar(t *testing.T) {
 func TestEffectiveHarnessOverrideAndRule(t *testing.T) {
 	home := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          home + "/.ccp",
+		HordoDir:          home + "/.ccp",
 		ProfilesDir:     home + "/.ccp/profiles",
 		ClaudeDir:       home + "/.claude",
 		GlobalClaudeDir: home + "/.claude",

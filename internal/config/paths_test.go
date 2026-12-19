@@ -7,47 +7,92 @@ import (
 )
 
 func TestResolvePaths(t *testing.T) {
-	// Test with CCP_DIR set
-	testDir := t.TempDir()
-	os.Setenv("CCP_DIR", testDir)
-	defer os.Unsetenv("CCP_DIR")
+	t.Run("HORDO_DIR takes precedence over CCP_DIR", func(t *testing.T) {
+		hordoDir := t.TempDir()
+		legacyDir := t.TempDir()
+		t.Setenv("HORDO_DIR", hordoDir)
+		t.Setenv("CCP_DIR", legacyDir)
 
-	paths, err := ResolvePaths()
-	if err != nil {
-		t.Fatalf("ResolvePaths() error: %v", err)
+		paths, err := ResolvePaths()
+		if err != nil {
+			t.Fatalf("ResolvePaths() error: %v", err)
+		}
+		if paths.HordoDir != hordoDir {
+			t.Errorf("HordoDir = %q, want %q", paths.HordoDir, hordoDir)
+		}
+		if paths.HubDir != filepath.Join(hordoDir, "hub") {
+			t.Errorf("HubDir = %q, want %q", paths.HubDir, filepath.Join(hordoDir, "hub"))
+		}
+		if paths.ProfilesDir != filepath.Join(hordoDir, "profiles") {
+			t.Errorf("ProfilesDir = %q, want %q", paths.ProfilesDir, filepath.Join(hordoDir, "profiles"))
+		}
+	})
+
+	t.Run("CCP_DIR fallback when HORDO_DIR is unset", func(t *testing.T) {
+		legacyDir := t.TempDir()
+		t.Setenv("HORDO_DIR", "")
+		t.Setenv("CCP_DIR", legacyDir)
+
+		paths, err := ResolvePaths()
+		if err != nil {
+			t.Fatalf("ResolvePaths() error: %v", err)
+		}
+		if paths.HordoDir != legacyDir {
+			t.Errorf("HordoDir = %q, want %q", paths.HordoDir, legacyDir)
+		}
+	})
+
+	t.Run("defaults to ~/.hordo when both env vars are unset", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("HORDO_DIR", "")
+		t.Setenv("CCP_DIR", "")
+
+		paths, err := ResolvePaths()
+		if err != nil {
+			t.Fatalf("ResolvePaths() error: %v", err)
+		}
+		want := filepath.Join(home, ".hordo")
+		if paths.HordoDir != want {
+			t.Errorf("HordoDir = %q, want %q", paths.HordoDir, want)
+		}
+	})
+}
+
+func TestEnv(t *testing.T) {
+	t.Setenv("HORDO_TEST_VAR", "primary")
+	t.Setenv("CCP_TEST_VAR", "legacy")
+	if got := Env("HORDO_TEST_VAR", "CCP_TEST_VAR"); got != "primary" {
+		t.Errorf("Env = %q, want primary", got)
 	}
-
-	if paths.CcpDir != testDir {
-		t.Errorf("CcpDir = %q, want %q", paths.CcpDir, testDir)
+	t.Setenv("HORDO_TEST_VAR", "")
+	if got := Env("HORDO_TEST_VAR", "CCP_TEST_VAR"); got != "legacy" {
+		t.Errorf("Env = %q, want legacy", got)
 	}
-
-	if paths.HubDir != filepath.Join(testDir, "hub") {
-		t.Errorf("HubDir = %q, want %q", paths.HubDir, filepath.Join(testDir, "hub"))
-	}
-
-	if paths.ProfilesDir != filepath.Join(testDir, "profiles") {
-		t.Errorf("ProfilesDir = %q, want %q", paths.ProfilesDir, filepath.Join(testDir, "profiles"))
+	t.Setenv("CCP_TEST_VAR", "")
+	if got := Env("HORDO_TEST_VAR", "CCP_TEST_VAR"); got != "" {
+		t.Errorf("Env = %q, want empty", got)
 	}
 }
 
 func TestPathsAccountDir(t *testing.T) {
-	paths := &Paths{CcpDir: "/home/user/.ccp"}
-	if got, want := paths.AccountsDir(), "/home/user/.ccp/accounts"; got != want {
+	paths := &Paths{HordoDir: "/home/user/.hordo"}
+	if got, want := paths.AccountsDir(), "/home/user/.hordo/accounts"; got != want {
 		t.Errorf("AccountsDir() = %q, want %q", got, want)
 	}
-	if got, want := paths.AccountDir("work1"), "/home/user/.ccp/accounts/work1"; got != want {
+	if got, want := paths.AccountDir("work1"), "/home/user/.hordo/accounts/work1"; got != want {
 		t.Errorf("AccountDir() = %q, want %q", got, want)
 	}
 }
 
 func TestPathsProfileDir(t *testing.T) {
 	paths := &Paths{
-		CcpDir:      "/home/user/.ccp",
-		ProfilesDir: "/home/user/.ccp/profiles",
+		HordoDir:    "/home/user/.hordo",
+		ProfilesDir: "/home/user/.hordo/profiles",
 	}
 
 	got := paths.ProfileDir("test")
-	want := "/home/user/.ccp/profiles/test"
+	want := "/home/user/.hordo/profiles/test"
 	if got != want {
 		t.Errorf("ProfileDir() = %q, want %q", got, want)
 	}
@@ -55,11 +100,11 @@ func TestPathsProfileDir(t *testing.T) {
 
 func TestPathsHubItemPath(t *testing.T) {
 	paths := &Paths{
-		HubDir: "/home/user/.ccp/hub",
+		HubDir: "/home/user/.hordo/hub",
 	}
 
 	got := paths.HubItemPath(HubSkills, "debugging")
-	want := "/home/user/.ccp/hub/skills/debugging"
+	want := "/home/user/.hordo/hub/skills/debugging"
 	if got != want {
 		t.Errorf("HubItemPath() = %q, want %q", got, want)
 	}
@@ -95,8 +140,8 @@ func TestPathsIsInitialized(t *testing.T) {
 	testDir := t.TempDir()
 
 	paths := &Paths{
-		CcpDir: testDir,
-		HubDir: filepath.Join(testDir, "hub"),
+		HordoDir: testDir,
+		HubDir:   filepath.Join(testDir, "hub"),
 	}
 
 	// Not initialized yet
@@ -122,7 +167,7 @@ func TestResolvePaths_GlobalClaudeDir_AlwaysHome(t *testing.T) {
 	}
 
 	// Set CLAUDE_CONFIG_DIR to a project-specific path (simulating mise.toml)
-	projectProfile := "/some/project/.ccp/profiles/dev"
+	projectProfile := "/some/project/.hordo/profiles/dev"
 	os.Setenv("CLAUDE_CONFIG_DIR", projectProfile)
 	defer os.Unsetenv("CLAUDE_CONFIG_DIR")
 
@@ -182,8 +227,8 @@ func TestToPortablePath(t *testing.T) {
 	}{
 		{
 			name: "path under home",
-			path: filepath.Join(home, ".ccp", "hooks", "test"),
-			want: "$HOME/.ccp/hooks/test",
+			path: filepath.Join(home, ".hordo", "hooks", "test"),
+			want: "$HOME/.hordo/hooks/test",
 		},
 		{
 			name: "path not under home",
@@ -202,8 +247,8 @@ func TestToPortablePath(t *testing.T) {
 		},
 		{
 			name: "sibling dir sharing home prefix",
-			path: home + "2/.ccp/profiles/default/hooks/myhook",
-			want: home + "2/.ccp/profiles/default/hooks/myhook",
+			path: home + "2/.hordo/profiles/default/hooks/myhook",
+			want: home + "2/.hordo/profiles/default/hooks/myhook",
 		},
 	}
 

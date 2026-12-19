@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 var now = time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC)
@@ -360,7 +360,7 @@ func TestReader_AgySampleAcctCAndCaching(t *testing.T) {
 	if gotDir != home {
 		t.Errorf("cwd = %q, want home %q", gotDir, home)
 	}
-	wantArgs := []string{"--app_data_dir=antigravity-cli-ccp-acctC", "usage", "--json"}
+	wantArgs := []string{"--app_data_dir=antigravity-cli-hordo-acctC", "usage", "--json"}
 	if !slices.Equal(gotArgs, wantArgs) {
 		t.Errorf("args = %v, want %v", gotArgs, wantArgs)
 	}
@@ -470,7 +470,7 @@ func otherTestPaths(t *testing.T) (*config.Paths, string) {
 	ccpDir := filepath.Join(root, "ccp")
 	os.MkdirAll(home, 0755)
 	paths := &config.Paths{
-		CcpDir:          ccpDir,
+		HordoDir:          ccpDir,
 		ClaudeDir:       filepath.Join(home, ".claude"),
 		GlobalClaudeDir: filepath.Join(home, ".claude"),
 		HubDir:          filepath.Join(ccpDir, "hub"),
@@ -539,7 +539,7 @@ func TestReader_ReadOtherLogins_ClaudeDarwinAndCache(t *testing.T) {
 
 	// Cache files live in ~/.ccp/state/usage/<key>.json (0600), never in profile folders.
 	for _, key := range []string{"claude-global", "claude-profile-default"} {
-		p := filepath.Join(paths.CcpDir, "state", "usage", key+".json")
+		p := filepath.Join(paths.HordoDir, "state", "usage", key+".json")
 		info, err := os.Stat(p)
 		if err != nil {
 			t.Fatalf("missing cache %s: %v", p, err)

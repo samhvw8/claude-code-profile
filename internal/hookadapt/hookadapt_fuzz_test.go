@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func FuzzHookAdaptCodexAndAgy(f *testing.F) {
@@ -87,7 +87,7 @@ func FuzzHookAdaptCodexAndAgy(f *testing.F) {
 		if len(c1.Ported.Hooks) != len(c2.Ported.Hooks) || len(c1.Notes) != len(c2.Notes) {
 			t.Fatalf("Compile non-deterministic")
 		}
-		doc := codex.RenderHandlers(c1.Ported, "/tmp/claude-hooks.json", "ccp")
+		doc := codex.RenderHandlers(c1.Ported, "/tmp/claude-hooks.json", "hordo")
 		hooksMap := doc["hooks"].(map[string]any)
 		for _, noMatcherEv := range []string{"UserPromptSubmit", "Stop"} {
 			if grpList, ok := hooksMap[noMatcherEv].([]any); ok && len(grpList) > 0 {

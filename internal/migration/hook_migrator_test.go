@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 // setupTestPaths creates a test environment and returns config.Paths
@@ -19,7 +19,7 @@ func setupTestPaths(t *testing.T) (*config.Paths, string) {
 
 	paths := &config.Paths{
 		ClaudeDir:   claudeDir,
-		CcpDir:      ccpDir,
+		HordoDir:      ccpDir,
 		HubDir:      filepath.Join(ccpDir, "hub"),
 		ProfilesDir: filepath.Join(ccpDir, "profiles"),
 		SharedDir:   filepath.Join(ccpDir, "profiles", "shared"),

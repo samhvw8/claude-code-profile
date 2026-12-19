@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func setupRenderCacheEnv(t *testing.T) (*config.Paths, *Manager, *Profile) {
@@ -25,7 +25,7 @@ func setupRenderCacheEnv(t *testing.T) (*config.Paths, *Manager, *Profile) {
 		}
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", filepath.Join(home, ".ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(home, ".hordo"))
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 
@@ -156,7 +156,7 @@ func TestAdversarial_ConcurrentRenderCacheStress(t *testing.T) {
 				return
 			}
 			agyDirs[idx] = adir
-			if b, rerr := os.ReadFile(filepath.Join(adir, "config", "plugins", "ccp", "hooks.json")); rerr != nil || strings.Contains(string(b), ".tmp") {
+			if b, rerr := os.ReadFile(filepath.Join(adir, "config", "plugins", "hordo", "hooks.json")); rerr != nil || strings.Contains(string(b), ".tmp") {
 				errs <- os.ErrInvalid
 				return
 			}

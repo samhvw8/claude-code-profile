@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/store"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/store"
 )
 
 const (
@@ -31,7 +31,7 @@ type carrierLedger struct {
 }
 
 func carrierLedgerPath(paths *config.Paths) string {
-	return filepath.Join(paths.CcpDir, "state", "output-style-carriers.json")
+	return filepath.Join(paths.HordoDir, "state", "output-style-carriers.json")
 }
 
 var errCorruptLedger = errors.New("output-style ledger is not valid JSON")
@@ -68,7 +68,7 @@ func updateCarrierLedger(paths *config.Paths, update func(*carrierLedger) error)
 			return nil, err
 		}
 		notes = append(notes, fmt.Sprintf("the output-style ledger was not valid JSON and was moved to %s; "+
-			"ccp starts a new one. Carriers that still hold ccp's text are adopted again, any other is left alone "+
+			"hordo starts a new one. Carriers that still hold hordo's text are adopted again, any other is left alone "+
 			"and reported; any legacy follow entry was cleared (run sync again if needed)", bak))
 		ledger, err = &carrierLedger{Carriers: map[string]carrierRecord{}}, nil
 	}
@@ -246,7 +246,7 @@ func syncStyleCarriers(paths *config.Paths, p *Profile, group, path string) (lin
 				lines = append(lines, fmt.Sprintf("%s (removed: %s)", label, reason))
 			case carrierEdited:
 				delete(ledger.Carriers, target)
-				lines = append(lines, fmt.Sprintf("%s: left alone — edited by hand since ccp wrote it; remove it to let ccp manage it", label))
+				lines = append(lines, fmt.Sprintf("%s: left alone — edited by hand since hordo wrote it; remove it to let hordo manage it", label))
 			case carrierOccupied:
 				if !foreignOwner {
 					delete(ledger.Carriers, target)
@@ -255,7 +255,7 @@ func syncStyleCarriers(paths *config.Paths, p *Profile, group, path string) (lin
 					if foreignOwner {
 						lines = append(lines, fmt.Sprintf("%s: occupied by another harness (%s) — output style '%s' not carried", label, rec.Group, sel.Style.Name))
 					} else {
-						lines = append(lines, fmt.Sprintf("%s: occupied by a file ccp did not write (or wrote before its ledger was lost) — output style '%s' not carried", label, sel.Style.Name))
+						lines = append(lines, fmt.Sprintf("%s: occupied by a file hordo did not write (or wrote before its ledger was lost) — output style '%s' not carried", label, sel.Style.Name))
 					}
 				}
 			}

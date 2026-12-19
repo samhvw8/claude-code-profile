@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func agyAgent(t *testing.T, in string) (string, map[string]any, string) {
@@ -231,7 +231,7 @@ func TestAgySync_WritesLinksAndPrunes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(r.Written, []string{"agents/helper.md", "plugins/ccp/plugin.json", "plugins/ccp/skills/ship/SKILL.md", "rules/scoped.md"}) {
+	if !reflect.DeepEqual(r.Written, []string{"agents/helper.md", "plugins/hordo/plugin.json", "plugins/hordo/skills/ship/SKILL.md", "rules/scoped.md"}) {
 		t.Errorf("written = %v", r.Written)
 	}
 	if !slices.Contains(r.Linked, "skills/good") || !slices.Contains(r.Linked, "AGENTS.md → CLAUDE.md") {

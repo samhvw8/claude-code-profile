@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func TestRuleMatchesHarness(t *testing.T) {
@@ -123,7 +123,7 @@ func setupHarnessRuleTestEnv(t *testing.T) (paths *config.Paths, mgr *Manager, a
 
 	ccpDir := filepath.Join(home, ".ccp")
 	paths = &config.Paths{
-		CcpDir:          ccpDir,
+		HordoDir:          ccpDir,
 		ClaudeDir:       filepath.Join(home, ".claude"),
 		GlobalClaudeDir: filepath.Join(home, ".claude"),
 		HubDir:          filepath.Join(ccpDir, "hub"),

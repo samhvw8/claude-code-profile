@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/store"
-	"github.com/samhvw8/claude-code-profile/internal/tree"
+	"github.com/samhvw8/harness-ordo/internal/store"
+	"github.com/samhvw8/harness-ordo/internal/tree"
 )
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -52,7 +52,9 @@ func absClean(p string) string {
 func IsCcpShimDir(dir string) bool {
 	clean := filepath.Clean(dir)
 	sep := string(os.PathSeparator)
-	return strings.HasSuffix(clean, sep+".ccp"+sep+"bin") ||
+	return strings.HasSuffix(clean, sep+".hordo"+sep+"bin") ||
+		strings.HasSuffix(clean, sep+".hordo"+sep+"bin"+sep+"harnesses") ||
+		strings.HasSuffix(clean, sep+".ccp"+sep+"bin") ||
 		strings.HasSuffix(clean, sep+".ccp"+sep+"bin"+sep+"harnesses")
 }
 
@@ -107,7 +109,7 @@ func agyDirProblem(path, name string) string {
 	case err != nil:
 		return fmt.Sprintf("%s: %v — not mirrored", name, err)
 	case info.Mode()&os.ModeSymlink != 0:
-		return fmt.Sprintf("%s: %s is a symlink — remove the %s link first; ccp does not write through it", name, path, name)
+		return fmt.Sprintf("%s: %s is a symlink — remove the %s link first; hordo does not write through it", name, path, name)
 	case !info.IsDir():
 		return fmt.Sprintf("%s: %s is not a directory — remove it first", name, path)
 	}

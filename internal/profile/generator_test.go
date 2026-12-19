@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func TestGenerateSettings_WithTemplate(t *testing.T) {
@@ -34,7 +34,7 @@ func TestGenerateSettings_WithTemplate(t *testing.T) {
 	}
 
 	paths := &config.Paths{
-		CcpDir: tmpDir,
+		HordoDir: tmpDir,
 		HubDir: hubDir,
 	}
 	manifest := &Manifest{
@@ -67,7 +67,7 @@ func TestGenerateSettings_NoTemplate(t *testing.T) {
 	}
 
 	paths := &config.Paths{
-		CcpDir: tmpDir,
+		HordoDir: tmpDir,
 		HubDir: hubDir,
 	}
 	manifest := &Manifest{}
@@ -99,7 +99,7 @@ func TestGenerateSettings_TemplateMissing(t *testing.T) {
 	}
 
 	paths := &config.Paths{
-		CcpDir: tmpDir,
+		HordoDir: tmpDir,
 		HubDir: hubDir,
 	}
 	manifest := &Manifest{
@@ -124,7 +124,7 @@ func TestGenerateSettings_NoTemplateNoHooks_EmptySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{
 		Hub: HubLinks{}, // no hooks
 	}
@@ -170,7 +170,7 @@ func TestGenerateSettings_HooksOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{
 		// No template
 		Hub: HubLinks{Hooks: []string{hookName}},
@@ -246,7 +246,7 @@ func TestGenerateSettings_TemplateAndHooks_MergedCorrectly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{
 		SettingsTemplate: "my-tmpl",
 		Hub:              HubLinks{Hooks: []string{hookName}},
@@ -293,7 +293,7 @@ func TestGenerateSettings_HookDirNotFound_GracefulSkip(t *testing.T) {
 	}
 	// Do NOT create the hooks dir at all
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{
 		Hub: HubLinks{Hooks: []string{"nonexistent-hook"}},
 	}
@@ -341,7 +341,7 @@ func TestGenerateSettings_FragmentOverridesTemplate(t *testing.T) {
 	// Create hooks dir
 	os.MkdirAll(filepath.Join(profileDir, "hooks"), 0755)
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{SettingsTemplate: "base"}
 
 	settings, err := GenerateSettings(manifest, paths, profileDir)
@@ -400,7 +400,7 @@ func TestGenerateSettings_FragmentDeepMerge(t *testing.T) {
 
 	os.MkdirAll(filepath.Join(profileDir, "hooks"), 0755)
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{SettingsTemplate: "base"}
 
 	settings, err := GenerateSettings(manifest, paths, profileDir)
@@ -445,7 +445,7 @@ func TestGenerateSettings_FragmentOnly_NoTemplate(t *testing.T) {
 	fdata, _ := json.Marshal(fragment)
 	os.WriteFile(filepath.Join(profileDir, SettingsFragmentFile), fdata, 0644)
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{}
 
 	settings, err := GenerateSettings(manifest, paths, profileDir)
@@ -472,7 +472,7 @@ func TestGenerateSettings_InvalidFragment(t *testing.T) {
 
 	os.WriteFile(filepath.Join(profileDir, SettingsFragmentFile), []byte("not json"), 0644)
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{}
 
 	_, err := GenerateSettings(manifest, paths, profileDir)
@@ -592,7 +592,7 @@ func TestGenerateSettings_TemplateWithHooksKey_OverriddenByGeneratedHooks(t *tes
 		t.Fatal(err)
 	}
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{
 		SettingsTemplate: "with-hooks",
 		Hub:              HubLinks{Hooks: []string{hookName}},
@@ -742,7 +742,7 @@ func TestUpdateFragment(t *testing.T) {
 	data, _ = json.Marshal(currentSettings)
 	os.WriteFile(filepath.Join(profileDir, "settings.json"), data, 0644)
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{SettingsTemplate: "base"}
 
 	fragment, err := UpdateFragment(paths, profileDir, manifest)
@@ -788,7 +788,7 @@ func TestUpdateFragment_NoTemplate(t *testing.T) {
 	data, _ := json.Marshal(settings)
 	os.WriteFile(filepath.Join(profileDir, "settings.json"), data, 0644)
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: filepath.Join(tmpDir, "hub")}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: filepath.Join(tmpDir, "hub")}
 	manifest := &Manifest{}
 
 	fragment, err := UpdateFragment(paths, profileDir, manifest)
@@ -819,7 +819,7 @@ func TestUpdateFragment_NoDiff_RemovesFragment(t *testing.T) {
 	// Pre-create a stale fragment
 	os.WriteFile(filepath.Join(profileDir, SettingsFragmentFile), []byte(`{"old":"stale"}`), 0644)
 
-	paths := &config.Paths{CcpDir: tmpDir, HubDir: hubDir}
+	paths := &config.Paths{HordoDir: tmpDir, HubDir: hubDir}
 	manifest := &Manifest{SettingsTemplate: "same"}
 
 	fragment, err := UpdateFragment(paths, profileDir, manifest)

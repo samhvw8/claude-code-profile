@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 const ompProbeTimeout = 60 * time.Second
@@ -24,7 +24,7 @@ func ompGetStateFrames() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ompProbeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "omp", "--mode", "rpc", "--no-session")
-	cmd.Stdin = strings.NewReader("{\"id\":\"ccp-probe\",\"type\":\"get_state\"}\n")
+	cmd.Stdin = strings.NewReader("{\"id\":\"hordo-probe\",\"type\":\"get_state\"}\n")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

@@ -5,9 +5,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/symlink"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/symlink"
 )
 
 // Profile represents a Claude Code profile.
@@ -261,7 +261,7 @@ func (m *Manager) syncHooksFor(profile *Profile, itemType config.HubItemType) er
 		return nil
 	}
 	if err := SyncHooks(m.paths, profile.Path, profile.Manifest); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: settings.json hooks not updated: %v\n  → fix settings.json, then run 'ccp profile sync %s'\n", err, profile.Name)
+		fmt.Fprintf(os.Stderr, "Warning: settings.json hooks not updated: %v\n  → fix settings.json, then run 'hordo profile sync %s'\n", err, profile.Name)
 	}
 	return nil
 }

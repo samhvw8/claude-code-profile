@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/store"
-	"github.com/samhvw8/claude-code-profile/internal/tree"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/store"
+	"github.com/samhvw8/harness-ordo/internal/tree"
 )
 
 func RenderKey(profileName, styleOverride string) (string, error) {
