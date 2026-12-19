@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 var agyCmd = &cobra.Command{
@@ -16,34 +16,34 @@ var agyCmd = &cobra.Command{
 	Use:         "agy",
 	Short:       "Mirror a profile into Antigravity CLI (agy)",
 	Hidden:      true,
-	Long: `Mirror a ccp profile into Antigravity CLI (agy), whose global config is
+	Long: `Mirror a hordo profile into Antigravity CLI (agy), whose global config is
 ~/.gemini/config.
 
-agy does not read ~/.claude, so ccp sets it up from the profile:
+agy does not read ~/.claude, so hordo sets it up from the profile:
   AGENTS.md   a link to the profile's CLAUDE.md (agy loads it always-on)
   GEMINI.md   the body of the output style the profile's outputStyle selects
   rules/      converted copies: paths becomes a glob trigger, the rest always_on
   agents/     converted copies: agy's tool names, subagent mode, flash/pro models
   skills/     links to the hub items behind the profile's skills
 
-ccp records the files it writes and only ever replaces or removes those: a file
-you wrote, or one of ccp's you edited by hand, is left alone and reported. A
+hordo records the files it writes and only ever replaces or removes those: a file
+you wrote, or one of hordo's you edited by hand, is left alone and reported. A
 rules/, agents/ or skills/ directory that is itself a symlink is not written
 through.
 
-Hooks, local commands, output-style and MCP servers go into plugins/ccp/, and
+Hooks, local commands, output-style and MCP servers go into plugins/hordo/, and
 source-installed commands go into per-source plugins under plugins/<source>/,
 so your own hooks.json, mcp_config.json and plugins are never touched:
-  hooks       the profile's Claude Code hooks, unchanged; 'ccp hook-adapt' gives
+  hooks       the profile's Claude Code hooks, unchanged; 'hordo hook-adapt' gives
               each one the payload it expects and turns its answer into agy's
   commands    one skill each; agy runs a skill when you type /<plugin>:<name>
   mcp.json    the profile's servers in agy's format (agy names them
-              ccp_<server>), in a file only you can read
+              mcp_hordo_<server>_*), in a file only you can read
 A hook your own hooks.json already runs is not ported twice, and neither is a
 server your own mcp_config.json or another plugin already has.
 
-After the first sync, ccp keeps agy current on 'ccp use -g', on linking or
-unlinking in the active profile, and on 'ccp bootstrap'.`,
+After the first sync, hordo keeps agy current on 'hordo use -g', on linking or
+unlinking in the active profile, and on 'hordo bootstrap'.`,
 }
 
 var agySyncCmd = &cobra.Command{
@@ -58,24 +58,24 @@ var opencodeCmd = &cobra.Command{
 	Use:         "opencode",
 	Short:       "Mirror a profile into opencode",
 	Hidden:      true,
-	Long: `Mirror a ccp profile into opencode (~/.config/opencode).
+	Long: `Mirror a hordo profile into opencode (~/.config/opencode).
 
 opencode already reads ~/.claude/CLAUDE.md and ~/.claude/skills/, which follow
 the active profile, and takes rules through the "instructions" list in its
 opencode.json — point it at "{env:HOME}/.claude/rules/*.md". What it cannot read
-is agents and commands, whose frontmatter differs from Claude Code's, so ccp
+is agents and commands, whose frontmatter differs from Claude Code's, so hordo
 writes converted copies into opencode's agent/ and command/ directories.
 
-opencode has no output styles. ccp writes the body of the style the profile's
+opencode has no output styles. hordo writes the body of the style the profile's
 outputStyle setting selects into output-style.md; add that file to the
 "instructions" list once, and sync reminds you while it is missing.
 
-ccp records the files it writes and only ever replaces or removes those: a file
-you wrote, or one of ccp's you edited by hand, is left alone and reported.
+hordo records the files it writes and only ever replaces or removes those: a file
+you wrote, or one of hordo's you edited by hand, is left alone and reported.
 Hooks are not mirrored — opencode runs hooks as plugins.
 
-After the first sync, ccp keeps opencode current on 'ccp use -g', on linking or
-unlinking in the active profile, and on 'ccp bootstrap'.`,
+After the first sync, hordo keeps opencode current on 'hordo use -g', on linking or
+unlinking in the active profile, and on 'hordo bootstrap'.`,
 }
 
 var opencodeSyncCmd = &cobra.Command{
@@ -90,18 +90,18 @@ var piCmd = &cobra.Command{
 	Use:         "pi",
 	Short:       "Mirror a profile into pi (AGENTS.md, skills, prompts, output style)",
 	Hidden:      true,
-	Long: `Mirror a ccp profile into pi (~/.pi/agent, or PI_CODING_AGENT_DIR).
+	Long: `Mirror a hordo profile into pi (~/.pi/agent, or PI_CODING_AGENT_DIR).
 
 pi natively loads AGENTS.md, skills/, prompts/, and APPEND_SYSTEM.md from its
-agent directory, and has no separate rules loader. ccp merges the profile's
+agent directory, and has no separate rules loader. hordo merges the profile's
 CLAUDE.md and profile rules into AGENTS.md (tracked by the copy ledger,
-replacing an earlier ccp-profile AGENTS.md symlink and never overwriting a
+replacing an earlier hordo-profile AGENTS.md symlink and never overwriting a
 hand-written AGENTS.md), links skills and commands into skills/ and prompts/,
 and writes the active output style into APPEND_SYSTEM.md.
 
-After the first sync, ccp keeps pi current whenever the active profile changes:
-'ccp use -g', link and unlink, 'profile edit', 'profile sync' and 'ccp bootstrap'.
-Existing non-ccp files and hand-edited copies are left alone.`,
+After the first sync, hordo keeps pi current whenever the active profile changes:
+'hordo use -g', link and unlink, 'profile edit', 'profile sync' and 'hordo bootstrap'.
+Existing non-hordo files and hand-edited copies are left alone.`,
 }
 
 var piSyncCmd = &cobra.Command{
@@ -113,7 +113,7 @@ var piSyncCmd = &cobra.Command{
 
 var piRemoveCmd = &cobra.Command{
 	Use:   "remove",
-	Short: "Opt out of pi and remove ccp-owned files in pi",
+	Short: "Opt out of pi and remove hordo-owned files in pi",
 	Args:  cobra.NoArgs,
 	RunE:  func(_ *cobra.Command, _ []string) error { return runPiRemove() },
 }
@@ -123,18 +123,18 @@ var codexCmd = &cobra.Command{
 	Use:         "codex",
 	Short:       "Mirror a profile into Codex CLI (AGENTS.md, skills, prompts, agents, hooks)",
 	Hidden:      true,
-	Long: `Mirror a ccp profile into Codex CLI (~/.codex, or CODEX_HOME).
+	Long: `Mirror a hordo profile into Codex CLI (~/.codex, or CODEX_HOME).
 
-ccp writes into Codex's home directory without modifying ~/.codex/config.toml:
+hordo writes into Codex's home directory without modifying ~/.codex/config.toml:
   AGENTS.md   merged CLAUDE.md, harness-filtered rules, and active output style
   skills/     links to the hub items behind the profile's skills
   prompts/    links to top-level commands/*.md
   agents/     converted standalone TOML agents (<name>.toml)
-  hooks.json  adapted Claude Code command hooks via ccp hook-adapt codex (trust via /hooks in codex)
+  hooks.json  adapted Claude Code command hooks via hordo hook-adapt codex (trust via /hooks in codex)
 
 mcp.json servers are injected into rendered config.toml during isolated
-'ccp run -- codex' sessions. After the first sync, ccp keeps codex current
-on 'ccp use -g', link/unlink, 'profile edit', 'profile sync', and 'ccp bootstrap'.`,
+'hordo run -- codex' sessions. After the first sync, hordo keeps codex current
+on 'hordo use -g', link/unlink, 'profile edit', 'profile sync', and 'hordo bootstrap'.`,
 }
 
 var codexSyncCmd = &cobra.Command{
@@ -154,7 +154,7 @@ var codexStatusCmd = &cobra.Command{
 
 var codexRemoveCmd = &cobra.Command{
 	Use:   "remove",
-	Short: "Opt out of codex and remove ccp-owned files in codex",
+	Short: "Opt out of codex and remove hordo-owned files in codex",
 	Args:  cobra.NoArgs,
 	RunE:  func(_ *cobra.Command, _ []string) error { return runCodexRemove() },
 }
@@ -318,8 +318,8 @@ func reportSyncBase(written, linked, removed, edited, occupied, skipped, styleNo
 	reportLine("written", written)
 	reportLine("linked", linked)
 	reportLine("removed", removed)
-	reportLine("left alone (edited by hand since ccp wrote it)", edited)
-	reportLine("left alone (not "+occupiedVerb+" by ccp — remove it to let ccp manage it)", occupied)
+	reportLine("left alone (edited by hand since hordo wrote it)", edited)
+	reportLine("left alone (not "+occupiedVerb+" by hordo — remove it to let hordo manage it)", occupied)
 	reportLine("skipped", skipped)
 	for _, s := range styleNotes {
 		fmt.Printf("  %s\n", s)
@@ -362,15 +362,15 @@ func reportOpencodeResult(r profile.OpencodeResult, verbose bool) {
 
 // agyProfileMismatch says, for an agy run on profileName, that agy will load
 // another profile's skills, rules and agents: agy reads them only from its
-// shared config, which holds the profile ccp last synced there. It is "" when
-// they match or ccp has no record of a sync.
+// shared config, which holds the profile hordo last synced there. It is "" when
+// they match or hordo has no record of a sync.
 func agyProfileMismatch(paths *config.Paths, profileName string) string {
 	synced := profile.AgySyncedProfile(paths)
 	if synced == "" || synced == profileName {
 		return ""
 	}
-	return fmt.Sprintf("ccp: agy loads skills, rules and agents from %s, which holds profile %s, not %s; "+
-		"run 'ccp agy sync %s' to switch it (every agy session sees the change)",
+	return fmt.Sprintf("hordo: agy loads skills, rules and agents from %s, which holds profile %s, not %s; "+
+		"run 'hordo agy sync %s' to switch it (every agy session sees the change)",
 		profile.AgyConfigDir(), synced, profileName, profileName)
 }
 

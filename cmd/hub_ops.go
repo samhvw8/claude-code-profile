@@ -12,10 +12,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
-	"github.com/samhvw8/claude-code-profile/internal/source"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/source"
 )
 
 var (
@@ -33,10 +33,10 @@ var hubRemoveCmd = &cobra.Command{
 	Long: `Remove a file or directory from the hub.
 
 Examples:
-  ccp hub remove skills/my-skill
-  ccp hub remove hooks/pre-commit.sh
-  ccp hub remove skills/foo --copy    # Copy to profiles before removing
-  ccp hub remove skills/foo --force   # Skip confirmation`,
+  hordo hub remove skills/my-skill
+  hordo hub remove hooks/pre-commit.sh
+  hordo hub remove skills/foo --copy    # Copy to profiles before removing
+  hordo hub remove skills/foo --force   # Skip confirmation`,
 	Args: cobra.ExactArgs(1),
 	RunE: runHubRemove,
 }
@@ -45,15 +45,15 @@ var hubUpdateCmd = &cobra.Command{
 	Use:   "update [<type>/<name>]",
 	Short: "Update hub items from their source repositories",
 	Long: `Update hub items that carry a GitHub source manifest (.ccp-source),
-such as items added with 'ccp hub add'. Items installed with 'ccp install' are
-shadows of a source clone: 'ccp source update' updates those, and this command
+such as items added with 'hordo hub add'. Items installed with 'hordo install' are
+shadows of a source clone: 'hordo source update' updates those, and this command
 refuses them.
 
 Examples:
-  ccp hub update                      # List updateable items
-  ccp hub update --all                # Update all tracked items
-  ccp hub update skills/my-skill      # Update specific item
-  ccp hub update --dry-run            # Preview what would update`,
+  hordo hub update                      # List updateable items
+  hordo hub update --all                # Update all tracked items
+  hordo hub update skills/my-skill      # Update specific item
+  hordo hub update --dry-run            # Preview what would update`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: runHubUpdate,
 }
@@ -269,9 +269,9 @@ func updateHubItem(item hub.Item) error {
 			return fmt.Errorf("missing GitHub source information")
 		}
 		if info, err := os.Lstat(item.Path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s/%s is a shadow of a source: use 'ccp source update'", item.Type, item.Name)
+			return fmt.Errorf("%s/%s is a shadow of a source: use 'hordo source update'", item.Type, item.Name)
 		}
-		tempDir, newCommit, err := cloneGitHubTemp(src.Owner, src.Repo, "ccp-update-*", io.Discard)
+		tempDir, newCommit, err := cloneGitHubTemp(src.Owner, src.Repo, "hordo-update-*", io.Discard)
 		if err != nil {
 			return err
 		}
@@ -299,7 +299,7 @@ func updateHubItem(item hub.Item) error {
 		}
 		return nil
 	case hub.SourceTypePlugin:
-		return fmt.Errorf("use 'ccp plugin update %s' to update plugin components", item.Source.Plugin.Name)
+		return fmt.Errorf("use 'hordo plugin update %s' to update plugin components", item.Source.Plugin.Name)
 	default:
 		return fmt.Errorf("unsupported source type: %s", item.Source.Type)
 	}

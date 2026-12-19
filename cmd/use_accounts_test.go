@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func useAccounts(t *testing.T, args ...string) error {
@@ -42,21 +42,21 @@ func TestUseAccounts_Mise(t *testing.T) {
 	got := readFile(t, "mise.toml")
 	for _, want := range []string{
 		"CLAUDE_CONFIG_DIR = \"" + paths.ProfileDir("work") + "\"",
-		"_.path = [\"{{config_root}}/.ccp/bin\", \"{{config_root}}/bin\"]",
+		"_.path = [\"{{config_root}}/.hordo/bin\", \"{{config_root}}/bin\"]",
 		"# gh wrapper", "[tools]",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("mise.toml lacks %q:\n%s", want, got)
 		}
 	}
-	if n := strings.Count(got, ".ccp/bin"); n != 1 {
-		t.Errorf(".ccp/bin appears %d times:\n%s", n, got)
+	if n := strings.Count(got, ".hordo/bin"); n != 1 {
+		t.Errorf(".hordo/bin appears %d times:\n%s", n, got)
 	}
-	info, err := os.Stat(".ccp/bin/claude")
+	info, err := os.Stat(".hordo/bin/claude")
 	if err != nil || info.Mode().Perm()&0o111 == 0 {
 		t.Fatalf("shim missing or not executable: %v", err)
 	}
-	if shim := readFile(t, ".ccp/bin/claude"); !strings.Contains(shim, "ccp run --account auto --or-profile") || strings.Contains(shim, "work") {
+	if shim := readFile(t, ".hordo/bin/claude"); !strings.Contains(shim, "hordo run --account auto --or-profile") || strings.Contains(shim, "work") {
 		t.Errorf("shim must call run --or-profile and name no profile:\n%s", shim)
 	}
 }
@@ -71,12 +71,12 @@ func TestUseAccounts_Refusals(t *testing.T) {
 
 func TestEnsureMisePath(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"[env]\nA = \"1\"\n", "[env]\n_.path = [\"{{config_root}}/.ccp/bin\"]\nA = \"1\"\n"},
-		{"[tools]\ngo = \"1\"\n", "[tools]\ngo = \"1\"\n\n[env]\n_.path = [\"{{config_root}}/.ccp/bin\"]\n"},
-		{"[env]\n_.path = \"./bin\"\n", "[env]\n_.path = [\"{{config_root}}/.ccp/bin\", \"./bin\"]\n"},
-		{"[env]\n_.path = []\n", "[env]\n_.path = [\"{{config_root}}/.ccp/bin\"]\n"},
+		{"[env]\nA = \"1\"\n", "[env]\n_.path = [\"{{config_root}}/.hordo/bin\"]\nA = \"1\"\n"},
+		{"[tools]\ngo = \"1\"\n", "[tools]\ngo = \"1\"\n\n[env]\n_.path = [\"{{config_root}}/.hordo/bin\"]\n"},
+		{"[env]\n_.path = \"./bin\"\n", "[env]\n_.path = [\"{{config_root}}/.hordo/bin\", \"./bin\"]\n"},
+		{"[env]\n_.path = []\n", "[env]\n_.path = [\"{{config_root}}/.hordo/bin\"]\n"},
 		// _.path of another table is not the env PATH.
-		{"[tasks.x.env]\n_.path = \"y\"\n[env]\n", "[tasks.x.env]\n_.path = \"y\"\n[env]\n_.path = [\"{{config_root}}/.ccp/bin\"]\n"},
+		{"[tasks.x.env]\n_.path = \"y\"\n[env]\n", "[tasks.x.env]\n_.path = \"y\"\n[env]\n_.path = [\"{{config_root}}/.hordo/bin\"]\n"},
 	}
 	for _, c := range cases {
 		path := filepath.Join(t.TempDir(), "mise.toml")
@@ -96,10 +96,10 @@ func TestEnsureMisePath(t *testing.T) {
 }
 
 // The shim runs the next real claude on PATH (never itself or a mise shim)
-// through ccp run --account auto --or-profile, passing its arguments on.
+// through hordo run --account auto --or-profile, passing its arguments on.
 func TestAccountShim_Exec(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(dir, "proj", ".ccp", "bin")
+	bin := filepath.Join(dir, "proj", ".hordo", "bin")
 	fakeBin := filepath.Join(dir, "fake")
 	miseShims := filepath.Join(dir, "mise", "shims")
 	for _, d := range []string{bin, fakeBin, miseShims} {
@@ -108,15 +108,15 @@ func TestAccountShim_Exec(t *testing.T) {
 	os.WriteFile(filepath.Join(bin, "claude"), []byte(accountShimScript("")), 0o755)
 	os.WriteFile(filepath.Join(miseShims, "claude"), []byte("#!/bin/sh\necho WRONG mise shim\n"), 0o755)
 	os.WriteFile(filepath.Join(fakeBin, "claude"), []byte("#!/bin/sh\necho real\n"), 0o755)
-	// A fake ccp that prints what it was asked to run.
-	os.WriteFile(filepath.Join(fakeBin, "ccp"), []byte("#!/bin/sh\necho \"ccp $*\"\n"), 0o755)
+	// A fake hordo that prints what it was asked to run.
+	os.WriteFile(filepath.Join(fakeBin, "hordo"), []byte("#!/bin/sh\necho \"hordo $*\"\n"), 0o755)
 	cmd := exec.Command(filepath.Join(bin, "claude"), "-c", "hi there")
 	cmd.Env = []string{"PATH=" + strings.Join([]string{bin, miseShims, fakeBin, "/usr/bin", "/bin"}, ":")}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("shim: %v\n%s", err, out)
 	}
-	want := "ccp run --account auto --or-profile -- " + filepath.Join(fakeBin, "claude") + " -c hi there\n"
+	want := "hordo run --account auto --or-profile -- " + filepath.Join(fakeBin, "claude") + " -c hi there\n"
 	if string(out) != want {
 		t.Errorf("shim ran\n%q\nwant\n%q", out, want)
 	}
@@ -172,11 +172,11 @@ func TestUseAccounts_Pool(t *testing.T) {
 	if err := useAccounts(t, "use", "dev", "--accounts", "--pool", "company"); err != nil {
 		t.Fatal(err)
 	}
-	shim := readFile(t, filepath.Join(proj, ".ccp", "bin", "claude"))
-	if !strings.Contains(shim, `exec ccp run --account auto:company --or-profile -- "$real" "$@"`) || strings.Contains(shim, accountShimPlaceholder) {
+	shim := readFile(t, filepath.Join(proj, ".hordo", "bin", "claude"))
+	if !strings.Contains(shim, `exec hordo run --account auto:company --or-profile -- "$real" "$@"`) || strings.Contains(shim, accountShimPlaceholder) {
 		t.Errorf("shim:\n%s", shim)
 	}
-	if plain := accountShimScript(""); !strings.Contains(plain, `exec ccp run --account auto --or-profile -- "$real" "$@"`) || strings.Contains(plain, "auto:") {
+	if plain := accountShimScript(""); !strings.Contains(plain, `exec hordo run --account auto --or-profile -- "$real" "$@"`) || strings.Contains(plain, "auto:") {
 		t.Errorf("no pool:\n%s", plain)
 	}
 }

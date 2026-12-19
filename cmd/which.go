@@ -10,10 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/harness"
-	"github.com/samhvw8/claude-code-profile/internal/plan"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/harness"
+	"github.com/samhvw8/harness-ordo/internal/plan"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 var (
@@ -38,11 +38,11 @@ With --harness <h> (-H), inspects a single harness (claude, agy, codex,
 opencode, omp, pi).
 
 Examples:
-  ccp which                   # Active Claude Code profile
-  ccp which --path            # Directory path only
-  ccp which --all             # Effective profiles for all harnesses here
-  ccp which -a --json         # Machine-readable per-harness view
-  ccp which --harness codex   # Effective Codex profile in this folder`,
+  hordo which                   # Active Claude Code profile
+  hordo which --path            # Directory path only
+  hordo which --all             # Effective profiles for all harnesses here
+  hordo which -a --json         # Machine-readable per-harness view
+  hordo which --harness codex   # Effective Codex profile in this folder`,
 	RunE: runWhich,
 }
 
@@ -110,7 +110,7 @@ func runWhich(_ *cobra.Command, _ []string) error {
 	}
 	if !paths.IsInitialized() {
 		if !whichPathFlag {
-			fmt.Println("ccp not initialized")
+			fmt.Println("hordo not initialized")
 		}
 		return nil
 	}
@@ -118,7 +118,7 @@ func runWhich(_ *cobra.Command, _ []string) error {
 		if whichPathFlag {
 			fmt.Println(paths.ClaudeDir)
 		} else {
-			fmt.Println("none (not using ccp profiles)")
+			fmt.Println("none (not using hordo profiles)")
 		}
 		return nil
 	}
@@ -142,7 +142,7 @@ func runWhichAll(paths *config.Paths) error {
 			"cwd":               cwd,
 			"global_profile":    globalProfileName(paths),
 			"workspace_profile": workspaceProfileFromEnv(paths),
-			"bypass":            strings.TrimSpace(os.Getenv("CCP_BYPASS")) != "",
+			"bypass":            isBypassActive(),
 			"harnesses":         entries,
 		}
 		return encodeJSONStdout(payload)
@@ -171,7 +171,7 @@ func runWhichAll(paths *config.Paths) error {
 		for _, e := range shadowedOverrides {
 			names = append(names, e.Harness)
 		}
-		fmt.Fprintf(os.Stderr, "\nNote: %s have active overrides here, but plain calls resolve outside %s.\n  Run 'ccp migrate' and put %s first on PATH.\n",
+		fmt.Fprintf(os.Stderr, "\nNote: %s have active overrides here, but plain calls resolve outside %s.\n  Run 'hordo migrate' and put %s first on PATH.\n",
 			strings.Join(names, ", "), shortenHomePath(globalBinDir(paths)), shortenHomePath(globalBinDir(paths)))
 	}
 	return nil
@@ -227,7 +227,7 @@ func resolveAllHarnessWhich(paths *config.Paths) []harnessWhichEntry {
 }
 
 func resolveHarnessWhich(paths *config.Paths, h, globalActive string) harnessWhichEntry {
-	bypass := strings.TrimSpace(os.Getenv("CCP_BYPASS")) != ""
+	bypass := isBypassActive()
 	shimStatus, shimPath := detectShimStatus(paths, h, bypass)
 
 	entry := harnessWhichEntry{
@@ -258,18 +258,18 @@ func resolveHarnessWhich(paths *config.Paths, h, globalActive string) harnessWhi
 			entry.Source = "global ~/.claude"
 			entry.ProfilePath = paths.ProfileDir(globalActive)
 		} else if paths == nil || !paths.IsInitialized() {
-			entry.Source = "ccp not initialized"
+			entry.Source = "hordo not initialized"
 		} else {
-			entry.Source = "none (not using ccp)"
+			entry.Source = "none (not using hordo)"
 		}
 	} else {
 		synced, globalDir := globalSyncedHarnessInfo(paths, h)
-		envVar := profile.HarnessProfileEnvVar(h)
+		envVar, envVal := resolveHarnessEnvOverride(h)
 		resolved := plan.Resolve(plan.Input{
 			Harness:          h,
 			Bypass:           bypass,
 			EnvVarName:       envVar,
-			EnvVarProfile:    strings.TrimSpace(os.Getenv(envVar)),
+			EnvVarProfile:    envVal,
 			WorkspaceProfile: workspaceProfileFromEnv(paths),
 			GlobalProfile:    synced,
 		})
@@ -331,6 +331,9 @@ func globalSyncedHarnessInfo(paths *config.Paths, h string) (synced, dirLabel st
 
 func detectShimStatus(paths *config.Paths, h string, bypass bool) (status, foundPath string) {
 	if bypass {
+		if strings.TrimSpace(os.Getenv("HORDO_BYPASS")) != "" {
+			return "bypassed (HORDO_BYPASS=1)", ""
+		}
 		return "bypassed (CCP_BYPASS=1)", ""
 	}
 	found, err := exec.LookPath(h)
@@ -344,7 +347,8 @@ func detectShimStatus(paths *config.Paths, h string, bypass bool) (status, found
 		}
 	}
 	cleanDir := filepath.Clean(dir)
-	if strings.HasSuffix(cleanDir, string(os.PathSeparator)+".ccp"+string(os.PathSeparator)+"bin") {
+	if strings.HasSuffix(cleanDir, string(os.PathSeparator)+".hordo"+string(os.PathSeparator)+"bin") ||
+		strings.HasSuffix(cleanDir, string(os.PathSeparator)+".ccp"+string(os.PathSeparator)+"bin") {
 		return "project", found
 	}
 	return "shadowed", found
@@ -361,7 +365,7 @@ func formatShimCell(e harnessWhichEntry) string {
 }
 
 func isActiveOverrideSource(src string) bool {
-	return src == "CLAUDE_CONFIG_DIR" || strings.HasPrefix(src, "CCP_")
+	return src == "CLAUDE_CONFIG_DIR" || strings.HasPrefix(src, "HORDO_") || strings.HasPrefix(src, "CCP_")
 }
 
 func shortenHomePath(p string) string {

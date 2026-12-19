@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func setupStyleAndHarnessEnv(t *testing.T) (*config.Paths, *profile.Manager, string) {
@@ -19,6 +19,7 @@ func setupStyleAndHarnessEnv(t *testing.T) (*config.Paths, *profile.Manager, str
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	t.Setenv("PI_CONFIG_DIR", "")
 	t.Setenv("PI_CONFIG_FILES", "")
+	t.Setenv("HORDO_RENDER", "")
 	t.Setenv("CCP_RENDER", "")
 	os.Unsetenv("OMP_PROFILE")
 	os.Unsetenv("PI_PROFILE")
@@ -323,7 +324,7 @@ func TestRunStyleAndMultiHarnessIsolation(t *testing.T) {
 				t.Errorf("%s leaked Claude --settings: %v", h, c.Args)
 			}
 		}
-		renderPrefix := "CCP_RENDER=" + paths.RenderDir(h, "other--style-concise") + "--"
+		renderPrefix := "HORDO_RENDER=" + paths.RenderDir(h, "other--style-concise") + "--"
 		hasRender := false
 		for _, kv := range c.Env {
 			if strings.HasPrefix(kv, renderPrefix) {

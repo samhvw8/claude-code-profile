@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 // withProfileMCP adds --mcp-config=<profile>/mcp.json right after the program
@@ -41,6 +41,6 @@ func reportAccountOnlyMCP(paths *config.Paths, profileName, account, accountDir 
 		return
 	}
 	file, _ := profile.ProfileMCPPath(paths, profileName)
-	fmt.Fprintf(os.Stderr, "ccp: MCP servers only on account %s: %s; add them to %s to share them with every account of %s\n",
+	fmt.Fprintf(os.Stderr, "hordo: MCP servers only on account %s: %s; add them to %s to share them with every account of %s\n",
 		account, strings.Join(only, ", "), file, profileName)
 }

@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 var (
@@ -30,22 +30,22 @@ var useCmd = &cobra.Command{
 
 Without -g flag: Updates project mise.toml.
 With -g flag: Updates global ~/.claude symlink.
-With --harness <h>: Sets a project-scoped profile override (CCP_<H>_PROFILE)
+With --harness <h>: Sets a project-scoped profile override (HORDO_<H>_PROFILE)
 for agy, opencode, omp, pi, or claude in mise.toml and enables global
-shims in ~/.ccp/bin via _.path. Plain binaries in that project then use that
-harness's profile automatically (set CCP_BYPASS=1 to run the real binary untouched).
+shims in ~/.hordo/bin via _.path. Plain binaries in that project then use that
+harness's profile automatically (set HORDO_BYPASS=1 to run the real binary untouched).
 
 Examples:
-  ccp use dev                         # Update mise.toml (or create if mise available)
-  ccp use default --harness agy       # Plain 'agy' here uses profile 'default'
-  ccp use vlog --harness omp          # Plain 'omp' here uses profile 'vlog'
-  ccp use --harness agy --clear       # Remove the agy override from this project
-  ccp use dev -g                      # Update global ~/.claude symlink
-  ccp use --show                      # Show active profile and harness overrides
+  hordo use dev                         # Update mise.toml (or create if mise available)
+  hordo use default --harness agy       # Plain 'agy' here uses profile 'default'
+  hordo use vlog --harness omp          # Plain 'omp' here uses profile 'vlog'
+  hordo use --harness agy --clear       # Remove the agy override from this project
+  hordo use dev -g                      # Update global ~/.claude symlink
+  hordo use --show                      # Show active profile and harness overrides
 
 To run plain claude on an account wherever a profile loads, bind an account
-rule to the profile: ccp account use <name>|auto|auto:<pool>.
---accounts (deprecated) still writes a project shim, .ccp/bin/claude.`,
+rule to the profile: hordo account use <name>|auto|auto:<pool>.
+--accounts (deprecated) still writes a project shim, .hordo/bin/claude.`,
 	Args:              cobra.MaximumNArgs(1),
 	ValidArgsFunction: completeProfileNames,
 	RunE:              runUse,
@@ -60,8 +60,8 @@ func init() {
 	useCmd.Flags().StringVar(&useAccountsPool, "pool", "", "With --accounts: pick from this account pool (auto:<pool>) instead")
 	_ = useCmd.RegisterFlagCompletionFunc("harness", completeUseHarness)
 	// Kept for existing scripts; the profile's account rule replaces them.
-	_ = useCmd.Flags().MarkDeprecated("accounts", "bind an account rule to the profile instead: ccp account use auto")
-	_ = useCmd.Flags().MarkDeprecated("pool", "bind an account rule to the profile instead: ccp account use auto:<pool>")
+	_ = useCmd.Flags().MarkDeprecated("accounts", "bind an account rule to the profile instead: hordo account use auto")
+	_ = useCmd.Flags().MarkDeprecated("pool", "bind an account rule to the profile instead: hordo account use auto:<pool>")
 	rootCmd.AddCommand(useCmd)
 }
 
@@ -107,8 +107,7 @@ func runUse(_ *cobra.Command, args []string) error {
 		}
 		var overrides []string
 		for _, h := range profile.ShimmedHarnesses {
-			envVar := profile.HarnessProfileEnvVar(h)
-			if v := strings.TrimSpace(os.Getenv(envVar)); v != "" {
+			if envVar, v := resolveHarnessEnvOverride(h); v != "" {
 				overrides = append(overrides, fmt.Sprintf("  %s: %s (%s)", h, v, envVar))
 			}
 		}
@@ -135,7 +134,7 @@ func runUse(_ *cobra.Command, args []string) error {
 	if useGlobalFlag {
 		switch {
 		case useHarnessFlag != "":
-			return fmt.Errorf("--harness configures a project folder; for global sync run 'ccp %s sync <profile>'", useHarnessFlag)
+			return fmt.Errorf("--harness configures a project folder; for global sync run 'hordo %s sync <profile>'", useHarnessFlag)
 		case useClearFlag:
 			return fmt.Errorf("--clear removes a project override; it cannot be used with -g")
 		}
@@ -170,7 +169,7 @@ func runUse(_ *cobra.Command, args []string) error {
 			return fmt.Errorf("failed to list profiles: %w", err)
 		}
 		if len(profiles) == 0 {
-			return fmt.Errorf("no profiles found; create one with 'ccp profile create <name>'")
+			return fmt.Errorf("no profiles found; create one with 'hordo profile create <name>'")
 		}
 		names := make([]string, len(profiles))
 		for i, p := range profiles {
@@ -196,7 +195,7 @@ func switchToProfile(mgr *profile.Manager, paths *config.Paths, profileName stri
 	// Global mode: update ~/.claude symlink
 	if global {
 		// Use the global ~/.claude path, ignoring CLAUDE_CONFIG_DIR
-		// This ensures `ccp use -g` works from any directory, even when
+		// This ensures `hordo use -g` works from any directory, even when
 		// CLAUDE_CONFIG_DIR is set to a project-specific profile
 		globalPaths := *paths
 		globalPaths.ClaudeDir = paths.GlobalClaudeDir
@@ -208,11 +207,11 @@ func switchToProfile(mgr *profile.Manager, paths *config.Paths, profileName stri
 			fmt.Printf("Warning: could not check profile health: %v\n", err)
 		} else if report.HasDrift() {
 			fmt.Printf("Warning: profile '%s' has configuration drift (%d issues)\n", profileName, len(report.Issues))
-			fmt.Printf("  Run 'ccp profile fix %s' to reconcile\n\n", profileName)
+			fmt.Printf("  Run 'hordo profile fix %s' to reconcile\n\n", profileName)
 		}
 
 		globalMgr := profile.NewManager(&globalPaths)
-		unlockSwitch, lockErr := lockForFile(filepath.Join(globalPaths.CcpDir, "state", "global-switch.lock"))
+		unlockSwitch, lockErr := lockForFile(filepath.Join(globalPaths.HordoDir, "state", "global-switch.lock"))
 		if lockErr != nil {
 			return lockErr
 		}
@@ -247,7 +246,7 @@ func switchToProfile(mgr *profile.Manager, paths *config.Paths, profileName stri
 			reportOmpResult(result)
 		}
 		if len(result.LeftBehind) > 0 {
-			fmt.Printf("Note: %d omp link(s) are not in profile '%s' — 'ccp omp sync' would prune them\n",
+			fmt.Printf("Note: %d omp link(s) are not in profile '%s' — 'hordo omp sync' would prune them\n",
 				len(result.LeftBehind), p.Name)
 		}
 		return nil
@@ -304,18 +303,18 @@ func updateProjectEnv(profilePath, profileName string) error {
 }
 
 const (
-	accountShimDir         = ".ccp/bin"
+	accountShimDir         = ".hordo/bin"
 	accountShimPlaceholder = "@RUN@"
 	accountShimTemplate    = `#!/bin/sh
 # Written by '@WRITER@'. Do not edit; run it again instead.
-# @HARNESS@ here runs through 'ccp run @RUN@': on the account the loaded
-# profile's rule picks ('ccp account' lists them). A session already on an
+# @HARNESS@ here runs through 'hordo run @RUN@': on the account the loaded
+# profile's rule picks ('hordo account' lists them). A session already on an
 # account keeps it; with no account usable, @HARNESS@ runs as it would without
 # this shim.
 here=$(cd "$(dirname "$0")" && pwd)
 real=$(mise which @HARNESS@ 2>/dev/null)
 case "$real" in
-	""|"$here/"*|*/.ccp/bin/*|*/.ccp/bin/harnesses/*|*/mise/shims/*)
+	""|"$here/"*|*/.hordo/bin/*|*/.hordo/bin/harnesses/*|*/.ccp/bin/*|*/.ccp/bin/harnesses/*|*/mise/shims/*)
 		real=""
 		;;
 esac
@@ -323,23 +322,23 @@ if [ -n "$real" ] && [ ! -x "$real" ]; then
 	real=""
 fi
 if [ -z "$real" ]; then
-	real=$(PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -v -x -F "$here" | grep -v '/mise/shims$' | grep -v '/\.ccp/bin$' | grep -v '/\.ccp/bin/harnesses$' | paste -s -d : -) command -v @HARNESS@)
+	real=$(PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -v -x -F "$here" | grep -v '/mise/shims$' | grep -v '/\.hordo/bin$' | grep -v '/\.hordo/bin/harnesses$' | grep -v '/\.ccp/bin$' | grep -v '/\.ccp/bin/harnesses$' | paste -s -d : -) command -v @HARNESS@)
 fi
 if [ -z "$real" ]; then
-	echo "@HARNESS@: not found on PATH (ccp shim in $here)" >&2
+	echo "@HARNESS@: not found on PATH (hordo shim in $here)" >&2
 	exit 127
 fi
-if [ -n "${CCP_BYPASS:-}" ]; then
+if [ -n "${HORDO_BYPASS:-${CCP_BYPASS:-}}" ]; then
 	exec "$real" "$@"
 fi
-exec ccp run @RUN@ -- "$real" "$@"
+exec hordo run @RUN@ -- "$real" "$@"
 `
 	globalHarnessShimTemplate = `#!/bin/sh
-# Written by 'ccp migrate'. Do not edit; run it again instead.
+# Written by 'hordo migrate'. Do not edit; run it again instead.
 here=$(cd "$(dirname "$0")" && pwd)
 real=$(mise which @HARNESS@ 2>/dev/null)
 case "$real" in
-	""|"$here/"*|*/.ccp/bin/*|*/.ccp/bin/harnesses/*|*/mise/shims/*)
+	""|"$here/"*|*/.hordo/bin/*|*/.hordo/bin/harnesses/*|*/.ccp/bin/*|*/.ccp/bin/harnesses/*|*/mise/shims/*)
 		real=""
 		;;
 esac
@@ -347,19 +346,19 @@ if [ -n "$real" ] && [ ! -x "$real" ]; then
 	real=""
 fi
 if [ -z "$real" ]; then
-	real=$(PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -v -x -F "$here" | grep -v '/mise/shims$' | grep -v '/\.ccp/bin$' | grep -v '/\.ccp/bin/harnesses$' | paste -s -d : -) command -v @HARNESS@)
+	real=$(PATH=$(printf '%s\n' "$PATH" | tr : '\n' | grep -v -x -F "$here" | grep -v '/mise/shims$' | grep -v '/\.hordo/bin$' | grep -v '/\.hordo/bin/harnesses$' | grep -v '/\.ccp/bin$' | grep -v '/\.ccp/bin/harnesses$' | paste -s -d : -) command -v @HARNESS@)
 fi
 if [ -z "$real" ]; then
-	echo "@HARNESS@: not found on PATH (ccp shim in $here)" >&2
+	echo "@HARNESS@: not found on PATH (hordo shim in $here)" >&2
 	exit 127
 fi
-if [ -n "${CCP_BYPASS:-}" ]; then
+if [ -n "${HORDO_BYPASS:-${CCP_BYPASS:-}}" ]; then
 	exec "$real" "$@"
 fi
-if [ -z "${@ENV_VAR@:-}" ] && [ -z "${CLAUDE_CONFIG_DIR:-}" ]; then
+if [ -z "${@ENV_VAR@:-${@LEGACY_ENV_VAR@:-}}" ] && [ -z "${CLAUDE_CONFIG_DIR:-}" ]; then
 	exec "$real" "$@"
 fi
-exec ccp run --profile-rule -- "$real" "$@"
+exec hordo run --profile-rule -- "$real" "$@"
 `
 )
 
@@ -373,7 +372,7 @@ var globalShimmedHarnesses = []string{
 }
 
 func globalBinDir(paths *config.Paths) string {
-	return filepath.Join(paths.CcpDir, "bin")
+	return filepath.Join(paths.HordoDir, "bin")
 }
 
 func dirOnPath(dir string) bool {
@@ -435,7 +434,7 @@ func accountShimScript(pool string) string {
 	if pool != "" {
 		value += ":" + pool
 	}
-	return strings.NewReplacer("@HARNESS@", profile.HarnessClaude, "@WRITER@", "ccp use <profile> --accounts", accountShimPlaceholder, "--account "+value+" --or-profile").Replace(accountShimTemplate)
+	return strings.NewReplacer("@HARNESS@", profile.HarnessClaude, "@WRITER@", "hordo use <profile> --accounts", accountShimPlaceholder, "--account "+value+" --or-profile").Replace(accountShimTemplate)
 }
 
 func globalShimScript() string {
@@ -444,10 +443,10 @@ func globalShimScript() string {
 
 func globalShimScriptFor(harness string) string {
 	h := profile.DefaultHarness(harness)
-	if envVar := profile.HarnessProfileEnvVar(h); envVar != "" && h != profile.HarnessAgy && h != profile.HarnessCodex {
-		return strings.NewReplacer("@HARNESS@", h, "@ENV_VAR@", envVar).Replace(globalHarnessShimTemplate)
+	if envVar := harnessProfileEnvVar(h); envVar != "" && h != profile.HarnessAgy && h != profile.HarnessCodex {
+		return strings.NewReplacer("@HARNESS@", h, "@ENV_VAR@", envVar, "@LEGACY_ENV_VAR@", legacyHarnessProfileEnvVar(h)).Replace(globalHarnessShimTemplate)
 	}
-	return strings.NewReplacer("@HARNESS@", h, "@WRITER@", "ccp account use", accountShimPlaceholder, profileRuleFlag).Replace(accountShimTemplate)
+	return strings.NewReplacer("@HARNESS@", h, "@WRITER@", "hordo migrate", accountShimPlaceholder, profileRuleFlag).Replace(accountShimTemplate)
 }
 
 func writeExecutableShim(path, content string) error {
@@ -474,15 +473,15 @@ func installAccountShim(pool string) error {
 	if err := ensureMisePath("mise.toml"); err != nil {
 		return err
 	}
-	if err := excludeFromGit(".ccp/"); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not add .ccp/ to .git/info/exclude: %v\n", err)
+	if err := excludeFromGit(".hordo/"); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: could not add .hordo/ to .git/info/exclude: %v\n", err)
 	}
 	if pool != "" {
 		fmt.Printf("Wrote %s: claude here now picks the account of pool %s with the most limit left\n", shim, pool)
 		return nil
 	}
 	fmt.Printf("Wrote %s: claude here now picks the profile's account with the most limit left\n", shim)
-	fmt.Println("Add accounts with 'ccp account add <name>' and log in once with 'ccp run --account <name>'")
+	fmt.Println("Add accounts with 'hordo account add <name>' and log in once with 'hordo run --account <name>'")
 	return nil
 }
 
@@ -497,7 +496,7 @@ func resolveOutsideHarnessShims(cmd, binDir string) string {
 		}
 		cleanDir := filepath.Clean(dir)
 		return strings.HasSuffix(cleanDir, string(os.PathSeparator)+"mise"+string(os.PathSeparator)+"shims") ||
-			strings.HasSuffix(cleanDir, string(os.PathSeparator)+".ccp"+string(os.PathSeparator)+"bin")
+			profile.IsCcpShimDir(cleanDir)
 	}
 	found, err := exec.LookPath(cmd)
 	if err != nil || !isShimPath(found) {
@@ -539,7 +538,7 @@ func configureHarnessProjectUse(paths *config.Paths, profileName, harness string
 	if _, err := ensureAllGlobalShims(paths); err != nil {
 		return err
 	}
-	envVar := profile.HarnessProfileEnvVar(h)
+	envVar := harnessProfileEnvVar(h)
 	binDir := globalBinDir(paths)
 	binEntry := fmt.Sprintf("%q", binDir)
 	if fileExists("mise.toml") || commandExists("mise") {
@@ -566,8 +565,10 @@ func clearHarnessProjectUse(paths *config.Paths, harness string) error {
 		return err
 	}
 	key := "CLAUDE_CONFIG_DIR"
+	legacyKey := ""
 	if h != profile.HarnessClaude {
-		key = profile.HarnessProfileEnvVar(h)
+		key = harnessProfileEnvVar(h)
+		legacyKey = legacyHarnessProfileEnvVar(h)
 	}
 	clearedAny := false
 	binQuoted := fmt.Sprintf("%q", globalBinDir(paths))
@@ -575,6 +576,13 @@ func clearHarnessProjectUse(paths *config.Paths, harness string) error {
 		removed, err := removeEnvKey("mise.toml", key)
 		if err != nil {
 			return err
+		}
+		if legacyKey != "" && legacyKey != key {
+			if remLegacy, err := removeEnvKey("mise.toml", legacyKey); err != nil {
+				return err
+			} else if remLegacy {
+				removed = true
+			}
 		}
 		if removed {
 			clearedAny = true

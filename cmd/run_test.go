@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func TestParseRunArgs(t *testing.T) {
@@ -52,8 +52,8 @@ func TestParseRunArgs(t *testing.T) {
 }
 
 func TestActivationDir_EmptyAccountFlag(t *testing.T) {
-	paths := &config.Paths{CcpDir: t.TempDir()}
-	paths.ProfilesDir = filepath.Join(paths.CcpDir, "profiles")
+	paths := &config.Paths{HordoDir: t.TempDir()}
+	paths.ProfilesDir = filepath.Join(paths.HordoDir, "profiles")
 	if _, err := activationDir(paths, "dev", "", true); err == nil || !strings.Contains(err.Error(), "invalid account name") {
 		t.Errorf("--account= gave err %v, want invalid account name", err)
 	}
@@ -73,9 +73,10 @@ func must[T any](v T, err error) T {
 func TestActivationProfile(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", filepath.Join(root, "home"))
-	t.Setenv("CCP_DIR", filepath.Join(root, "ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(root, "hordo"))
+	t.Setenv("CCP_DIR", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	os.MkdirAll(filepath.Join(root, "ccp", "hub"), 0755)
+	os.MkdirAll(filepath.Join(root, "hordo", "hub"), 0755)
 	paths := must(config.ResolvePaths())
 	mgr := profile.NewManager(paths)
 	for _, name := range []string{"default", "companyA"} {
@@ -114,8 +115,9 @@ func TestActivationProfile(t *testing.T) {
 func TestChooseAccount_EmptyPool(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("HOME", filepath.Join(root, "home"))
-	t.Setenv("CCP_DIR", filepath.Join(root, "ccp"))
-	os.MkdirAll(filepath.Join(root, "ccp", "hub"), 0755)
+	t.Setenv("HORDO_DIR", filepath.Join(root, "hordo"))
+	t.Setenv("CCP_DIR", "")
+	os.MkdirAll(filepath.Join(root, "hordo", "hub"), 0755)
 	paths := must(config.ResolvePaths())
 	if _, err := profile.NewManager(paths).Create("dev", profile.NewManifest("dev", "")); err != nil {
 		t.Fatal(err)
@@ -318,7 +320,7 @@ func TestRun_AgyEdgeCases(t *testing.T) {
 	}
 	got, _ = os.ReadFile(record)
 	renderRoot := paths.RenderDir(profile.HarnessAgy, "work") + "--"
-	if !strings.Contains(string(got), "--gemini_dir="+renderRoot) || !strings.Contains(string(got), "/antigravity-cli-ccp-agy1\n") {
+	if !strings.Contains(string(got), "--gemini_dir="+renderRoot) || !strings.Contains(string(got), "/antigravity-cli-hordo-agy1\n") {
 		t.Errorf("expected agy1 launch, got:\n%s", got)
 	}
 }
@@ -373,8 +375,8 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 			t.Errorf("cmd.Path = %q, want agy", cmd.Path)
 		}
 		if !strings.Contains(strings.Join(cmd.Args[1:], " "), "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "work")+"--") ||
-			!strings.Contains(strings.Join(cmd.Args[1:], " "), "/antigravity-cli-ccp-agy2") {
-			t.Errorf("cmd.Args = %v, want --gemini_dir and .../antigravity-cli-ccp-agy2", cmd.Args)
+			!strings.Contains(strings.Join(cmd.Args[1:], " "), "/antigravity-cli-hordo-agy2") {
+			t.Errorf("cmd.Args = %v, want --gemini_dir and .../antigravity-cli-hordo-agy2", cmd.Args)
 		}
 		if got := envVal(cmd.Env, "SSH_CLIENT"); got != "ccp 0 0" {
 			t.Errorf("SSH_CLIENT = %q, want %q", got, "ccp 0 0")
@@ -385,8 +387,8 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		if got := envVal(cmd.Env, "CLAUDE_CONFIG_DIR"); got != paths.ProfileDir("work") {
 			t.Errorf("CLAUDE_CONFIG_DIR = %q, want %q", got, paths.ProfileDir("work"))
 		}
-		detectLine := "ccp: every account of profile work is agy; starting agy\n"
-		pickLine := "ccp: account agy2 ("
+		detectLine := "hordo: every account of profile work is agy; starting agy\n"
+		pickLine := "hordo: account agy2 ("
 		di := strings.Index(stderr, detectLine)
 		pi := strings.Index(stderr, pickLine)
 		if di < 0 || pi < 0 || di >= pi {
@@ -421,14 +423,14 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 			t.Errorf("cmd.Path = %q, want agy", cmd.Path)
 		}
 		if !strings.Contains(strings.Join(cmd.Args[1:], " "), "--gemini_dir="+paths.RenderDir(profile.HarnessAgy, "other")+"--") ||
-			!strings.Contains(strings.Join(cmd.Args[1:], " "), "/antigravity-cli-ccp-agy1") {
-			t.Errorf("cmd.Args = %v, want --gemini_dir and .../antigravity-cli-ccp-agy1", cmd.Args)
+			!strings.Contains(strings.Join(cmd.Args[1:], " "), "/antigravity-cli-hordo-agy1") {
+			t.Errorf("cmd.Args = %v, want --gemini_dir and .../antigravity-cli-hordo-agy1", cmd.Args)
 		}
 		if got := envVal(cmd.Env, "CLAUDE_CONFIG_DIR"); got != paths.ProfileDir("other") {
 			t.Errorf("CLAUDE_CONFIG_DIR = %q, want %q", got, paths.ProfileDir("other"))
 		}
-		detectLine := "ccp: every account of pool gp is agy; starting agy\n"
-		pickLine := "ccp: account agy1 (pool gp, "
+		detectLine := "hordo: every account of pool gp is agy; starting agy\n"
+		pickLine := "hordo: account agy1 (pool gp, "
 		di := strings.Index(stderr, detectLine)
 		pi := strings.Index(stderr, pickLine)
 		if di < 0 || pi < 0 || di >= pi {
@@ -559,7 +561,7 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		if filepath.Base(cmd.Path) != profile.HarnessAgy {
 			t.Errorf("profile with unreadable: cmd.Path = %q, want agy", cmd.Path)
 		}
-		if !strings.Contains(stderr, "ccp: every account of profile work is agy; starting agy\n") {
+		if !strings.Contains(stderr, "hordo: every account of profile work is agy; starting agy\n") {
 			t.Errorf("profile with unreadable stderr:\n%s", stderr)
 		}
 
@@ -571,7 +573,7 @@ func TestPrepareRunCmd_AutoHarness(t *testing.T) {
 		if filepath.Base(cmd.Path) != profile.HarnessAgy {
 			t.Errorf("pool with unreadable: cmd.Path = %q, want agy", cmd.Path)
 		}
-		if !strings.Contains(stderr, "ccp: every account of pool gp is agy; starting agy\n") {
+		if !strings.Contains(stderr, "hordo: every account of pool gp is agy; starting agy\n") {
 			t.Errorf("pool with unreadable stderr:\n%s", stderr)
 		}
 
@@ -612,14 +614,15 @@ func TestPrepareRunCmd_GlobalAgyRuleProfilelessAndEmptyProfileAutoGuard(t *testi
 	}
 	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("HORDO_AGY_PROFILE", "")
 	t.Setenv("CCP_AGY_PROFILE", "")
 
 	if _, err := profile.CreateAgyAccount(paths, "agy1"); err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.DefaultCcpConfig()
+	cfg := config.DefaultHordoConfig()
 	cfg.SetGlobalAccountRule(profile.HarnessAgy, "agy1")
-	if err := cfg.Save(paths.CcpDir); err != nil {
+	if err := cfg.Save(paths.HordoDir); err != nil {
 		t.Fatal(err)
 	}
 

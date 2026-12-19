@@ -7,7 +7,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 // 'account remove --all' also deletes the session settings ccp passes to agy.

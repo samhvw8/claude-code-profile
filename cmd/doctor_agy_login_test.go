@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
 )
 
 // doctor reports an agy account whose login file is much older than its last
@@ -31,7 +31,7 @@ func TestAccountNotes_AgyLoginNotRefreshedByLastStart(t *testing.T) {
 	// Token refreshed three days before the last start: reported.
 	setTimes(now.Add(-72*time.Hour), now)
 	got := note()
-	for _, want := range []string{"agy account a1", "another login", "ccp run --account a1"} {
+	for _, want := range []string{"agy account a1", "another login", "hordo run --account a1"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("note missing %q:\n%s", want, got)
 		}

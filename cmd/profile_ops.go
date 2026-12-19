@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 var (
@@ -32,14 +32,14 @@ var profileCaptureCmd = &cobra.Command{
 saving the result as settings-fragment.json.
 
 This preserves manual edits (permissions, env, model overrides) so they
-survive the next 'ccp use' or 'ccp profile sync'.
+survive the next 'hordo use' or 'hordo profile sync'.
 
 Hooks are excluded — they are managed separately by the hub.
 
 Examples:
-  ccp profile capture             # Capture from active profile
-  ccp profile capture dev         # Capture from named profile
-  ccp profile capture --dry-run   # Show diff without saving`,
+  hordo profile capture             # Capture from active profile
+  hordo profile capture dev         # Capture from named profile
+  hordo profile capture --dry-run   # Show diff without saving`,
 	Args:              cobra.MaximumNArgs(1),
 	ValidArgsFunction: completeProfileNames,
 	RunE:              runProfileCapture,
@@ -97,18 +97,18 @@ This command is useful when:
 If no profile name is given, syncs the active profile.
 
 Examples:
-  ccp profile sync           # Sync active profile
-  ccp profile sync default   # Sync the 'default' profile
-  ccp profile sync --all     # Sync all profiles
-  ccp profile sync --harness agy,omp   # Also sync agy and omp, opting them in
+  hordo profile sync           # Sync active profile
+  hordo profile sync default   # Sync the 'default' profile
+  hordo profile sync --all     # Sync all profiles
+  hordo profile sync --harness agy,omp   # Also sync agy and omp, opting them in
 
 settings.json is regenerated from the settings template, settings-fragment.json
 and linked hub hooks. If it holds edits that regeneration would drop (made by
-hand or by Claude Code since the last 'ccp profile capture'), only its hooks are
+hand or by Claude Code since the last 'hordo profile capture'), only its hooks are
 updated and the affected keys are listed. Capture them to keep them, or pass
 --force to discard them.
 
-The harnesses ccp mirrors into (agy, omp, opencode, pi and custom harnesses)
+The harnesses hordo mirrors into (agy, omp, opencode, pi and custom harnesses)
 hold one profile each: the active one. When you sync the active profile, every
 harness you synced once before gets a full sync too, omp's links included.
 --harness names harnesses to sync now, opting in the ones you never synced; with
@@ -250,7 +250,7 @@ func runProfileCheck(_ *cobra.Command, args []string) error {
 		}
 		fmt.Println()
 	}
-	fmt.Printf("Run 'ccp profile fix %s' to reconcile\n", profileName)
+	fmt.Printf("Run 'hordo profile fix %s' to reconcile\n", profileName)
 	os.Exit(1)
 	return nil
 }
@@ -530,11 +530,11 @@ func syncProfile(paths *config.Paths, p *profile.Profile, force bool) error {
 }
 
 func reportUncaptured(profileName string, keys []string) {
-	fmt.Printf("  settings.json has edits not captured in settings-fragment.json: %s\n  Template and fragment changes are not applied until these are captured or discarded.\n  → keep them: ccp profile capture %s && ccp profile sync %s\n  → discard them: ccp profile sync %s --force\n",
+	fmt.Printf("  settings.json has edits not captured in settings-fragment.json: %s\n  Template and fragment changes are not applied until these are captured or discarded.\n  → keep them: hordo profile capture %s && hordo profile sync %s\n  → discard them: hordo profile sync %s --force\n",
 		strings.Join(keys, ", "), profileName, profileName, profileName)
 }
 
 func noteUncaptured(profileName string, keys []string) {
-	fmt.Printf("Note: kept settings.json edits not in settings-fragment.json (%s); updated hooks only, template and fragment changes wait — 'ccp profile capture %s' saves them\n",
+	fmt.Printf("Note: kept settings.json edits not in settings-fragment.json (%s); updated hooks only, template and fragment changes wait — 'hordo profile capture %s' saves them\n",
 		strings.Join(keys, ", "), profileName)
 }

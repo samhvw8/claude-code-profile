@@ -9,26 +9,26 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
-	"github.com/samhvw8/claude-code-profile/internal/source"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/source"
 )
 
 var bootstrapPush bool
 
 var bootstrapCmd = &cobra.Command{
 	Use:   "bootstrap",
-	Short: "Set up ccp on a new machine: sync sources and fix profiles",
-	Long: `Without flags: sync sources from ccp.toml, then fix all profiles. Run it after
+	Short: "Set up hordo on a new machine: sync sources and fix profiles",
+	Long: `Without flags: sync sources from hordo.toml, then fix all profiles. Run it after
 your dotfiles land on a new machine (chezmoi apply, mise dotfiles, stow, ...).
 
-With --push (chezmoi only): add local-only hub items, ccp.toml and profiles to
-chezmoi. Not needed when ~/.ccp is already linked from a dotfiles repo — commit
+With --push (chezmoi only): add local-only hub items, hordo.toml and profiles to
+chezmoi. Not needed when ~/.hordo is already linked from a dotfiles repo — commit
 there instead.
 
-New machine:   <restore dotfiles> && ccp bootstrap
-After changes: ccp bootstrap --push   # chezmoi users`,
+New machine:   <restore dotfiles> && hordo bootstrap
+After changes: hordo bootstrap --push   # chezmoi users`,
 	RunE: runBootstrap,
 }
 
@@ -83,7 +83,7 @@ func runBootstrapPull() error {
 				fmt.Fprintf(os.Stderr, "  Warning: %v\n", err)
 			case !optedIn:
 				fmt.Println("=== omp ===")
-				fmt.Println("  omp is installed but ccp has not linked anything here; run 'ccp omp sync' to mirror a profile")
+				fmt.Println("  omp is installed but hordo has not linked anything here; run 'hordo omp sync' to mirror a profile")
 			default:
 				active, err := mgr.GetActive()
 				if err != nil {
@@ -111,7 +111,7 @@ func runBootstrapPull() error {
 
 func runBootstrapPush() error {
 	if _, err := exec.LookPath("chezmoi"); err != nil {
-		return fmt.Errorf("--push adds files to chezmoi, which is not in PATH; if ~/.ccp is linked from another dotfiles repo, commit the changes there instead")
+		return fmt.Errorf("--push adds files to chezmoi, which is not in PATH; if ~/.hordo is linked from another dotfiles repo, commit the changes there instead")
 	}
 	paths, err := requireInitPaths()
 	if err != nil {
@@ -155,9 +155,15 @@ func runBootstrapPush() error {
 		addPaths = append(addPaths, paths.BundleDir(b.Name))
 	}
 
-	// Always add ccp.toml (with its ccp.lock, when there is one) and profiles
-	addPaths = append(addPaths, filepath.Join(paths.CcpDir, "ccp.toml"))
-	lockPath := config.CcpLockPath(paths.CcpDir)
+	// Always add hordo.toml (with its hordo.lock, when there is one) and profiles
+	cfgPath := filepath.Join(paths.HordoDir, "hordo.toml")
+	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(paths.HordoDir, "ccp.toml")); err == nil {
+			cfgPath = filepath.Join(paths.HordoDir, "ccp.toml")
+		}
+	}
+	addPaths = append(addPaths, cfgPath)
+	lockPath := config.HordoLockPath(paths.HordoDir)
 	if _, err := os.Stat(lockPath); err == nil {
 		addPaths = append(addPaths, lockPath)
 	}

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 // Sync must keep (and restore) the member links of a linked bundle.

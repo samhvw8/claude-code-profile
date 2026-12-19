@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/source"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/source"
 )
 
 // TestLegacyUseCases_RealBinaryE2E builds the real ccp binary and runs every
@@ -20,14 +20,14 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	binPath := filepath.Join(binDir, "ccp")
-	buildCmd := exec.Command("go", "build", "-o", binPath, "../cmd/ccp")
+	binPath := filepath.Join(binDir, "hordo")
+	buildCmd := exec.Command("go", "build", "-o", binPath, "../cmd/hordo")
 	if out, err := buildCmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build ccp failed: %v\n%s", err, out)
+		t.Fatalf("go build hordo failed: %v\n%s", err, out)
 	}
 
 	home := filepath.Join(tmp, "home")
-	ccpDir := filepath.Join(tmp, "ccp")
+	hordoDir := filepath.Join(tmp, "hordo")
 	xdgCfg := filepath.Join(home, ".config")
 	xdgData := filepath.Join(home, ".local", "share")
 	fakeBin := filepath.Join(tmp, "fakebin")
@@ -51,7 +51,7 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 	for _, tool := range []string{"claude", "agy", "codex", "opencode", "omp", "pi"} {
 		script := "#!/bin/sh\n" +
 			"printf '%s|%s|%s|%s|%s|%s\\n' " +
-			"'" + tool + "' \"$CLAUDE_CONFIG_DIR\" \"$CODEX_HOME\" \"$OPENCODE_CONFIG_DIR\" \"$CCP_PI_AGENT_DIR\" \"$*\" >> " + callLog + "\n"
+			"'" + tool + "' \"$CLAUDE_CONFIG_DIR\" \"$CODEX_HOME\" \"$OPENCODE_CONFIG_DIR\" \"$HORDO_PI_AGENT_DIR\" \"$*\" >> " + callLog + "\n"
 		p := filepath.Join(fakeBin, tool)
 		if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
@@ -61,7 +61,7 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 	baseEnv := []string{
 		"PATH=" + fakeBin + ":" + os.Getenv("PATH"),
 		"HOME=" + home,
-		"CCP_DIR=" + ccpDir,
+		"HORDO_DIR=" + hordoDir,
 		"XDG_CONFIG_HOME=" + xdgCfg,
 		"XDG_DATA_HOME=" + xdgData,
 		"TERM=dumb",
@@ -80,7 +80,7 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 		tb.Helper()
 		out, err := runCLI(cwd, args...)
 		if err != nil {
-			tb.Fatalf("ccp %v failed: %v\n%s", args, err, out)
+			tb.Fatalf("hordo %v failed: %v\n%s", args, err, out)
 		}
 		return out
 	}
@@ -106,7 +106,7 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 
 		mustCLI(t, "", "profile", "create", "work", "--template", "custom-base", "-d", "Work profile")
 		// Seed a live edit into work/settings.json, capture to fragment, extract template.
-		workSettings := filepath.Join(ccpDir, "profiles", "work", "settings.json")
+		workSettings := filepath.Join(hordoDir, "profiles", "work", "settings.json")
 		if err := os.WriteFile(workSettings, []byte(`{"model":"sonnet","env":{"FOO":"bar"}}`), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +117,7 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 		}
 
 		// Add output-style to hub, link it to work, and toggle it on work.
-		stylesDir := filepath.Join(ccpDir, "hub", "output-styles")
+		stylesDir := filepath.Join(hordoDir, "hub", "output-styles")
 		if err := os.MkdirAll(stylesDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -129,7 +129,7 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 		mustCLI(t, "", "profile", "style", "none", "--profile", "work")
 
 		// Introduce broken hub item in work/profile.toml -> check catches it -> fix --force heals it.
-		manifestPath := filepath.Join(ccpDir, "profiles", "work", "profile.toml")
+		manifestPath := filepath.Join(hordoDir, "profiles", "work", "profile.toml")
 		rawM, err := os.ReadFile(manifestPath)
 		if err != nil {
 			t.Fatal(err)
@@ -166,11 +166,11 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 			t.Fatalf("hub list missing local-skill: %s", out)
 		}
 		mustCLI(t, "", "link", "work", "skills/local-skill")
-		if _, err := os.Lstat(filepath.Join(ccpDir, "profiles", "work", "skills", "local-skill")); err != nil {
+		if _, err := os.Lstat(filepath.Join(hordoDir, "profiles", "work", "skills", "local-skill")); err != nil {
 			t.Fatalf("linked skill missing from profile: %v", err)
 		}
 		mustCLI(t, "", "unlink", "work", "skills/local-skill")
-		if _, err := os.Lstat(filepath.Join(ccpDir, "profiles", "work", "skills", "local-skill")); !os.IsNotExist(err) {
+		if _, err := os.Lstat(filepath.Join(hordoDir, "profiles", "work", "skills", "local-skill")); !os.IsNotExist(err) {
 			t.Fatalf("skill still present after unlink: err=%v", err)
 		}
 
@@ -204,7 +204,7 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 
 			// Register cloned bare-repo source in registry (matching cmd/shadow_test.go),
 			// then drive real CLI install/list/update against it.
-			paths := &config.Paths{CcpDir: ccpDir}
+			paths := &config.Paths{HordoDir: hordoDir}
 			srcID := "owner/skills-upstream"
 			srcClone := paths.SourceDir(srcID)
 			if err := os.MkdirAll(filepath.Dir(srcClone), 0o755); err != nil {
@@ -234,7 +234,7 @@ func TestLegacyUseCases_RealBinaryE2E(t *testing.T) {
 			gitMust(workRepo, "commit", "-m", "v2")
 			gitMust(workRepo, "push", "origin", "HEAD")
 			mustCLI(t, "", "source", "update")
-			gotSkill, err := os.ReadFile(filepath.Join(ccpDir, "profiles", "work", "skills", "remote-skill", "SKILL.md"))
+			gotSkill, err := os.ReadFile(filepath.Join(hordoDir, "profiles", "work", "skills", "remote-skill", "SKILL.md"))
 			if err != nil || string(gotSkill) != "v2" {
 				t.Fatalf("remote-skill did not update to v2: %q err=%v", gotSkill, err)
 			}

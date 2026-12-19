@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
-	"github.com/samhvw8/claude-code-profile/internal/store"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/store"
 )
 
 var (
@@ -127,7 +127,7 @@ func withUnreadable(paths *config.Paths, err error) error {
 	if len(names) == 0 {
 		return err
 	}
-	return fmt.Errorf("%w; the binding of %s cannot be read, so their pool is unknown (see 'ccp doctor'; 'ccp account pool <name> --clear' repairs a bad pool value)", err, strings.Join(names, ", "))
+	return fmt.Errorf("%w; the binding of %s cannot be read, so their pool is unknown (see 'hordo doctor'; 'hordo account pool <name> --clear' repairs a bad pool value)", err, strings.Join(names, ", "))
 }
 
 func currentProfileOrNone(mgr *profile.Manager) (*profile.Profile, error) {
@@ -196,14 +196,14 @@ func activationProfileForHarness(paths *config.Paths, name, account, harness str
 				return "", nil
 			}
 		}
-		return "", fmt.Errorf("no current profile for --account %s; name one: ccp run <profile> --account %s", account, account)
+		return "", fmt.Errorf("no current profile for --account %s; name one: hordo run <profile> --account %s", account, account)
 	}
 	if err := profile.ValidateAccountName(account); err != nil {
 		return "", err
 	}
 	bound, acctHarness, err := profile.AccountInfo(paths.AccountDir(account))
 	if errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("account %q does not exist yet; name its profile the first time: ccp run <profile> --account %s", account, account)
+		return "", fmt.Errorf("account %q does not exist yet; name its profile the first time: hordo run <profile> --account %s", account, account)
 	}
 	if err != nil {
 		return "", err
@@ -248,7 +248,7 @@ func selectAutoCandidates(paths *config.Paths, profileName, pool, harness string
 				return "", nil, err
 			}
 			if len(candidates) == 0 {
-				return "", nil, fmt.Errorf("%w: no %s account exists; add one with 'ccp account add <name> --harness %s'", errNoUsableAccount, harness, harness)
+				return "", nil, fmt.Errorf("%w: no %s account exists; add one with 'hordo account add <name> --harness %s'", errNoUsableAccount, harness, harness)
 			}
 			return fmt.Sprintf("%s accounts", harness), candidates, nil
 		}
@@ -258,7 +258,7 @@ func selectAutoCandidates(paths *config.Paths, profileName, pool, harness string
 		}
 		candidates = withHarness(bound, harness)
 		if len(candidates) == 0 {
-			return "", nil, fmt.Errorf("%w: no account is linked to profile %q; add one with 'ccp account add <name> %s' and /login in it", errNoUsableAccount, profileName, profileName)
+			return "", nil, fmt.Errorf("%w: no account is linked to profile %q; add one with 'hordo account add <name> %s' and /login in it", errNoUsableAccount, profileName, profileName)
 		}
 		return fmt.Sprintf("profile %q", profileName), candidates, nil
 	}
@@ -282,7 +282,7 @@ func selectAutoCandidates(paths *config.Paths, profileName, pool, harness string
 			harnessLabel = "Claude"
 		}
 		if len(members) == 0 {
-			return "", nil, fmt.Errorf("%w: pool %q has no %s account; add one with 'ccp account pool <name> %s'", errNoUsableAccount, pool, harnessLabel, pool)
+			return "", nil, fmt.Errorf("%w: pool %q has no %s account; add one with 'hordo account pool <name> %s'", errNoUsableAccount, pool, harnessLabel, pool)
 		}
 		return "", nil, fmt.Errorf("%w: no account of pool %q is linked to profile %q", errNoUsableAccount, pool, profileName)
 	}
@@ -313,7 +313,7 @@ func pickAccountFrom(paths *config.Paths, profileName, account, harness string) 
 	if pool != "" {
 		reason = "pool " + pool + ", " + reason
 	}
-	fmt.Fprintf(os.Stderr, "ccp: account %s (%s)\n", picked.Name, reason)
+	fmt.Fprintf(os.Stderr, "hordo: account %s (%s)\n", picked.Name, reason)
 	return picked.Name, nil
 }
 
@@ -322,12 +322,12 @@ func pickFailedError(where, harness string, err error) error {
 		return fmt.Errorf("%w: %w (%s); renew billing or add another account", errNoUsableAccount, err, where)
 	}
 	if harness == profile.HarnessAgy {
-		return fmt.Errorf("%w: %w (%s); sign in once with 'ccp run --account <name>'", errNoUsableAccount, err, where)
+		return fmt.Errorf("%w: %w (%s); sign in once with 'hordo run --account <name>'", errNoUsableAccount, err, where)
 	}
 	if harness == profile.HarnessCodex {
-		return fmt.Errorf("%w: %w (%s); sign in once with 'ccp run --account <name> -- codex login'", errNoUsableAccount, err, where)
+		return fmt.Errorf("%w: %w (%s); sign in once with 'hordo run --account <name> -- codex login'", errNoUsableAccount, err, where)
 	}
-	return fmt.Errorf("%w: %w (%s); log in with 'ccp run --account <name>' and /login", errNoUsableAccount, err, where)
+	return fmt.Errorf("%w: %w (%s); log in with 'hordo run --account <name>' and /login", errNoUsableAccount, err, where)
 }
 
 func autoCandidates(paths *config.Paths, profileName, pool string) ([]profile.Account, error) {
@@ -352,10 +352,10 @@ func refuseAgyAccountForEnvOrSession(paths *config.Paths, account string) error 
 		return nil
 	}
 	if profile.IsAgyAccountDir(account, paths.AccountDir(account)) {
-		return fmt.Errorf("agy accounts need a command-line flag; start them with ccp run --account %s -- agy ...", account)
+		return fmt.Errorf("agy accounts need a command-line flag; start them with hordo run --account %s -- agy ...", account)
 	}
 	if profile.IsCodexAccountDir(paths.AccountDir(account)) {
-		return fmt.Errorf("codex accounts need CODEX_HOME isolation; start them with ccp run --account %s -- codex ...", account)
+		return fmt.Errorf("codex accounts need CODEX_HOME isolation; start them with hordo run --account %s -- codex ...", account)
 	}
 	return nil
 }
@@ -429,7 +429,7 @@ func chooseRunAccount(paths *config.Paths, profileName, account, harness string)
 		if pool != "" {
 			reason = "pool " + pool + ", " + reason
 		}
-		fmt.Fprintf(os.Stderr, "ccp: account %s (%s)\n", picked.Name, reason)
+		fmt.Fprintf(os.Stderr, "hordo: account %s (%s)\n", picked.Name, reason)
 		return picked.Name, rel, nil
 	}
 	if lastLockErr != nil {

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 // --or-profile falls back to the profile itself; that fallback is Claude's, so
@@ -84,8 +84,8 @@ func TestAccountRemove_RelativeCcpDirFindsLogin(t *testing.T) {
 	if _, _, err := profile.LinkAccount(paths, "c1", "work"); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(filepath.Dir(paths.CcpDir))
-	t.Setenv("CCP_DIR", filepath.Base(paths.CcpDir))
+	t.Chdir(filepath.Dir(paths.HordoDir))
+	t.Setenv("CCP_DIR", filepath.Base(paths.HordoDir))
 	abs, err := filepath.Abs(must(config.ResolvePaths()).AccountDir("c1"))
 	if err != nil {
 		t.Fatal(err)

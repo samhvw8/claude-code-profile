@@ -6,9 +6,9 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/source"
-	"github.com/samhvw8/claude-code-profile/internal/testutil"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/source"
+	"github.com/samhvw8/harness-ordo/internal/testutil"
 )
 
 // setupSourceItems makes a ccp dir (CCP_DIR) with a git source clone of

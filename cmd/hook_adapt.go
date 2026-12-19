@@ -17,16 +17,16 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hookadapt"
-	"github.com/samhvw8/claude-code-profile/internal/store"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hookadapt"
+	"github.com/samhvw8/harness-ordo/internal/store"
 )
 
 var hookAdaptCmd = &cobra.Command{
 	Use:    "hook-adapt <harness> <event> [hooks-file]",
 	Short:  "Run a profile's Claude Code hooks for another harness's hook event",
 	Hidden: true,
-	Long: `Run by a harness, not by hand. 'ccp agy sync' and 'ccp codex sync' register
+	Long: `Run by a harness, not by hand. 'hordo agy sync' and 'hordo codex sync' register
 it in their hooks.json: it reads the harness hook payload on stdin, translates
 it through the canonical Hook IR, runs matching Claude Code command hooks from
 <hooks-file>, and prints the translated decision in the harness's JSON format.`,
@@ -49,7 +49,7 @@ it through the canonical Hook IR, runs matching Claude Code command hooks from
 		if err != nil {
 			return err
 		}
-		stateDir := filepath.Join(paths.CcpDir, "state", codec.Harness()+"-hooks")
+		stateDir := filepath.Join(paths.HordoDir, "state", codec.Harness()+"-hooks")
 		return adaptHook(codec, args[1], args[2], stateDir, os.Stdin, os.Stdout, os.Stderr)
 	},
 }
@@ -112,7 +112,7 @@ func adaptHook(codec hookadapt.Codec, nativeEvent, hooksFile, stateDir string, s
 	out, stash := codec.Encode(ev, verdict, pending)
 	if stash != "" {
 		if stashPath == "" {
-			fmt.Fprintf(stderr, "ccp: hook context dropped: %s gave no conversation id to hold it for\n", codec.Harness())
+			fmt.Fprintf(stderr, "hordo: hook context dropped: %s gave no conversation id to hold it for\n", codec.Harness())
 		} else if err := appendStash(stashPath, stash); err != nil {
 			return err
 		}
@@ -194,7 +194,7 @@ func runClaudeHooks(harnessName string, entries []config.HookEntry, subject stri
 			cmd.Stdin = bytes.NewReader(input)
 			var out, errOut bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &out, &errOut
-			cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+cwd, "CCP_HARNESS="+harnessName)
+			cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+cwd, "HORDO_HARNESS="+harnessName, "CCP_HARNESS="+harnessName)
 			if info, err := os.Stat(cwd); err == nil && info.IsDir() {
 				cmd.Dir = cwd
 			}
@@ -204,15 +204,15 @@ func runClaudeHooks(harnessName string, entries []config.HookEntry, subject stri
 			switch {
 			case ctx.Err() != nil:
 				r.ExitCode = 1
-				notes[i] = fmt.Sprintf("ccp: hook ran over its %d s limit: %s", timeout, c.Command)
+				notes[i] = fmt.Sprintf("hordo: hook ran over its %d s limit: %s", timeout, c.Command)
 			case errors.As(err, &exit):
 				r.ExitCode = exit.ExitCode()
 				if r.ExitCode != 2 {
-					notes[i] = fmt.Sprintf("ccp: hook exited %d: %s\n%s", r.ExitCode, c.Command, r.Stderr)
+					notes[i] = fmt.Sprintf("hordo: hook exited %d: %s\n%s", r.ExitCode, c.Command, r.Stderr)
 				}
 			case err != nil:
 				r.ExitCode = 1
-				notes[i] = fmt.Sprintf("ccp: hook did not start: %s: %v", c.Command, err)
+				notes[i] = fmt.Sprintf("hordo: hook did not start: %s: %v", c.Command, err)
 			}
 			results[i] = r
 		}()
@@ -237,11 +237,11 @@ func blockAgyCustomAgents(stdin io.Reader, stdout io.Writer) error {
 
 	raw, err := io.ReadAll(stdin)
 	if err != nil || len(bytes.TrimSpace(raw)) == 0 {
-		return writeDecision("deny", "ccp: invalid PreToolUse payload")
+		return writeDecision("deny", "hordo: invalid PreToolUse payload")
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return writeDecision("deny", "ccp: invalid PreToolUse payload")
+		return writeDecision("deny", "hordo: invalid PreToolUse payload")
 	}
 	call, _ := payload["toolCall"].(map[string]any)
 	toolName, _ := call["name"].(string)

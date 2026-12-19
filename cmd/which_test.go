@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func runWhichCmd(t *testing.T, args ...string) (string, error) {
@@ -71,12 +71,14 @@ func TestWhich_AllAndSingleHarnessStates(t *testing.T) {
 	t.Setenv("OPENCODE_CONFIG_DIR", filepath.Join(home, ".config", "opencode"))
 	t.Setenv("OMP_AGENT_DIR", filepath.Join(home, ".omp", "agent"))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
+	t.Setenv("HORDO_BYPASS", "")
 	t.Setenv("CCP_BYPASS", "")
 	for _, h := range profile.ShimmedHarnesses {
-		t.Setenv(profile.HarnessProfileEnvVar(h), "")
+		t.Setenv(harnessProfileEnvVar(h), "")
+		t.Setenv(legacyHarnessProfileEnvVar(h), "")
 	}
 
-	// Install global shims + shadow pi with a plain fake binary outside ~/.ccp/bin.
+	// Install global shims + shadow pi with a plain fake binary outside ~/.hordo/bin.
 	if _, err := ensureAllGlobalShims(paths); err != nil {
 		t.Fatal(err)
 	}
@@ -164,10 +166,10 @@ func TestWhich_AllAndSingleHarnessStates(t *testing.T) {
 		}
 	}
 
-	// State 3: CCP_CODEX_PROFILE=vlog overrides growtrics for codex only; test --harness codex [--path].
-	t.Setenv("CCP_CODEX_PROFILE", "vlog")
+	// State 3: HORDO_CODEX_PROFILE=vlog overrides growtrics for codex only; test --harness codex [--path].
+	t.Setenv("HORDO_CODEX_PROFILE", "vlog")
 	outCodex, err := runWhichCmd(t, "--harness", "codex")
-	if err != nil || !strings.Contains(outCodex, "vlog (CCP_CODEX_PROFILE)") {
+	if err != nil || !strings.Contains(outCodex, "vlog (HORDO_CODEX_PROFILE)") {
 		t.Fatalf("which --harness codex = %q (err=%v)", outCodex, err)
 	}
 	outCodexPath, err := runWhichCmd(t, "--harness", "codex", "--path")
@@ -186,9 +188,10 @@ func TestWhich_AllAndSingleHarnessStates(t *testing.T) {
 		t.Errorf("omp while codex overridden = %+v", ompEntry)
 	}
 
-	// State 4: CCP_BYPASS=1 reverts codex to its global synced profile (vlog).
+	// State 4: HORDO_BYPASS=1 reverts codex to its global synced profile (vlog).
+	t.Setenv("HORDO_CODEX_PROFILE", "")
 	t.Setenv("CCP_CODEX_PROFILE", "")
-	t.Setenv("CCP_BYPASS", "1")
+	t.Setenv("HORDO_BYPASS", "1")
 	outBypass, err := runWhichCmd(t, "-H", "codex", "-j")
 	if err != nil {
 		t.Fatal(err)
@@ -205,22 +208,25 @@ func TestWhich_AllAndSingleHarnessStates(t *testing.T) {
 
 func TestWhich_BypassClearsRuleAndMissingEnvSourceAndTrimmedEnv(t *testing.T) {
 	paths := accountCmdEnv(t, "work")
-	cfg := config.DefaultCcpConfig()
+	cfg := config.DefaultHordoConfig()
 	cfg.SetGlobalAccountRule(profile.HarnessCodex, "cx1")
-	if err := cfg.Save(paths.CcpDir); err != nil {
+	if err := cfg.Save(paths.HordoDir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := profile.CreateCodexAccount(paths, "cx1"); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CCP_BYPASS", "1")
-	t.Setenv("CCP_CODEX_PROFILE", "work")
+	t.Setenv("HORDO_BYPASS", "1")
+	t.Setenv("CCP_BYPASS", "")
+	t.Setenv("HORDO_CODEX_PROFILE", "work")
+	t.Setenv("CCP_CODEX_PROFILE", "")
 	bypassEntry := resolveHarnessWhich(paths, profile.HarnessCodex, "work")
 	if bypassEntry.AccountRule != "" {
 		t.Errorf("bypass entry still has AccountRule=%q", bypassEntry.AccountRule)
 	}
-	t.Setenv("CCP_BYPASS", "")
-	t.Setenv("CCP_AGY_PROFILE", "ghost")
+	t.Setenv("HORDO_BYPASS", "")
+	t.Setenv("HORDO_AGY_PROFILE", "ghost")
+	t.Setenv("CCP_AGY_PROFILE", "")
 	missingEntry := resolveHarnessWhich(paths, profile.HarnessAgy, "work")
 	if !strings.Contains(missingEntry.Source, "not found") || missingEntry.ProfilePath != "" {
 		t.Errorf("missing profile entry = %+v, want (not found) source and empty path", missingEntry)

@@ -1,4 +1,4 @@
-# mise.toml - ccp development environment
+# mise.toml - hordo (Harness Ordo) development environment
 [tools]
 go = "1.27.1"
 
@@ -7,10 +7,10 @@ CGO_ENABLED = "0"
 
 [tasks.build]
 alias = "b"
-description = "Build ccp binary"
+description = "Build hordo binary"
 sources = ["**/*.go", "go.mod", "go.sum"]
-outputs = ["ccp"]
-run = "go build -o ccp ./cmd/ccp"
+outputs = ["hordo"]
+run = "go build -o hordo ./cmd/hordo"
 
 [tasks.test]
 alias = "t"
@@ -41,12 +41,12 @@ run = "go mod tidy"
 
 [tasks.clean]
 description = "Remove build artifacts"
-run = "rm -f ccp coverage.out coverage.html"
+run = "rm -f hordo coverage.out coverage.html"
 
 [tasks.install]
-description = "Install ccp locally"
+description = "Install hordo locally"
 depends = ["build"]
-run = "go install ./cmd/ccp"
+run = "go install ./cmd/hordo"
 
 [tasks.check]
 description = "Run all checks (fmt, test, build)"

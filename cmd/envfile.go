@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func fileExists(path string) bool {
@@ -176,7 +176,7 @@ func updateMiseTomlFile(miseFile string, envVars map[string]string) error {
 	return nil
 }
 
-const misePathEntry = `"{{config_root}}/.ccp/bin"`
+const misePathEntry = `"{{config_root}}/.hordo/bin"`
 
 func ensureMisePath(path string) error {
 	return ensureMisePathEntry(path, misePathEntry)
@@ -331,7 +331,7 @@ func fileHasAnyHarnessEnv(path string) bool {
 		}
 		key := lineEnvKey(line)
 		for _, h := range profile.ShimmedHarnesses {
-			if key == profile.HarnessProfileEnvVar(h) {
+			if key == harnessProfileEnvVar(h) || key == legacyHarnessProfileEnvVar(h) {
 				return true
 			}
 		}

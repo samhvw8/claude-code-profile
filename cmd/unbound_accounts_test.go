@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func resetAccountAddFlags(t *testing.T) {
@@ -28,7 +28,7 @@ func installFakeCodex(t *testing.T, binDir, recordFile string) {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\n{\n  printf 'ARGV=%s\\n' \"$*\"\n  printf 'CODEX_HOME=%s\\n' \"$CODEX_HOME\"\n  printf 'CCP_PROFILE=%s\\n' \"$CCP_PROFILE\"\n} > " + recordFile + "\n"
+	script := "#!/bin/sh\n{\n  printf 'ARGV=%s\\n' \"$*\"\n  printf 'CODEX_HOME=%s\\n' \"$CODEX_HOME\"\n  printf 'HORDO_PROFILE=%s\\n' \"$HORDO_PROFILE\"\n} > " + recordFile + "\n"
 	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -93,9 +93,9 @@ func TestUnboundAccounts_ZeroProfileMatrix(t *testing.T) {
 		recordFile string
 		wantSub    string
 	}{
-		{[]string{"run", "--account", "g1"}, agyRecord, "antigravity-cli-ccp-g1"},
-		{[]string{"run", "--account", "auto", "--", "agy"}, agyRecord, "antigravity-cli-ccp-g1"},
-		{[]string{"run", "--profile-rule", "--", "agy"}, agyRecord, "antigravity-cli-ccp-g1"},
+		{[]string{"run", "--account", "g1"}, agyRecord, "antigravity-cli-hordo-g1"},
+		{[]string{"run", "--account", "auto", "--", "agy"}, agyRecord, "antigravity-cli-hordo-g1"},
+		{[]string{"run", "--profile-rule", "--", "agy"}, agyRecord, "antigravity-cli-hordo-g1"},
 		{[]string{"run", "--account", "cx1", "--", "codex"}, codexRecord, "_none--acct-cx1"},
 		{[]string{"run", "--account", "auto", "--", "codex"}, codexRecord, "_none--acct-cx1"},
 		{[]string{"run", "--profile-rule", "--", "codex"}, codexRecord, "_none--acct-cx1"},
@@ -198,7 +198,7 @@ func TestUnboundAccounts_MultiProfileGlobalAndOverrideMatrix(t *testing.T) {
 			t.Fatalf("%s (%v): %v", tc.prof, args, err)
 		}
 		got, _ := os.ReadFile(agyRecord)
-		if !strings.Contains(string(got), "antigravity-cli-ccp-"+tc.wantAcct) {
+		if !strings.Contains(string(got), "antigravity-cli-hordo-"+tc.wantAcct) {
 			t.Errorf("%s (%v) ran:\n%s\nwant %s", tc.prof, args, got, tc.wantAcct)
 		}
 	}

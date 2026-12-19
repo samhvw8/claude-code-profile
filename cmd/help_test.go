@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 // run turns off cobra's flag parsing, so it must handle -h and --help itself.

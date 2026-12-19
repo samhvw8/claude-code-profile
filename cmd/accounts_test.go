@@ -7,17 +7,18 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
-// accountCmdEnv points HOME and CCP_DIR at a temp tree with the given
+// accountCmdEnv points HOME and HORDO_DIR at a temp tree with the given
 // profiles; CLAUDE_CONFIG_DIR is unset.
 func accountCmdEnv(t *testing.T, profiles ...string) *config.Paths {
 	t.Helper()
 	root := t.TempDir()
 	t.Setenv("HOME", filepath.Join(root, "home"))
-	t.Setenv("CCP_DIR", filepath.Join(root, "ccp"))
+	t.Setenv("HORDO_DIR", filepath.Join(root, "hordo"))
+	t.Setenv("CCP_DIR", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	os.MkdirAll(filepath.Join(root, "home"), 0755)
 	paths := must(config.ResolvePaths())
@@ -48,7 +49,7 @@ func TestProfileDelete_RefusesWithBoundAccounts(t *testing.T) {
 	}
 	t.Cleanup(func() { deleteForce = false })
 	err := runCcp(t, "profile", "delete", "a", "--force")
-	if err == nil || !strings.Contains(err.Error(), "ccp account remove work1 --all") {
+	if err == nil || !strings.Contains(err.Error(), "hordo account remove work1 --all") {
 		t.Fatalf("err = %v", err)
 	}
 	if _, err := os.Stat(paths.ProfileDir("a")); err != nil {
@@ -139,7 +140,7 @@ func TestLink_RelinksAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := os.Readlink(filepath.Join(dir, "NEW.md")); err != nil {
-		t.Errorf("NEW.md not linked into the account after ccp link: %v", err)
+		t.Errorf("NEW.md not linked into the account after hordo link: %v", err)
 	}
 }
 
@@ -193,7 +194,7 @@ func TestInit_SymlinkedClaudeKeepsMessages(t *testing.T) {
 	if err := runCcp(t, "init"); err == nil || !strings.Contains(err.Error(), "already a symlink") {
 		t.Errorf("init: %v", err)
 	}
-	if err := runCcp(t, "init", "--force"); err == nil || !strings.Contains(err.Error(), "run 'ccp reset' first") {
+	if err := runCcp(t, "init", "--force"); err == nil || !strings.Contains(err.Error(), "run 'hordo reset' first") {
 		t.Errorf("init --force: %v", err)
 	}
 }
@@ -366,15 +367,15 @@ func TestAgyAccount_GuardsDoctorRenameDeleteAndReset(t *testing.T) {
 	}
 	os.RemoveAll(paths.AccountDir("agy2"))
 
-	// reset plan notes agy token lives outside ~/.ccp (including when binding is corrupt).
+	// reset plan notes agy token lives outside ~/.hordo (including when binding is corrupt).
 	resetText := strings.Join(accountResetLines(paths, "darwin"), "\n")
-	if !strings.Contains(resetText, "antigravity-cli-ccp-agy1") || !strings.Contains(resetText, "outside ~/.ccp") {
+	if !strings.Contains(resetText, "antigravity-cli-hordo-agy1") || !strings.Contains(resetText, "outside ~/.hordo") {
 		t.Errorf("reset plan:\n%s", resetText)
 	}
 	origBinding, _ := os.ReadFile(filepath.Join(paths.AccountDir("agy1"), profile.AccountFile))
 	os.WriteFile(filepath.Join(paths.AccountDir("agy1"), profile.AccountFile), []byte("profile = [\n"), 0644)
 	corruptResetText := strings.Join(accountResetLines(paths, "darwin"), "\n")
-	if !strings.Contains(corruptResetText, "antigravity-cli-ccp-agy1") || !strings.Contains(corruptResetText, "outside ~/.ccp") {
+	if !strings.Contains(corruptResetText, "antigravity-cli-hordo-agy1") || !strings.Contains(corruptResetText, "outside ~/.hordo") {
 		t.Errorf("corrupt agy reset plan:\n%s", corruptResetText)
 	}
 	os.WriteFile(filepath.Join(paths.AccountDir("agy1"), profile.AccountFile), origBinding, 0644)
@@ -420,8 +421,8 @@ func TestReset_AgyAccountKeepsGeminiDataDir(t *testing.T) {
 	if _, err := captureStdout(t, func() error { return runCcp(t, "reset", "--force") }); err != nil {
 		t.Fatalf("reset --force: %v", err)
 	}
-	if _, err := os.Stat(paths.CcpDir); !os.IsNotExist(err) {
-		t.Errorf("~/.ccp still exists after reset: %v", err)
+	if _, err := os.Stat(paths.HordoDir); !os.IsNotExist(err) {
+		t.Errorf("~/.hordo still exists after reset: %v", err)
 	}
 	got, err := os.ReadFile(tokPath)
 	if err != nil || string(got) != "keep-token" {

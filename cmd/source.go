@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
-	"github.com/samhvw8/claude-code-profile/internal/source"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/source"
 )
 
 const activeProfileMarker = "."
@@ -42,11 +42,11 @@ Sources can be added from:
   - Direct URLs (tar.gz, zip)
 
 Examples:
-  ccp source find debugging          # Search skills.sh
-  ccp source add samhoang/skills     # Add from GitHub
-  ccp source install samhoang/skills skills/debugging
-  ccp source list                    # Show all sources
-  ccp source update                  # Update all sources`,
+  hordo source find debugging          # Search skills.sh
+  hordo source add samhoang/skills     # Add from GitHub
+  hordo source install samhoang/skills skills/debugging
+  hordo source list                    # Show all sources
+  hordo source update                  # Update all sources`,
 }
 
 var sourceAddCmd = &cobra.Command{
@@ -64,10 +64,10 @@ When using owner/repo format without @ref:
   - Falls back to GitHub with default branch if not found
 
 Examples:
-  ccp source add remorses/playwriter          # Auto-fallback to GitHub
-  ccp source add owner/repo --ref=v1.0
-  ccp source add https://example.com/tool.tar.gz
-  ccp source add owner/repo --install         # Add and install all items`,
+  hordo source add remorses/playwriter          # Auto-fallback to GitHub
+  hordo source add owner/repo --ref=v1.0
+  hordo source add https://example.com/tool.tar.gz
+  hordo source add owner/repo --install         # Add and install all items`,
 	Args: cobra.ExactArgs(1),
 	RunE: runSourceAdd,
 }
@@ -79,9 +79,9 @@ var sourceFindCmd = &cobra.Command{
 	Long: `Search skills.sh and other registries for packages.
 
 Examples:
-  ccp source find debugging
-  ccp source find --registry=github debugging
-  ccp source find --limit=5 react`,
+  hordo source find debugging
+  hordo source find --registry=github debugging
+  hordo source find --limit=5 react`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: runSourceFind,
 }
@@ -96,21 +96,21 @@ If the source is not already added, it will be added automatically.
 If no items are specified, interactive selection is shown.
 
 An installed item is a shadow: a symlink into the source's clone, so
-'ccp source update' updates it in place. To edit an item, install it with
---clone: ccp copies it into the hub as a local item and stops tracking it.
+'hordo source update' updates it in place. To edit an item, install it with
+--clone: hordo copies it into the hub as a local item and stops tracking it.
 
-When called without arguments, syncs all sources from ccp.toml:
-- Clones missing sources at the commit ccp.toml records
+When called without arguments, syncs all sources from hordo.toml:
+- Clones missing sources at the commit hordo.toml records
 - Recreates missing shadow links
 
 Examples:
-  ccp source install                                  # Sync all from ccp.toml
-  ccp source install remorses/playwriter              # Auto-add, interactive selection
-  ccp source install owner/repo skills/my-skill
-  ccp source install owner/repo --all
-  ccp source install owner/repo skills/my-skill --link .        # ...and link to the active profile
-  ccp source install owner/repo skills/my-skill --link work     # ...and link to 'work'
-  ccp source install owner/repo skills/my-skill --clone         # local copy to edit`,
+  hordo source install                                  # Sync all from hordo.toml
+  hordo source install remorses/playwriter              # Auto-add, interactive selection
+  hordo source install owner/repo skills/my-skill
+  hordo source install owner/repo --all
+  hordo source install owner/repo skills/my-skill --link .        # ...and link to the active profile
+  hordo source install owner/repo skills/my-skill --link work     # ...and link to 'work'
+  hordo source install owner/repo skills/my-skill --clone         # local copy to edit`,
 	Args: cobra.MinimumNArgs(0),
 	RunE: runSourceInstall,
 }
@@ -127,8 +127,8 @@ var sourceRemoveCmd = &cobra.Command{
 	Long: `Remove a source and optionally its installed items.
 
 Examples:
-  ccp source remove samhoang/skills
-  ccp source remove samhoang/skills --force  # Also remove installed items`,
+  hordo source remove samhoang/skills
+  hordo source remove samhoang/skills --force  # Also remove installed items`,
 	Args: cobra.ExactArgs(1),
 	RunE: runSourceRemove,
 }
@@ -141,7 +141,7 @@ var sourceUpdateCmd = &cobra.Command{
 Installed items are shadows (symlinks into the clone), so they update in
 place. A clone with local edits (any change to a tracked file, or a new file
 inside an installed item) is not updated, because the update would discard
-them: keep an edit with 'ccp install <source> <item> --clone', or discard it
+them: keep an edit with 'hordo install <source> <item> --clone', or discard it
 in the clone with git. These guards need a git source.
 
 After each update, a shadow whose item moved upstream is relinked, and every
@@ -149,8 +149,8 @@ installed item the update does not reach (a hub copy, your own link, an item
 missing from the hub or gone upstream) is listed with the command to fix it.
 
 Examples:
-  ccp source update                  # Update all sources
-  ccp source update samhoang/skills  # Update specific source`,
+  hordo source update                  # Update all sources
+  hordo source update samhoang/skills  # Update specific source`,
 	RunE: runSourceUpdate,
 }
 
@@ -161,9 +161,9 @@ var findCmd = &cobra.Command{
 	Long: `Search skills.sh and other registries for packages.
 
 Examples:
-  ccp find debugging
-  ccp find --registry=github debugging
-  ccp find --limit=5 react`,
+  hordo find debugging
+  hordo find --registry=github debugging
+  hordo find --limit=5 react`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: runSourceFind,
 }
@@ -178,21 +178,21 @@ If the package is not already added, it will be added automatically.
 If no items are specified, interactive selection is shown.
 
 An installed item is a shadow: a symlink into the package's clone, so
-'ccp source update' updates it in place. To edit an item, install it with
---clone: ccp copies it into the hub as a local item and stops tracking it.
+'hordo source update' updates it in place. To edit an item, install it with
+--clone: hordo copies it into the hub as a local item and stops tracking it.
 
-When called without arguments, syncs all sources from ccp.toml:
-- Clones missing sources at the commit ccp.toml records
+When called without arguments, syncs all sources from hordo.toml:
+- Clones missing sources at the commit hordo.toml records
 - Recreates missing shadow links
 
 Examples:
-  ccp install                           # Sync all from ccp.toml
-  ccp install remorses/playwriter       # Auto-add, interactive selection
-  ccp install owner/repo skills/my-skill
-  ccp install owner/repo --all
-  ccp install owner/repo skills/my-skill --link .        # ...and link to the active profile
-  ccp install owner/repo skills/my-skill --link work     # ...and link to 'work'
-  ccp install owner/repo skills/my-skill --clone         # local copy to edit`,
+  hordo install                           # Sync all from hordo.toml
+  hordo install remorses/playwriter       # Auto-add, interactive selection
+  hordo install owner/repo skills/my-skill
+  hordo install owner/repo --all
+  hordo install owner/repo skills/my-skill --link .        # ...and link to the active profile
+  hordo install owner/repo skills/my-skill --link work     # ...and link to 'work'
+  hordo install owner/repo skills/my-skill --clone         # local copy to edit`,
 	Args: cobra.MinimumNArgs(0),
 	RunE: runSourceInstall,
 }
@@ -316,7 +316,7 @@ func runSourceAdd(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if existed {
-		fmt.Printf("Source already added: %s\nUse 'ccp source update' to update or 'ccp source install' to install items\n", sourceID)
+		fmt.Printf("Source already added: %s\nUse 'hordo source update' to update or 'hordo source install' to install items\n", sourceID)
 		return nil
 	}
 	installer := source.NewInstaller(paths, registry)
@@ -336,7 +336,7 @@ func runSourceAdd(_ *cobra.Command, args []string) error {
 		}
 		fmt.Printf("Installed %d items\n", len(installed))
 	} else if len(available) > 0 {
-		fmt.Printf("\nInstall items with:\n  ccp source install %s <item>\n  ccp source install %s --all\n", sourceID, sourceID)
+		fmt.Printf("\nInstall items with:\n  hordo source install %s <item>\n  hordo source install %s --all\n", sourceID, sourceID)
 	}
 	return nil
 }
@@ -393,7 +393,7 @@ func runSourceFind(_ *cobra.Command, args []string) error {
 		}
 	}
 	w.Flush()
-	fmt.Println("\nInstall with:\n  ccp install <package>                      # Interactive selection\n  ccp install <package> skills/<skill-name>  # Install specific skill")
+	fmt.Println("\nInstall with:\n  hordo install <package>                      # Interactive selection\n  hordo install <package> skills/<skill-name>  # Install specific skill")
 	return nil
 }
 
@@ -407,10 +407,10 @@ func truncateDesc(s string, maxLen int) string {
 func runSourceInstall(_ *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		if sourceInstallLink != "" {
-			return fmt.Errorf("--link needs a package to install; it does not apply to syncing ccp.toml")
+			return fmt.Errorf("--link needs a package to install; it does not apply to syncing hordo.toml")
 		}
 		if sourceInstallClone {
-			return fmt.Errorf("--clone needs a package and items; it does not apply to syncing ccp.toml")
+			return fmt.Errorf("--clone needs a package and items; it does not apply to syncing hordo.toml")
 		}
 		return runSourceSync()
 	}
@@ -482,7 +482,7 @@ func runSourceInstall(_ *cobra.Command, args []string) error {
 		for _, item := range available {
 			fmt.Printf("  - %s\n", item)
 		}
-		fmt.Printf("\nInstall with: ccp install %s <item> (or --all)\n", sourceID)
+		fmt.Printf("\nInstall with: hordo install %s <item> (or --all)\n", sourceID)
 		return nil
 	}
 
@@ -535,7 +535,7 @@ func linkInstalled(paths *config.Paths, profileName string, items []string) erro
 	if profileName == "" {
 		fmt.Println("\nLink to profile with:")
 		for _, item := range items {
-			fmt.Printf("  ccp link <profile> %s\n", item)
+			fmt.Printf("  hordo link <profile> %s\n", item)
 		}
 		fmt.Println("(or pass --link <profile> to install and link in one step; '.' is the active profile)")
 		return nil
@@ -576,7 +576,7 @@ func runSourceSync() error {
 	}
 	sources := registry.ListSources()
 	if len(sources) == 0 {
-		fmt.Println("No sources in registry. Add sources with: ccp install <owner/repo>")
+		fmt.Println("No sources in registry. Add sources with: hordo install <owner/repo>")
 		return nil
 	}
 	fmt.Printf("Syncing %d sources from registry...\n\n", len(sources))
@@ -647,7 +647,7 @@ func checkoutLockedCommit(ctx context.Context, installer *source.Installer, entr
 		return nil
 	}
 	if !source.ValidCommit(entry.Source.Commit) {
-		return fmt.Errorf("ccp.toml commit %q is not a full commit id: ignored", entry.Source.Commit)
+		return fmt.Errorf("hordo.toml commit %q is not a full commit id: ignored", entry.Source.Commit)
 	}
 	head := git.GetCommit(sourceDir)
 	if head == "" || head == entry.Source.Commit {
@@ -682,7 +682,7 @@ func runSourceList(_ *cobra.Command, _ []string) error {
 			fmt.Println("[]")
 			return nil
 		}
-		fmt.Println("No sources installed\n\nAdd a source with:\n  ccp source add <package>\n  ccp source find <query>")
+		fmt.Println("No sources installed\n\nAdd a source with:\n  hordo source add <package>\n  hordo source find <query>")
 		return nil
 	}
 	if sourceListJSON {
@@ -848,7 +848,7 @@ func printDirtySource(id, repoPath string, dirty []string, showCloneHint bool) {
 		fmt.Printf("    %s\n", f)
 	}
 	if showCloneHint {
-		fmt.Printf("  → keep them: ccp install %s <item> --clone\n", id)
+		fmt.Printf("  → keep them: hordo install %s <item> --clone\n", id)
 	}
 	fmt.Printf("  → discard them: git -C %s checkout . && git -C %s clean -fd\n", repoPath, repoPath)
 }
@@ -858,17 +858,17 @@ func printBehind(sourceID string, behind []source.Behind) {
 	for _, b := range behind {
 		switch {
 		case b.Gone:
-			fmt.Printf("    %s: gone from the source (its shadow is broken)\n      → install it again by its new path, or drop it from installed in ccp.toml and run: ccp hub remove %s\n", b.Item, b.Item)
+			fmt.Printf("    %s: gone from the source (its shadow is broken)\n      → install it again by its new path, or drop it from installed in hordo.toml and run: hordo hub remove %s\n", b.Item, b.Item)
 		case b.State == source.ItemMissing:
-			fmt.Printf("    %s: not in the hub\n      → recreate it as a shadow: ccp install\n", b.Item)
+			fmt.Printf("    %s: not in the hub\n      → recreate it as a shadow: hordo install\n", b.Item)
 		case b.State == source.ItemCopySame:
-			fmt.Printf("    %s: a copy, not a shadow (same as the source)\n      → make it a shadow: ccp doctor --fix\n", b.Item)
+			fmt.Printf("    %s: a copy, not a shadow (same as the source)\n      → make it a shadow: hordo doctor --fix\n", b.Item)
 		case b.State == source.ItemCopyDiffers:
-			fmt.Printf("    %s: a copy, not a shadow (a local edit or an older version)\n      → take the source: ccp hub remove %s && ccp install\n      → keep it as yours: ccp install %s %s --clone\n", b.Item, b.Item, sourceID, b.Item)
+			fmt.Printf("    %s: a copy, not a shadow (a local edit or an older version)\n      → take the source: hordo hub remove %s && hordo install\n      → keep it as yours: hordo install %s %s --clone\n", b.Item, b.Item, sourceID, b.Item)
 		case b.State == source.ItemUnresolved:
-			fmt.Printf("    %s: a copy whose path is gone from the source\n      → keep it as yours: ccp install %s %s --clone\n", b.Item, sourceID, b.Item)
+			fmt.Printf("    %s: a copy whose path is gone from the source\n      → keep it as yours: hordo install %s %s --clone\n", b.Item, sourceID, b.Item)
 		case b.State == source.ItemForeignLink:
-			fmt.Printf("    %s: a link outside sources/ (yours)\n      → keep it as yours: ccp install %s %s --clone\n", b.Item, sourceID, b.Item)
+			fmt.Printf("    %s: a link outside sources/ (yours)\n      → keep it as yours: hordo install %s %s --clone\n", b.Item, sourceID, b.Item)
 		}
 	}
 }

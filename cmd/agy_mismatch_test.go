@@ -9,7 +9,7 @@ import (
 
 func TestAgyProfileMismatch(t *testing.T) {
 	paths := accountCmdEnv(t, "work", "other")
-	statePath := filepath.Join(paths.CcpDir, "state", "agy.json")
+	statePath := filepath.Join(paths.HordoDir, "state", "agy.json")
 
 	// No sync recorded: nothing to say.
 	if msg := agyProfileMismatch(paths, "work"); msg != "" {
@@ -27,7 +27,7 @@ func TestAgyProfileMismatch(t *testing.T) {
 		t.Errorf("same profile: %q", msg)
 	}
 	msg := agyProfileMismatch(paths, "other")
-	for _, want := range []string{"holds profile work, not other", "ccp agy sync other"} {
+	for _, want := range []string{"holds profile work, not other", "hordo agy sync other"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("mismatch message %q lacks %q", msg, want)
 		}

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func TestAdversarial_SameProfilePoolNeverCrossRelinksRace(t *testing.T) {

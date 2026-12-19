@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 // captureStdout runs fn and returns what it printed to os.Stdout.
@@ -46,8 +46,8 @@ func TestAccountList_EmptyShowsHowToAdd(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ccp %v: %v", args, err)
 		}
-		if !strings.Contains(out, "No accounts yet") || !strings.Contains(out, "ccp account add") {
-			t.Errorf("ccp %v printed:\n%s", args, out)
+		if !strings.Contains(out, "No accounts yet") || !strings.Contains(out, "hordo account add") {
+			t.Errorf("hordo %v printed:\n%s", args, out)
 		}
 	}
 }
@@ -58,7 +58,7 @@ func TestAccountAdd_CreatesAndLists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "ccp run --account ca1") {
+	if !strings.Contains(out, "hordo run --account ca1") {
 		t.Errorf("add did not say how to log in:\n%s", out)
 	}
 	if got, err := profile.AccountProfile(paths.AccountDir("ca1")); err != nil || got != "work" {
@@ -114,7 +114,7 @@ func TestAccountAdd_AgyCreatesFoldersNoAgySettingsAndListsHarness(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "ccp run --account agy1") {
+	if !strings.Contains(out, "hordo run --account agy1") {
 		t.Errorf("add output did not mention sign-in command:\n%s", out)
 	}
 	bound, harness, err := profile.AccountInfo(paths.AccountDir("agy1"))
@@ -316,8 +316,8 @@ func TestAccountList_OtherLoginsAndBoundaries(t *testing.T) {
 		"claude profile", "profile default", "def@example.invalid",
 		"agy plain", "~/.gemini/antigravity-cli",
 		"12%", "34%", "20%", "40%",
-		"ccp migrate --accounts --dry-run previews moving profile logins into accounts (it moves every profile, including the global login)",
-		"add more agy logins with: ccp account add <name> --harness agy",
+		"add Claude accounts with: hordo account add <name> <profile>",
+		"add more agy logins with: hordo account add <name> --harness agy",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ccp account missing %q:\n%s", want, out)
@@ -375,10 +375,10 @@ func TestAccountList_OtherLoginsFooterHintsByKind(t *testing.T) {
 		if !strings.Contains(out, "No accounts yet") || !strings.Contains(out, "Other logins (not accounts)") {
 			t.Errorf("missing empty-accounts + other logins:\n%s", out)
 		}
-		if strings.Contains(out, "ccp migrate --accounts") {
-			t.Errorf("unexpected migrate hint when no profile login exists:\n%s", out)
+		if strings.Contains(out, "hordo account add <name> <profile>") {
+			t.Errorf("unexpected Claude account hint when no profile login exists:\n%s", out)
 		}
-		if !strings.Contains(out, "add more agy logins with: ccp account add <name> --harness agy") {
+		if !strings.Contains(out, "add more agy logins with: hordo account add <name> --harness agy") {
 			t.Errorf("missing agy hint:\n%s", out)
 		}
 	})
@@ -397,8 +397,8 @@ func TestAccountList_OtherLoginsFooterHintsByKind(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out, "ccp migrate --accounts --dry-run") {
-			t.Errorf("missing migrate --dry-run hint:\n%s", out)
+		if !strings.Contains(out, "add Claude accounts with: hordo account add <name> <profile>") {
+			t.Errorf("missing Claude account hint:\n%s", out)
 		}
 		if strings.Contains(out, "--harness agy") {
 			t.Errorf("unexpected agy hint:\n%s", out)

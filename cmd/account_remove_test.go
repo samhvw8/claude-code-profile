@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 type fakeCredStore struct {
@@ -391,8 +391,8 @@ func TestAccountRemove_UnknownAndInvalidName(t *testing.T) {
 	installAccountRemoveSeams(t, "darwin", &fakeCredStore{}, nil, true)
 
 	_, err := captureStdout(t, func() error { return runCcp(t, "account", "remove", "ghost", "--all", "--force") })
-	if err == nil || !strings.Contains(err.Error(), "ccp account") {
-		t.Fatalf("unknown account err = %v, want mention of 'ccp account'", err)
+	if err == nil || !strings.Contains(err.Error(), "hordo account") {
+		t.Fatalf("unknown account err = %v, want mention of 'hordo account'", err)
 	}
 
 	_, err = captureStdout(t, func() error { return runCcp(t, "account", "remove", "../escape", "--all", "--force") })

@@ -3,12 +3,13 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
 )
 
 var (
@@ -18,13 +19,13 @@ var (
 
 var initCmd = &cobra.Command{
 	Use:   "init",
-	Short: "Initialize ccp from existing ~/.claude",
-	Long: `Migrate existing ~/.claude configuration to ccp structure.
+	Short: "Initialize hordo from existing ~/.claude",
+	Long: `Migrate existing ~/.claude configuration to hordo structure.
 
 This command:
-1. Creates ~/.ccp/hub/ with all hub-eligible items (skills, agents, hooks, etc.)
-2. Creates ~/.ccp/profiles/default/ as the default profile
-3. Creates ~/.ccp/profiles/shared/ for shared data
+1. Creates ~/.hordo/hub/ with all hub-eligible items (skills, agents, hooks, etc.)
+2. Creates ~/.hordo/profiles/default/ as the default profile
+3. Creates ~/.hordo/profiles/shared/ for shared data
 4. Replaces ~/.claude with a symlink to the active profile
 
 Settings are extracted as a reusable template that can be applied to other profiles.`,
@@ -53,17 +54,17 @@ func runInit(cmd *cobra.Command, args []string) error {
 	if !paths.ClaudeDirExistsAsDir() {
 		if paths.ClaudeDirIsSymlink() {
 			if !initForce {
-				return fmt.Errorf("~/.claude is already a symlink (ccp may already be initialized)\n\nUse --force to reinitialize")
+				return fmt.Errorf("~/.claude is already a symlink (hordo may already be initialized)\n\nUse --force to reinitialize")
 			}
 			// Force mode: we need to reset first, then reinit won't work without a real directory
-			return fmt.Errorf("~/.claude is a symlink - run 'ccp reset' first to restore, then 'ccp init'")
+			return fmt.Errorf("~/.claude is a symlink - run 'hordo reset' first to restore, then 'hordo init'")
 		}
 		return fmt.Errorf("~/.claude directory not found\n\nPlease create a Claude Code configuration first by running claude")
 	}
 
 	// Check if already initialized
 	if paths.IsInitialized() && !initForce {
-		return fmt.Errorf("ccp already initialized (~/.ccp exists)\n\nUse --force to reinitialize (this may cause data loss)")
+		return fmt.Errorf("hordo already initialized (~/.hordo exists)\n\nUse --force to reinitialize (this may cause data loss)")
 	}
 
 	migrator := migration.NewMigrator(paths)
@@ -132,28 +133,28 @@ func runInit(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Println()
-	fmt.Println("Your Claude Code configuration is now managed by ccp.")
+	fmt.Println("Your Claude Code configuration is now managed by hordo.")
 	fmt.Println()
 	fmt.Println("Next steps:")
-	fmt.Printf("  1. Verify: ccp profile check default\n")
-	fmt.Printf("  2. List profiles: ccp profile list\n")
-	fmt.Printf("  3. Create new profile: ccp profile create <name>\n")
+	fmt.Printf("  1. Verify: hordo profile check default\n")
+	fmt.Printf("  2. List profiles: hordo profile list\n")
+	fmt.Printf("  3. Create new profile: hordo profile create <name>\n")
 	fmt.Println()
 	fmt.Println("To use a profile per-project, add to your .mise.toml:")
-	fmt.Printf("  export CLAUDE_CONFIG_DIR=\"%s/profiles/<name>\"\n", paths.CcpDir)
+	fmt.Printf("  export CLAUDE_CONFIG_DIR=\"%s/profiles/<name>\"\n", paths.HordoDir)
 
 	return nil
 }
 
-// initConfigFile creates the default ccp.toml if it doesn't exist
+// initConfigFile creates the default hordo.toml if it doesn't exist
 func initConfigFile(paths *config.Paths) error {
-	configPath := paths.CcpDir + "/ccp.toml"
+	configPath := filepath.Join(paths.HordoDir, "hordo.toml")
 	if _, err := os.Stat(configPath); err == nil {
 		return nil // Already exists
 	}
 
-	cfg := config.DefaultCcpConfig()
-	if err := cfg.Save(paths.CcpDir); err != nil {
+	cfg := config.DefaultHordoConfig()
+	if err := cfg.Save(paths.HordoDir); err != nil {
 		return err
 	}
 	fmt.Printf("Created config: %s\n", configPath)

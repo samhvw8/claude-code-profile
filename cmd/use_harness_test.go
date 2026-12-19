@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/quick"
 
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func clearUseFlagsNow() {
@@ -51,7 +51,7 @@ func TestUseHarness_MiseAndCoexistence(t *testing.T) {
 		t.Fatalf("use p1: %v", err)
 	}
 
-	// Ensure {{config_root}}/.ccp/bin coexists cleanly with globalBinDir(paths).
+	// Ensure {{config_root}}/.hordo/bin coexists cleanly with globalBinDir(paths).
 	if err := ensureMisePath("mise.toml"); err != nil {
 		t.Fatalf("ensureMisePath: %v", err)
 	}
@@ -62,10 +62,10 @@ func TestUseHarness_MiseAndCoexistence(t *testing.T) {
 	got := readFile(t, "mise.toml")
 	binDirGlobal := globalBinDir(paths)
 	for _, want := range []string{
-		`CCP_AGY_PROFILE = "p1"`,
-		`CCP_OMP_PROFILE = "p2"`,
+		`HORDO_AGY_PROFILE = "p1"`,
+		`HORDO_OMP_PROFILE = "p2"`,
 		fmt.Sprintf(`CLAUDE_CONFIG_DIR = %q`, paths.ProfileDir("p1")),
-		`{{config_root}}/.ccp/bin`,
+		`{{config_root}}/.hordo/bin`,
 		binDirGlobal,
 	} {
 		if !strings.Contains(got, want) {
@@ -92,48 +92,54 @@ func TestUseHarness_ShimsExecAndAntiRecursion(t *testing.T) {
 	}
 
 	realBin := t.TempDir()
-	for _, bin := range append([]string{"ccp"}, globalShimmedHarnesses...) {
+	for _, bin := range append([]string{"hordo"}, globalShimmedHarnesses...) {
 		script := fmt.Sprintf("#!/bin/sh\necho \"REAL:%s ARGS:$*\"\n", bin)
 		if err := os.WriteFile(filepath.Join(realBin, bin), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// Stub ccp captures "ccp run <profile> -- <real> <args...>" invocations.
-	ccpStub := "#!/bin/sh\necho \"STUB_CCP ARGS:$*\"\n"
-	if err := os.WriteFile(filepath.Join(realBin, "ccp"), []byte(ccpStub), 0o755); err != nil {
+	// Stub hordo captures "hordo run <profile> -- <real> <args...>" invocations.
+	hordoStub := "#!/bin/sh\necho \"STUB_HORDO ARGS:$*\"\n"
+	if err := os.WriteFile(filepath.Join(realBin, "hordo"), []byte(hordoStub), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	shimDir := globalBinDir(paths)
 	shimFirstPath := shimDir + ":" + realBin + ":" + os.Getenv("PATH")
 	t.Setenv("PATH", shimFirstPath)
+	t.Setenv("HORDO_BYPASS", "")
+	t.Setenv("CCP_BYPASS", "")
+	for _, h := range profile.ShimmedHarnesses {
+		t.Setenv(harnessProfileEnvVar(h), "")
+		t.Setenv(legacyHarnessProfileEnvVar(h), "")
+	}
 
-	// 1. Unset CCP_OMP_PROFILE & CLAUDE_CONFIG_DIR -> pass-through directly to real omp.
+	// 1. Unset HORDO_OMP_PROFILE & CLAUDE_CONFIG_DIR -> pass-through directly to real omp.
 	out, err := exec.Command(filepath.Join(shimDir, "omp"), "chat", "--fast").CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "REAL:omp ARGS:chat --fast" {
 		t.Fatalf("pass-through output = %q, err = %v", string(out), err)
 	}
 
-	// 2. Set CCP_AGY_PROFILE -> routes agy through ccp run --profile-rule so account rules apply uniformly.
+	// 2. Set HORDO_AGY_PROFILE -> routes agy through hordo run --profile-rule so account rules apply uniformly.
 	cmdRun := exec.Command(filepath.Join(shimDir, "agy"), "chat", "--fast")
-	cmdRun.Env = profile.WithEnv(os.Environ(), "CCP_AGY_PROFILE=work")
+	cmdRun.Env = profile.WithEnv(os.Environ(), "HORDO_AGY_PROFILE=work")
 	out, err = cmdRun.CombinedOutput()
-	want := fmt.Sprintf("STUB_CCP ARGS:run --profile-rule -- %s chat --fast", filepath.Join(realBin, "agy"))
+	want := fmt.Sprintf("STUB_HORDO ARGS:run --profile-rule -- %s chat --fast", filepath.Join(realBin, "agy"))
 	if err != nil || strings.TrimSpace(string(out)) != want {
 		t.Fatalf("routed output = %q, want %q, err = %v", string(out), want, err)
 	}
 
-	// 3. Set CCP_BYPASS=1 -> skips ccp even when CCP_AGY_PROFILE is set.
+	// 3. Set HORDO_BYPASS=1 -> skips hordo even when HORDO_AGY_PROFILE is set.
 	cmdBypass := exec.Command(filepath.Join(shimDir, "agy"), "chat")
-	cmdBypass.Env = profile.WithEnv(os.Environ(), "CCP_AGY_PROFILE=work", "CCP_BYPASS=1")
+	cmdBypass.Env = profile.WithEnv(os.Environ(), "HORDO_AGY_PROFILE=work", "HORDO_BYPASS=1")
 	out, err = cmdBypass.CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "REAL:agy ARGS:chat" {
 		t.Fatalf("bypass output = %q, err = %v", string(out), err)
 	}
 
-	// 4. Explicit 'ccp run other -- omp' while globalBinDir is first on PATH and
-	// CCP_OMP_PROFILE=work resolves past the shim directly to realBin/omp.
-	t.Setenv("CCP_OMP_PROFILE", "work")
+	// 4. Explicit 'hordo run other -- omp' while globalBinDir is first on PATH and
+	// HORDO_OMP_PROFILE=work resolves past the shim directly to realBin/omp.
+	t.Setenv("HORDO_OMP_PROFILE", "work")
 	ra, err := parseRunArgs([]string{"other", "--", "omp", "-p", "hi"})
 	if err != nil {
 		t.Fatal(err)
@@ -147,15 +153,15 @@ func TestUseHarness_ShimsExecAndAntiRecursion(t *testing.T) {
 		t.Errorf("prepareRunCmd path = %q, want real %q", execCmd.Path, filepath.Join(realBin, "omp"))
 	}
 
-	// 5. 'ccp run -- agy' (no profile argument) resolves profile from CCP_AGY_PROFILE.
-	t.Setenv("CCP_AGY_PROFILE", "other")
+	// 5. 'hordo run -- agy' (no profile argument) resolves profile from HORDO_AGY_PROFILE.
+	t.Setenv("HORDO_AGY_PROFILE", "other")
 	raEnv, err := parseRunArgs([]string{"--", "agy", "chat"})
 	if err != nil {
-		t.Fatalf("parseRunArgs with CCP_AGY_PROFILE: %v", err)
+		t.Fatalf("parseRunArgs with HORDO_AGY_PROFILE: %v", err)
 	}
 	execEnvCmd, relEnv, err := prepareRunCmd(paths, raEnv)
 	if err != nil {
-		t.Fatalf("prepareRunCmd with CCP_AGY_PROFILE: %v", err)
+		t.Fatalf("prepareRunCmd with HORDO_AGY_PROFILE: %v", err)
 	}
 	defer relEnv()
 	if execEnvCmd.Path != filepath.Join(realBin, "agy") {
@@ -183,30 +189,30 @@ func TestUseHarness_ClearMiseShowAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	ml := readFile(t, "mise.toml")
-	if strings.Contains(ml, "CCP_AGY_PROFILE") || !strings.Contains(ml, "CCP_PI_PROFILE") || !strings.Contains(ml, binDirGlobal) {
+	if strings.Contains(ml, "HORDO_AGY_PROFILE") || !strings.Contains(ml, "HORDO_PI_PROFILE") || !strings.Contains(ml, binDirGlobal) {
 		t.Errorf("partial clear mise.toml = %q", ml)
 	}
 	if err := runUseArgs(t, "--harness", "pi", "--clear"); err != nil {
 		t.Fatal(err)
 	}
 	mlAfter := readFile(t, "mise.toml")
-	if strings.Contains(mlAfter, "CCP_PI_PROFILE") || strings.Contains(mlAfter, binDirGlobal) {
+	if strings.Contains(mlAfter, "HORDO_PI_PROFILE") || strings.Contains(mlAfter, binDirGlobal) {
 		t.Errorf("full clear mise.toml = %q", mlAfter)
 	}
 
-	// ccp use --show reports active profile and active harness overrides.
+	// hordo use --show reports active profile and active harness overrides.
 	if err := runUseArgs(t, "p1", "-g"); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CCP_AGY_PROFILE", "p1")
-	t.Setenv("CCP_OMP_PROFILE", "p2")
+	t.Setenv("HORDO_AGY_PROFILE", "p1")
+	t.Setenv("HORDO_OMP_PROFILE", "p2")
 	showOut, err := captureStdout(t, func() error {
 		return runUseArgs(t, "--show")
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(showOut, "Harness overrides:") || !strings.Contains(showOut, "agy: p1 (CCP_AGY_PROFILE)") || !strings.Contains(showOut, "omp: p2 (CCP_OMP_PROFILE)") {
+	if !strings.Contains(showOut, "Harness overrides:") || !strings.Contains(showOut, "agy: p1 (HORDO_AGY_PROFILE)") || !strings.Contains(showOut, "omp: p2 (HORDO_OMP_PROFILE)") {
 		t.Errorf("use --show output = %q", showOut)
 	}
 

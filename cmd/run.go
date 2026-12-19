@@ -12,30 +12,30 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	harnesspkg "github.com/samhvw8/claude-code-profile/internal/harness"
-	"github.com/samhvw8/claude-code-profile/internal/plan"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	harnesspkg "github.com/samhvw8/harness-ordo/internal/harness"
+	"github.com/samhvw8/harness-ordo/internal/plan"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 var runCmd = &cobra.Command{
 	Use:    "run [<profile>] [--style <name|none>] [--account <name>|auto|auto:<pool> [--or-profile]] [-- [<command>] [args...]]",
 	Hidden: true,
 	Short:  "Run a command with a specific profile active",
-	Long: `Execute a command with a specific ccp profile active.
+	Long: `Execute a command with a specific hordo profile active.
 
-For Claude Code, ccp sets CLAUDE_CONFIG_DIR to the profile or account folder.
-For agy, opencode, omp and pi, ccp reuses the global harness config when it
+For Claude Code, hordo sets CLAUDE_CONFIG_DIR to the profile or account folder.
+For agy, opencode, omp and pi, hordo reuses the global harness config when it
 already mirrors the target profile (and no --style override is set), and
-otherwise renders an isolated per-session folder under ~/.ccp/state/render/
+otherwise renders an isolated per-session folder under ~/.hordo/state/render/
 and launches the harness with its isolation flags/env vars so concurrent
 sessions on different profiles never collide or leak global settings.
 
 --style <name|none> overrides the profile's active output style for this
 session only (pass "none" or "default" to disable output style for the run).
 
-With --account, a Claude account uses ~/.ccp/accounts/<name> as CLAUDE_CONFIG_DIR
+With --account, a Claude account uses ~/.hordo/accounts/<name> as CLAUDE_CONFIG_DIR
 and links everything else to the profile. An agy account (--harness agy) runs
 agy with --app_data_dir, SSH_CLIENT and AGY_CLI_FORCE_FILE_TOKEN_STORAGE set
 (the account's own login file) while keeping CLAUDE_CONFIG_DIR set to the
@@ -48,35 +48,35 @@ profile (the current one when none is named), the one with the most plan limit
 left: cached at most every 5 minutes per account, else the account started
 least recently.
 
---account auto:<pool> picks the same way among the accounts of a pool ('ccp
+--account auto:<pool> picks the same way among the accounts of a pool ('hordo
 account pool <name> <pool>') matching the target profile (or any unbound
 agy/codex account in the pool). Claude accounts stay bound to their profile and
 are never relinked across profiles.
 
 With --account auto or auto:<pool> and no command, if every candidate account is
-agy, ccp starts agy instead of claude (not with --or-profile).
+agy, hordo starts agy instead of claude (not with --or-profile).
 
 Words after -- that start with "-" are arguments for the default command:
-'ccp run --account agy1 -- --model x' runs 'agy --model x'.
+'hordo run --account agy1 -- --model x' runs 'agy --model x'.
 
 --or-profile (with --account auto or auto:<pool>) never fails for lack of an account: a
 session already on an account keeps it, and with no account free and logged in it
-runs on the profile itself. The shim from 'ccp use --accounts' passes it.
+runs on the profile itself. The shim from 'hordo use --accounts' passes it.
 
 Examples:
-  ccp run --account work1                  # claude, account work1's profile
-  ccp run --account agy1                   # agy, account agy1's profile
-  ccp run dev --style concise -- agy       # agy isolated on dev with style Concise
-  ccp run dev -- opencode                  # opencode isolated on dev (--standalone)
-  ccp run dev -- omp                       # omp isolated on dev via overlay.yml
-  ccp run dev -- pi                        # pi isolated on dev via --agent-dir
-  ccp run --account agy1 -- --model x      # agy --model x (flags only: default command)
-  ccp run --account auto -- claude -c      # continue on the freest Claude account
-  ccp run --account auto -- agy            # start on the freest agy account
-  ccp run companyA --account auto:company  # freest account of pool company
-  ccp run companyA --account auto
-  ccp run minimal -- claude "fix this bug"
-  ccp run dev -- npm test`,
+  hordo run --account work1                  # claude, account work1's profile
+  hordo run --account agy1                   # agy, account agy1's profile
+  hordo run dev --style concise -- agy       # agy isolated on dev with style Concise
+  hordo run dev -- opencode                  # opencode isolated on dev (--standalone)
+  hordo run dev -- omp                       # omp isolated on dev via overlay.yml
+  hordo run dev -- pi                        # pi isolated on dev via --agent-dir
+  hordo run --account agy1 -- --model x      # agy --model x (flags only: default command)
+  hordo run --account auto -- claude -c      # continue on the freest Claude account
+  hordo run --account auto -- agy            # start on the freest agy account
+  hordo run companyA --account auto:company  # freest account of pool company
+  hordo run companyA --account auto
+  hordo run minimal -- claude "fix this bug"
+  hordo run dev -- npm test`,
 	DisableFlagParsing: true,
 	RunE:               runRunCmd,
 }
@@ -102,7 +102,10 @@ func runRunCmd(cmd *cobra.Command, args []string) error {
 	}
 
 	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp not initialized: run 'ccp init' first")
+		if hasLegacyCcpHub(paths) {
+			return fmt.Errorf("hordo not initialized, but legacy ~/.ccp found: run 'hordo migrate' first")
+		}
+		return fmt.Errorf("hordo not initialized: run 'hordo init' first")
 	}
 
 	if ra.accountSet && ra.account == "" {
@@ -218,9 +221,9 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		case errors.Is(bindErr, os.ErrNotExist):
 			switch commandHarness(cmdArgs[0]) {
 			case profile.HarnessAgy:
-				return nil, release, fmt.Errorf("agy account %q does not exist yet; create it with 'ccp account add %s --harness agy'", ra.account, ra.account)
+				return nil, release, fmt.Errorf("agy account %q does not exist yet; create it with 'hordo account add %s --harness agy'", ra.account, ra.account)
 			case profile.HarnessCodex:
-				return nil, release, fmt.Errorf("codex account %q does not exist yet; create it with 'ccp account add %s --harness codex'", ra.account, ra.account)
+				return nil, release, fmt.Errorf("codex account %q does not exist yet; create it with 'hordo account add %s --harness codex'", ra.account, ra.account)
 			}
 			harness = profile.HarnessClaude
 		default:
@@ -285,9 +288,9 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 			if rule, isGlobal := effectiveAccountRule(paths, p, cmdH); rule != "" {
 				if vErr := validateAccountRuleForHarness(paths, profileName, rule, cmdH); vErr != nil {
 					if isGlobal {
-						fmt.Fprintf(os.Stderr, "ccp: global %s account rule: %v; running without an account\n", cmdH, vErr)
+						fmt.Fprintf(os.Stderr, "hordo: global %s account rule: %v; running without an account\n", cmdH, vErr)
 					} else {
-						fmt.Fprintf(os.Stderr, "ccp: account rule of profile %s: %v; running without an account\n", profileName, vErr)
+						fmt.Fprintf(os.Stderr, "hordo: account rule of profile %s: %v; running without an account\n", profileName, vErr)
 					}
 				} else {
 					ra.account, ra.accountSet, harness = rule, true, cmdH
@@ -314,11 +317,11 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 			harness = autoH
 			switch {
 			case pool != "":
-				fmt.Fprintf(os.Stderr, "ccp: every account of pool %s is %s; starting %s\n", pool, autoH, autoH)
+				fmt.Fprintf(os.Stderr, "hordo: every account of pool %s is %s; starting %s\n", pool, autoH, autoH)
 			case profileName != "":
-				fmt.Fprintf(os.Stderr, "ccp: every account of profile %s is %s; starting %s\n", profileName, autoH, autoH)
+				fmt.Fprintf(os.Stderr, "hordo: every account of profile %s is %s; starting %s\n", profileName, autoH, autoH)
 			default:
-				fmt.Fprintf(os.Stderr, "ccp: every account is %s; starting %s\n", autoH, autoH)
+				fmt.Fprintf(os.Stderr, "hordo: every account is %s; starting %s\n", autoH, autoH)
 			}
 		}
 	}
@@ -332,29 +335,29 @@ func prepareRunCmd(paths *config.Paths, ra runArgs) (_ *exec.Cmd, release func()
 		if runH == profile.HarnessAgy || runH == profile.HarnessCodex || runH == "opencode" || runH == "omp" || runH == "pi" {
 			// Non-Claude harnesses isolate per session even when no account is usable.
 			if profileName == "" {
-				fmt.Fprintf(os.Stderr, "ccp: no %s account is logged in; running without an account\n", runH)
+				fmt.Fprintf(os.Stderr, "hordo: no %s account is logged in; running without an account\n", runH)
 				if ra.plainFallback {
 					return plainCmd(ra.command), release, nil
 				}
 			} else {
-				fmt.Fprintf(os.Stderr, "ccp: no %s account is logged in; running on profile %s\n", runH, profileName)
+				fmt.Fprintf(os.Stderr, "hordo: no %s account is logged in; running on profile %s\n", runH, profileName)
 			}
 			account = ""
 			err = nil
 		} else {
 			if ra.plainFallback {
-				fmt.Fprintf(os.Stderr, "ccp: account rule %s of profile %s: %v; running without an account\n", ra.account, profileName, err)
+				fmt.Fprintf(os.Stderr, "hordo: account rule %s of profile %s: %v; running without an account\n", ra.account, profileName, err)
 				return plainCmd(ra.command), release, nil
 			}
 			switch {
 			case errors.Is(err, accountusage.ErrNoActiveSubscription) && pool != "":
-				fmt.Fprintf(os.Stderr, "ccp: no account of pool %s has an active subscription; running on profile %s\n", pool, profileName)
+				fmt.Fprintf(os.Stderr, "hordo: no account of pool %s has an active subscription; running on profile %s\n", pool, profileName)
 			case errors.Is(err, accountusage.ErrNoActiveSubscription):
-				fmt.Fprintf(os.Stderr, "ccp: no account of profile %s has an active subscription; running on the profile\n", profileName)
+				fmt.Fprintf(os.Stderr, "hordo: no account of profile %s has an active subscription; running on the profile\n", profileName)
 			case pool != "":
-				fmt.Fprintf(os.Stderr, "ccp: no account of pool %s is free and logged in; running on profile %s\n", pool, profileName)
+				fmt.Fprintf(os.Stderr, "hordo: no account of pool %s is free and logged in; running on profile %s\n", pool, profileName)
 			default:
-				fmt.Fprintf(os.Stderr, "ccp: no account of profile %s is logged in; running on the profile\n", profileName)
+				fmt.Fprintf(os.Stderr, "hordo: no account of profile %s is logged in; running on the profile\n", profileName)
 			}
 			if cmdArgs, err = prepareClaudeLaunchArgs(paths, profileName, ra.style, cmdArgs); err != nil {
 				return nil, release, err
@@ -573,7 +576,7 @@ func prepareClaudeLaunchArgs(paths *config.Paths, profileName, styleOverride str
 
 func applyClaudeStyleFlag(paths *config.Paths, profileName, styleOverride string, cmdArgs []string) ([]string, error) {
 	if hasAgyFlag(cmdArgs[1:], "settings") {
-		return nil, fmt.Errorf("do not pass --settings with --style; ccp sets --settings for the style override")
+		return nil, fmt.Errorf("do not pass --settings with --style; hordo sets --settings for the style override")
 	}
 	p, err := profile.NewManager(paths).Get(profileName)
 	if err != nil {
@@ -698,7 +701,7 @@ func parseRunArgs(args []string) (runArgs, error) {
 			h = detectRunHarness(ra.command[0])
 		}
 		hasOverride := false
-		if envVar := profile.HarnessProfileEnvVar(h); envVar != "" && strings.TrimSpace(os.Getenv(envVar)) != "" {
+		if _, envVal := resolveHarnessEnvOverride(h); envVal != "" {
 			hasOverride = true
 		} else if h != "" {
 			if p, err := config.ResolvePaths(); err == nil {
@@ -818,6 +821,15 @@ func workspaceProfileFromEnv(paths *config.Paths) string {
 }
 
 func resolveEffectiveHarnessProfile(paths *config.Paths, harness string) (profileName, source string) {
+	if envVar, envVal := resolveHarnessEnvOverride(harness); envVar != "" && envVal != "" {
+		res := plan.Resolve(plan.Input{
+			Harness:          harness,
+			EnvVarName:       envVar,
+			EnvVarProfile:    envVal,
+			WorkspaceProfile: workspaceProfileFromEnv(paths),
+		})
+		return res.OverrideProfile, res.OverrideSource
+	}
 	return plan.EffectiveHarnessOverride(paths, harness, os.Getenv)
 }
 

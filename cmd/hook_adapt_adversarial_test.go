@@ -107,7 +107,7 @@ func TestE2E_SimulatedCodexAndAgyFullTurnLifecycle(t *testing.T) {
 	tmp := t.TempDir()
 	binDir := filepath.Join(tmp, "bin")
 	home := filepath.Join(tmp, "home")
-	ccpDir := filepath.Join(tmp, "ccp")
+	hordoDir := filepath.Join(tmp, "hordo")
 	codexHome := filepath.Join(home, ".codex")
 	agyDir := filepath.Join(home, ".gemini", "config")
 	xdgCfg := filepath.Join(home, ".config")
@@ -120,15 +120,15 @@ func TestE2E_SimulatedCodexAndAgyFullTurnLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	binPath := filepath.Join(binDir, "ccp")
-	if out, err := exec.Command("go", "build", "-o", binPath, "../cmd/ccp").CombinedOutput(); err != nil {
-		t.Fatalf("go build ccp: %v\n%s", err, out)
+	binPath := filepath.Join(binDir, "hordo")
+	if out, err := exec.Command("go", "build", "-o", binPath, "../cmd/hordo").CombinedOutput(); err != nil {
+		t.Fatalf("go build hordo: %v\n%s", err, out)
 	}
 
 	baseEnv := []string{
 		"PATH=" + binDir + ":" + os.Getenv("PATH"),
 		"HOME=" + home,
-		"CCP_DIR=" + ccpDir,
+		"HORDO_DIR=" + hordoDir,
 		"CODEX_HOME=" + codexHome,
 		"XDG_CONFIG_HOME=" + xdgCfg,
 		"TERM=dumb",
@@ -139,7 +139,7 @@ func TestE2E_SimulatedCodexAndAgyFullTurnLifecycle(t *testing.T) {
 		c.Env = baseEnv
 		out, err := c.CombinedOutput()
 		if err != nil {
-			t.Fatalf("ccp %v failed: %v\n%s", args, err, out)
+			t.Fatalf("hordo %v failed: %v\n%s", args, err, out)
 		}
 		return string(out)
 	}
@@ -162,7 +162,7 @@ func TestE2E_SimulatedCodexAndAgyFullTurnLifecycle(t *testing.T) {
 	runCLI("init")
 
 	// Install a multi-event hook pack into hub and link to default profile.
-	hookDir := filepath.Join(ccpDir, "hub", "hooks", "e2e-suite")
+	hookDir := filepath.Join(hordoDir, "hub", "hooks", "e2e-suite")
 	if err := os.MkdirAll(hookDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -249,19 +249,19 @@ fi
 		t.Fatalf("Codex Stop out = %v", stopOut)
 	}
 
-	// 2. Simulate full Agy turn executing commands generated in ~/.gemini/config/plugins/ccp/hooks.json.
-	agyRaw, err := os.ReadFile(filepath.Join(agyDir, "plugins", "ccp", "hooks.json"))
+	// 2. Simulate full Agy turn executing commands generated in ~/.gemini/config/plugins/hordo/hooks.json.
+	agyRaw, err := os.ReadFile(filepath.Join(agyDir, "plugins", "hordo", "hooks.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var agyDoc struct {
-		Ccp map[string][]map[string]any `json:"ccp"`
+		Hordo map[string][]map[string]any `json:"hordo"`
 	}
 	if err := json.Unmarshal(agyRaw, &agyDoc); err != nil {
 		t.Fatal(err)
 	}
-	agyPreToolCmd := agyDoc.Ccp["PreToolUse"][0]["hooks"].([]any)[0].(map[string]any)["command"].(string)
-	agyPreInvCmd := agyDoc.Ccp["PreInvocation"][0]["command"].(string)
+	agyPreToolCmd := agyDoc.Hordo["PreToolUse"][0]["hooks"].([]any)[0].(map[string]any)["command"].(string)
+	agyPreInvCmd := agyDoc.Hordo["PreInvocation"][0]["command"].(string)
 	agyPreRes := execHookCmd(agyPreToolCmd, `{"conversationId":"agy-1","cwd":"`+tmp+`","toolCall":{"name":"write_file","args":{"Path":"a.go","Content":"x"}}}`)
 	if agyPreRes["decision"] != "deny" {
 		t.Fatalf("Agy PreToolUse out = %v", agyPreRes)

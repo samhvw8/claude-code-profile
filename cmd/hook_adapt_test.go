@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/hookadapt"
+	"github.com/samhvw8/harness-ordo/internal/hookadapt"
 )
 
 func adaptHooksFile(t *testing.T, dir string, hooks map[string]any) string {
@@ -233,7 +233,7 @@ func TestAdaptCodexHook_ApplyPatchAndSafety(t *testing.T) {
 	envSeen := filepath.Join(dir, "harness.env")
 	hooks := adaptHooksFile(t, dir, map[string]any{
 		"PreToolUse": []any{
-			entry("Write|Edit", "cat > "+seen+"; printf '%s|%s' \"$CCP_HARNESS\" \"$CLAUDE_PROJECT_DIR\" > "+envSeen+"; echo 'blocked patch' >&2; exit 2"),
+			entry("Write|Edit", "cat > "+seen+"; printf '%s|%s' \"$HORDO_HARNESS\" \"$CLAUDE_PROJECT_DIR\" > "+envSeen+"; echo 'blocked patch' >&2; exit 2"),
 			entry("Bash", "echo '{\"hookSpecificOutput\":{\"permissionDecision\":\"ask\"}}'"),
 		},
 		"Stop": []any{
@@ -283,9 +283,9 @@ func TestAdaptCodexHook_ApplyPatchAndSafety(t *testing.T) {
 
 func TestAdaptCodexHook_RealBinaryCLI(t *testing.T) {
 	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "ccp")
-	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/ccp").CombinedOutput(); err != nil {
-		t.Fatalf("go build ccp: %v\n%s", err, out)
+	bin := filepath.Join(tmp, "hordo")
+	if out, err := exec.Command("go", "build", "-o", bin, "../cmd/hordo").CombinedOutput(); err != nil {
+		t.Fatalf("go build hordo: %v\n%s", err, out)
 	}
 	hooks := adaptHooksFile(t, tmp, map[string]any{
 		"PreToolUse": []any{
@@ -293,11 +293,11 @@ func TestAdaptCodexHook_RealBinaryCLI(t *testing.T) {
 		},
 	})
 	cmd := exec.Command(bin, "hook-adapt", "codex", "PreToolUse", hooks)
-	cmd.Env = append(os.Environ(), "HOME="+tmp, "CCP_DIR="+filepath.Join(tmp, "ccp"))
+	cmd.Env = append(os.Environ(), "HOME="+tmp, "HORDO_DIR="+filepath.Join(tmp, "hordo"))
 	cmd.Stdin = strings.NewReader(`{"session_id":"cli-1","cwd":"` + tmp + `","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Update File: foo.go\n*** End Patch"}}`)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("ccp hook-adapt codex failed: %v\n%s", err, out)
+		t.Fatalf("hordo hook-adapt codex failed: %v\n%s", err, out)
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(out, &doc); err != nil {

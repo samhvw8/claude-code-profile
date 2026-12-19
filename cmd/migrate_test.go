@@ -7,25 +7,26 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
 )
 
 func TestMigrate_GlobalShimsAndHint(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	ccpDir := filepath.Join(root, "ccp")
+	hordoDir := filepath.Join(root, "hordo")
 	claudeDir := filepath.Join(home, ".claude")
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", ccpDir)
+	t.Setenv("HORDO_DIR", hordoDir)
+	t.Setenv("CCP_DIR", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 
-	os.MkdirAll(filepath.Join(ccpDir, "hub"), 0o755)
-	os.MkdirAll(filepath.Join(ccpDir, "profiles", "default"), 0o755)
-	os.WriteFile(filepath.Join(ccpDir, "profiles", "default", "profile.toml"), []byte("version = 3\nname = \"default\"\n"), 0o644)
+	os.MkdirAll(filepath.Join(hordoDir, "hub"), 0o755)
+	os.MkdirAll(filepath.Join(hordoDir, "profiles", "default"), 0o755)
+	os.WriteFile(filepath.Join(hordoDir, "profiles", "default", "profile.toml"), []byte("version = 3\nname = \"default\"\n"), 0o644)
 	os.MkdirAll(home, 0o755)
-	os.Symlink(filepath.Join(ccpDir, "profiles", "default"), claudeDir)
+	os.Symlink(filepath.Join(hordoDir, "profiles", "default"), claudeDir)
 
-	// Run a normal command without shims -> prints ccp migrate hint on stderr.
+	// Run a normal command without shims -> prints hordo migrate hint on stderr.
 	var errBuf bytes.Buffer
 	var outBuf bytes.Buffer
 	rootCmd.SetOut(&outBuf)
@@ -41,7 +42,7 @@ func TestMigrate_GlobalShimsAndHint(t *testing.T) {
 	if err := rootCmd.Execute(); err != nil {
 		t.Fatalf("ccp status: %v", err)
 	}
-	if !strings.Contains(errBuf.String(), "Run 'ccp migrate'") {
+	if !strings.Contains(errBuf.String(), "Run 'hordo migrate'") {
 		t.Errorf("expected migrate hint on stderr, got %q", errBuf.String())
 	}
 
@@ -100,10 +101,11 @@ func TestMigrate_GlobalShimsAndHint(t *testing.T) {
 func TestInit_AutoCreatesGlobalShims(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	ccpDir := filepath.Join(root, "ccp")
+	hordoDir := filepath.Join(root, "hordo")
 	claudeDir := filepath.Join(home, ".claude")
 	t.Setenv("HOME", home)
-	t.Setenv("CCP_DIR", ccpDir)
+	t.Setenv("HORDO_DIR", hordoDir)
+	t.Setenv("CCP_DIR", "")
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 
 	os.MkdirAll(claudeDir, 0o755)

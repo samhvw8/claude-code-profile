@@ -8,16 +8,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func setupDoctorTest(t *testing.T) (*config.Paths, string) {
 	t.Helper()
 	dir := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          dir,
+		HordoDir:          dir,
 		ClaudeDir:       filepath.Join(dir, "claude"),
 		GlobalClaudeDir: filepath.Join(dir, "claude"),
 		HubDir:          filepath.Join(dir, "hub"),
@@ -154,7 +154,7 @@ func (f fakeDoctorInspector) ListServices(string) ([]string, error) {
 func TestFindOrphanKeychainLogins(t *testing.T) {
 	root := t.TempDir()
 	paths := &config.Paths{
-		CcpDir:          filepath.Join(root, "ccp"),
+		HordoDir:          filepath.Join(root, "ccp"),
 		ClaudeDir:       filepath.Join(root, "home", ".claude"),
 		GlobalClaudeDir: filepath.Join(root, "home", ".claude"),
 		HubDir:          filepath.Join(root, "ccp", "hub"),
@@ -234,14 +234,14 @@ func TestDoctor_OrphanKeychainWarnNeverDeletesOrFix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantWarn := "orphan Claude login Claude Code-credentials-a15378a4; created by a CLAUDE_CONFIG_DIR ccp does not know; remove it with: security delete-generic-password -s 'Claude Code-credentials-a15378a4'"
+	wantWarn := "orphan Claude login Claude Code-credentials-a15378a4; created by a CLAUDE_CONFIG_DIR hordo does not know; remove it with: security delete-generic-password -s 'Claude Code-credentials-a15378a4'"
 	if !strings.Contains(out, "WARN (1 orphan)") || !strings.Contains(out, wantWarn) {
 		t.Errorf("doctor output missing orphan WARN:\n%s", out)
 	}
 	if strings.Contains(out, "Checking Claude Keychain logins... FAIL") {
 		t.Errorf("orphan check must not FAIL:\n%s", out)
 	}
-	if strings.Contains(out, "ccp doctor --fix") {
+	if strings.Contains(out, "hordo doctor --fix") {
 		t.Errorf("orphan-only WARN must not suggest --fix:\n%s", out)
 	}
 

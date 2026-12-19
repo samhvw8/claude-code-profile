@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 var (
@@ -19,12 +19,12 @@ var (
 
 var resetCmd = &cobra.Command{
 	Use:   "reset",
-	Short: "Remove ccp and restore original ~/.claude directory",
-	Long: `Undo ccp initialization and restore ~/.claude as a regular directory.
+	Short: "Remove hordo and restore original ~/.claude directory",
+	Long: `Undo hordo initialization and restore ~/.claude as a regular directory.
 
 This command:
 1. Copies the active profile contents to ~/.claude (replacing the symlink)
-2. Removes ~/.ccp directory entirely
+2. Removes ~/.hordo directory entirely
 
 WARNING: This will remove all profiles except the currently active one.
 Hub items are preserved in the restored ~/.claude directory.`,
@@ -48,14 +48,14 @@ func runReset(cmd *cobra.Command, args []string) error {
 	global.ClaudeDir = resolved.GlobalClaudeDir
 	paths := &global
 
-	// Check if ccp is initialized
+	// Check if hordo is initialized
 	if !paths.IsInitialized() {
-		return fmt.Errorf("ccp is not initialized (no ~/.ccp directory)")
+		return fmt.Errorf("hordo is not initialized (no ~/.hordo directory)")
 	}
 
 	// Check if ~/.claude is a symlink
 	if !paths.ClaudeDirIsSymlink() {
-		return fmt.Errorf("~/.claude is not a symlink - ccp may not be properly initialized")
+		return fmt.Errorf("~/.claude is not a symlink - hordo may not be properly initialized")
 	}
 
 	// Get the active profile (symlink target)
@@ -68,41 +68,41 @@ func runReset(cmd *cobra.Command, args []string) error {
 	fmt.Println()
 	fmt.Printf("  Active profile: %s\n", target)
 	fmt.Printf("  Will restore to: %s\n", paths.ClaudeDir)
-	fmt.Printf("  Will remove: %s\n", paths.CcpDir)
-	// omp links point into ~/.ccp, so leaving them behind would leave dangling
+	fmt.Printf("  Will remove: %s\n", paths.HordoDir)
+	// omp links point into ~/.hordo, so leaving them behind would leave dangling
 	// symlinks and a stale RULES.md in every omp session.
 	ompManaged, ompErr := profile.OmpManaged(paths)
 	if ompErr != nil {
 		fmt.Printf("  Warning: cannot inspect omp links: %v\n", ompErr)
 	} else if len(ompManaged) > 0 {
-		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(ompManaged), profile.OmpAgentDir())
+		fmt.Printf("  Will remove: %d hordo link(s) in %s\n", len(ompManaged), profile.OmpAgentDir())
 	}
-	// agy and codex links point into ~/.ccp too.
+	// agy and codex links point into ~/.hordo too.
 	agyLinks := profile.AgyManagedLinks(paths)
 	if len(agyLinks) > 0 {
-		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(agyLinks), profile.AgyConfigDir())
+		fmt.Printf("  Will remove: %d hordo link(s) in %s\n", len(agyLinks), profile.AgyConfigDir())
 	}
 	codexLinks := profile.CodexManagedLinks(paths)
 	if len(codexLinks) > 0 {
-		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(codexLinks), profile.CodexHomeDir())
+		fmt.Printf("  Will remove: %d hordo link(s) in %s\n", len(codexLinks), profile.CodexHomeDir())
 	}
 	customHarnessLinks := profile.PiManagedLinks(paths)
 	for _, root := range sortedKeys(customHarnessLinks) {
-		fmt.Printf("  Will remove: %d ccp link(s) in %s\n", len(customHarnessLinks[root]), root)
+		fmt.Printf("  Will remove: %d hordo link(s) in %s\n", len(customHarnessLinks[root]), root)
 	}
 	customHarnessCopies := profile.PiManagedCopies(paths)
 	for _, root := range sortedKeys(customHarnessCopies) {
-		fmt.Printf("  Will remove: %d ccp generated file(s) in %s (unless hand-edited)\n", len(customHarnessCopies[root]), root)
+		fmt.Printf("  Will remove: %d hordo generated file(s) in %s (unless hand-edited)\n", len(customHarnessCopies[root]), root)
 	}
 	// Output-style carriers in omp, pi, opencode and agy are listed now, while the
-	// ledger that proves ccp wrote them still exists; left behind, nothing would
+	// ledger that proves hordo wrote them still exists; left behind, nothing would
 	// keep them current.
 	styleCarriers, err := profile.OwnedStyleCarriers(paths, "")
 	if err != nil {
 		fmt.Printf("  Warning: cannot read the output-style ledger: %v\n", err)
 	}
 	for _, c := range styleCarriers {
-		fmt.Printf("  Will remove: %s (output style ccp generated)\n", c.Path)
+		fmt.Printf("  Will remove: %s (output style hordo generated)\n", c.Path)
 	}
 	for _, line := range accountResetLines(paths, runtime.GOOS) {
 		fmt.Println(line)
@@ -123,15 +123,15 @@ func runReset(cmd *cobra.Command, args []string) error {
 	fmt.Println("Executing reset...")
 
 	resetter := migration.NewResetter(paths)
-	// Clean up external harness links/copies after ~/.claude is restored and before ~/.ccp is deleted,
-	// so harness teardown still has access to ~/.ccp/state while keeping failure recovery safe.
+	// Clean up external harness links/copies after ~/.claude is restored and before ~/.hordo is deleted,
+	// so harness teardown still has access to ~/.hordo/state while keeping failure recovery safe.
 	resetter.BeforeRemoveCcp = func() {
 		if len(ompManaged) > 0 {
 			removed, err := profile.OmpTeardown(paths)
 			if err != nil {
 				fmt.Printf("Warning: could not remove omp links: %v\n", err)
 			} else {
-				fmt.Printf("Removed %d ccp link(s) from %s\n", len(removed), profile.OmpAgentDir())
+				fmt.Printf("Removed %d hordo link(s) from %s\n", len(removed), profile.OmpAgentDir())
 			}
 		}
 
@@ -144,7 +144,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 			agyRemoved++
 		}
 		if agyRemoved > 0 {
-			fmt.Printf("Removed %d ccp link(s) from %s\n", agyRemoved, profile.AgyConfigDir())
+			fmt.Printf("Removed %d hordo link(s) from %s\n", agyRemoved, profile.AgyConfigDir())
 		}
 		codexRemoved := 0
 		for _, link := range codexLinks {
@@ -155,7 +155,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 			codexRemoved++
 		}
 		if codexRemoved > 0 {
-			fmt.Printf("Removed %d ccp link(s) from %s\n", codexRemoved, profile.CodexHomeDir())
+			fmt.Printf("Removed %d hordo link(s) from %s\n", codexRemoved, profile.CodexHomeDir())
 		}
 
 		for _, root := range sortedKeys(customHarnessLinks) {
@@ -171,7 +171,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 				n++
 			}
 			if n > 0 {
-				fmt.Printf("Removed %d ccp link(s) from %s\n", n, root)
+				fmt.Printf("Removed %d hordo link(s) from %s\n", n, root)
 			}
 		}
 
@@ -181,7 +181,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 				fmt.Printf("Removed %s\n", path)
 			}
 			for _, path := range kept {
-				fmt.Printf("Kept %s: it changed since ccp wrote it\n", path)
+				fmt.Printf("Kept %s: it changed since hordo wrote it\n", path)
 			}
 		}
 
@@ -190,7 +190,7 @@ func runReset(cmd *cobra.Command, args []string) error {
 			fmt.Printf("Removed %s\n", path)
 		}
 		for _, path := range kept {
-			fmt.Printf("Kept %s: it changed since ccp wrote it\n", path)
+			fmt.Printf("Kept %s: it changed since hordo wrote it\n", path)
 		}
 	}
 	if err := resetter.Execute(); err != nil {
@@ -226,7 +226,7 @@ func accountResetLines(paths *config.Paths, goos string) []string {
 			if err != nil {
 				tokenLoc = filepath.Join("~", ".gemini", profile.AgyAppDataDirName(a.Name), "antigravity-oauth-token")
 			}
-			lines = append(lines, fmt.Sprintf("    %s (%s, agy): login %s is kept outside ~/.ccp", a.Name, bound, tokenLoc))
+			lines = append(lines, fmt.Sprintf("    %s (%s, agy): login %s is kept outside ~/.hordo", a.Name, bound, tokenLoc))
 			continue
 		}
 		if a.Harness == profile.HarnessCodex || (a.Err != nil && profile.IsCodexAccountDir(a.Dir)) {

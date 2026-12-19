@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
 )
 
 var (
@@ -69,8 +69,8 @@ If --from-file is specified, reads the JSON from that file.
 Otherwise, opens $EDITOR to write the template.
 
 Examples:
-  ccp template create opus-full --from-file=my-settings.json
-  ccp template create minimal                                  # Opens $EDITOR`,
+  hordo template create opus-full --from-file=my-settings.json
+  hordo template create minimal                                  # Opens $EDITOR`,
 	Args: cobra.ExactArgs(1),
 	RunE: runTemplateCreate,
 }
@@ -86,9 +86,9 @@ By default all top-level keys are included. Use --keys to cherry-pick
 specific keys.
 
 Examples:
-  ccp template extract my-template                               # All keys from active profile
-  ccp template extract my-template --from=default               # From specific profile
-  ccp template extract base --keys=model,env,permissions         # Only listed keys`,
+  hordo template extract my-template                               # All keys from active profile
+  hordo template extract my-template --from=default               # From specific profile
+  hordo template extract base --keys=model,env,permissions         # Only listed keys`,
 	Args: cobra.ExactArgs(1),
 	RunE: runTemplateExtract,
 }
@@ -113,7 +113,7 @@ func runTemplateList(_ *cobra.Command, _ []string) error {
 		return fmt.Errorf("failed to list templates: %w", err)
 	}
 	if len(templates) == 0 {
-		fmt.Println("No settings templates found\n\nCreate one with:\n  ccp template create <name>\n  ccp template extract <name> --from <profile>")
+		fmt.Println("No settings templates found\n\nCreate one with:\n  hordo template create <name>\n  hordo template extract <name> --from <profile>")
 		return nil
 	}
 	if templateListJSON {
@@ -206,7 +206,7 @@ func runTemplateCreate(_ *cobra.Command, args []string) error {
 	}
 	mgr := hub.NewTemplateManager(paths.HubDir)
 	if mgr.Exists(name) {
-		return fmt.Errorf("template already exists: %s (use 'ccp template edit %s' to modify)", name, name)
+		return fmt.Errorf("template already exists: %s (use 'hordo template edit %s' to modify)", name, name)
 	}
 	var settings map[string]any
 	if templateCreateFromFile != "" {
@@ -281,7 +281,7 @@ func editSettingsInEditor(initial map[string]any) (map[string]any, error) {
 	if editor == "" {
 		editor = "vi"
 	}
-	tmpFile, err := os.CreateTemp("", "ccp-template-*.json")
+	tmpFile, err := os.CreateTemp("", "hordo-template-*.json")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temp file: %w", err)
 	}

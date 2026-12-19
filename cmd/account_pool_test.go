@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 // installFakeUsage makes every account logged in, with the given 5-hour use
@@ -143,7 +143,7 @@ func TestRunPool_SameProfilePoolRanksLowestUsage(t *testing.T) {
 	if prof, pool := boundTo(t, paths, "c2"); prof != "b" || pool != "p" {
 		t.Errorf("cross-profile c2 changed: %q %q", prof, pool)
 	}
-	if !strings.Contains(stderr, "ccp: account c4 (pool p, 5h 10%)") {
+	if !strings.Contains(stderr, "hordo: account c4 (pool p, 5h 10%)") {
 		t.Errorf("pick line: %q", stderr)
 	}
 	if strings.Contains(strings.Join(read, ","), "c2") || strings.Contains(strings.Join(read, ","), "c3") {
@@ -364,7 +364,7 @@ func TestCheckAccounts_InvalidPoolHint(t *testing.T) {
 	paths, _ := poolEnv(t)
 	os.WriteFile(filepath.Join(paths.AccountDir("c1"), profile.AccountFile), []byte("profile = \"a\"\npool = \"bad pool\"\n"), 0o644)
 	got := strings.Join(checkAccounts(paths), "\n")
-	if !strings.Contains(got, "ccp account pool c1 --clear") || strings.Contains(got, "c1 --relink") {
+	if !strings.Contains(got, "hordo account pool c1 --clear") || strings.Contains(got, "c1 --relink") {
 		t.Errorf("doctor:\n%s", got)
 	}
 }

@@ -7,17 +7,18 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
 )
 
 var Version = "dev"
 
 var rootCmd = &cobra.Command{
-	Use:   "ccp",
-	Short: "Claude Code Profile manager",
-	Long: `ccp (Claude Code Profile) manages a central hub of reusable components
-and multiple profiles for Claude Code. Each profile is a complete Claude Code
-configuration directory, activated via CLAUDE_CONFIG_DIR or symlink.`,
+	Use:   "hordo",
+	Short: "Management and profile wrapper for unmodified AI coding harnesses",
+	Long: `Harness Ordo (hordo) manages a central hub of reusable bricks, profiles,
+Hook IR adapters, and multi-account routing across unmodified AI coding
+harnesses (claude, codex, agy, omp, opencode, pi).`,
 	Version:           Version,
 	Run:               runRoot,
 	PersistentPostRun: suggestGlobalShimMigration,
@@ -56,12 +57,12 @@ func suggestGlobalShimMigration(cmd *cobra.Command, _ []string) {
 		return
 	}
 	if missing := missingOrStaleGlobalShims(paths); len(missing) > 0 {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Hint: global harness shims are missing or outdated in %s (%s). Run 'ccp migrate' so all harnesses inherit your workspace profile automatically.\n", globalBinDir(paths), strings.Join(missing, ", "))
+		fmt.Fprintf(cmd.ErrOrStderr(), "Hint: global harness shims are missing or outdated in %s (%s). Run 'hordo migrate' so all harnesses inherit your workspace profile automatically.\n", globalBinDir(paths), strings.Join(missing, ", "))
 	}
 }
 
 func runRoot(cmd *cobra.Command, args []string) {
-	// Check if ccp is initialized
+	// Check if hordo is initialized
 	paths, err := config.ResolvePaths()
 	if err != nil {
 		cmd.Help()
@@ -69,14 +70,23 @@ func runRoot(cmd *cobra.Command, args []string) {
 	}
 
 	if !paths.IsInitialized() {
-		fmt.Println("ccp - Claude Code Profile Manager")
+		fmt.Println("hordo - Harness Ordo (Management and profile wrapper for unmodified AI coding harnesses)")
 		fmt.Println()
-		fmt.Println("Not initialized. Get started with:")
+		if hasLegacyCcpHub(paths) {
+			fmt.Printf("Legacy ccp installation detected at %s.\n", migration.LegacyCcpDir(paths))
+			fmt.Println("Upgrade to hordo with:")
+			fmt.Println()
+			fmt.Println("  hordo migrate --dry-run   Preview legacy ccp -> hordo migration")
+			fmt.Println("  hordo migrate             Migrate profiles, hub, accounts, and shims")
+			fmt.Println()
+		} else {
+			fmt.Println("Not initialized. Get started with:")
+			fmt.Println()
+		}
+		fmt.Println("  hordo init       Initialize hordo (migrates existing ~/.claude)")
+		fmt.Println("  hordo --help     Show all commands")
 		fmt.Println()
-		fmt.Println("  ccp init       Initialize ccp (migrates existing ~/.claude)")
-		fmt.Println("  ccp --help     Show all commands")
-		fmt.Println()
-		fmt.Println("Learn more: https://github.com/samhvw8/claude-code-profile")
+		fmt.Println("Learn more: https://github.com/samhvw8/harness-ordo")
 		return
 	}
 
@@ -95,9 +105,9 @@ func Execute() {
 
 // harnessAnnotation marks a hidden command that mirrors a profile into
 // another harness. The command surface keeps them out of the command list
-// (decisions/command-surface.md); 'ccp --help' names them in a footer built
+// (decisions/command-surface.md); 'hordo --help' names them in a footer built
 // from this mark, so a new harness command only needs the annotation.
-const harnessAnnotation = "ccp-harness"
+const harnessAnnotation = "hordo-harness"
 
 // harnessFooter lists the hidden harness commands of the root command, or ""
 // below the root and when there are none.
@@ -115,7 +125,7 @@ func harnessFooter(c *cobra.Command) string {
 	if b.Len() == 0 {
 		return ""
 	}
-	return "\nOther harnesses (hidden; after the first sync, 'ccp use -g', link and unlink keep them current):\n" + b.String()
+	return "\nOther harnesses (hidden; after the first sync, 'hordo use -g', link and unlink keep them current):\n" + b.String()
 }
 
 func init() {

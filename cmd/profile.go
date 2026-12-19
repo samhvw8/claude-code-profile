@@ -10,9 +10,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 var (
@@ -53,9 +53,9 @@ var profileCreateCmd = &cobra.Command{
 	Long: `Create a new profile.
 
 Examples:
-  ccp profile create quickfix --skills=debugging-core,git-basics
-  ccp profile create minimal --from=default
-  ccp profile create empty-profile --empty`,
+  hordo profile create quickfix --skills=debugging-core,git-basics
+  hordo profile create minimal --from=default
+  hordo profile create empty-profile --empty`,
 	Args: cobra.ExactArgs(1),
 	RunE: runProfileCreate,
 }
@@ -76,9 +76,9 @@ var profileEditCmd = &cobra.Command{
 If no profile name is given, edits the active profile.
 
 Examples:
-  ccp profile edit default --add-skills=git-basics   # Add a skill
-  ccp profile edit default --remove-hooks=session-start  # Remove a hook
-  ccp profile edit default --add-skills=a,b --remove-rules=c`,
+  hordo profile edit default --add-skills=git-basics   # Add a skill
+  hordo profile edit default --remove-hooks=session-start  # Remove a hook
+  hordo profile edit default --add-skills=a,b --remove-rules=c`,
 	Args:              cobra.MaximumNArgs(1),
 	ValidArgsFunction: completeProfileNames,
 	RunE:              runProfileEdit,
@@ -108,7 +108,7 @@ With <style>, writes the canonical style name into settings-fragment.json,
 applies it to settings.json, and updates opted-in global harnesses when the
 target profile is the active ~/.claude profile (agy GEMINI.md, omp
 APPEND_SYSTEM.md, opencode output-style.md, pi APPEND_SYSTEM.md; non-active
-profiles still pick up the new style in 'ccp run' session renders).
+profiles still pick up the new style in 'hordo run' session renders).
 Pass "none" or "default" to clear the output style.`,
 	Args:              cobra.MaximumNArgs(1),
 	ValidArgsFunction: completeProfileStyles,
@@ -216,7 +216,7 @@ func runProfileCreate(_ *cobra.Command, args []string) error {
 	if s := formatHubSummary(manifest); s != "" {
 		fmt.Printf("Linked: %s\n", s)
 	}
-	fmt.Printf("\nTo activate this profile:\n  ccp use %s\nOr set CLAUDE_CONFIG_DIR in your project's mise.toml\n", profileName)
+	fmt.Printf("\nTo activate this profile:\n  hordo use %s\nOr set CLAUDE_CONFIG_DIR in your project's mise.toml\n", profileName)
 	return nil
 }
 
@@ -394,7 +394,7 @@ func runProfileDelete(_ *cobra.Command, args []string) error {
 	current, _ := mgr.GetCurrent()
 	for _, active := range []*profile.Profile{globalActive, current} {
 		if active != nil && active.Name == profileName {
-			return fmt.Errorf("cannot delete active profile '%s'\n\nSwitch to another profile first: ccp use <other-profile>", profileName)
+			return fmt.Errorf("cannot delete active profile '%s'\n\nSwitch to another profile first: hordo use <other-profile>", profileName)
 		}
 	}
 	if err := refuseBoundAccounts(paths, profileName); err != nil {
@@ -405,7 +405,7 @@ func runProfileDelete(_ *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to list profiles: %w", err)
 	}
 	if len(profiles) == 1 && profiles[0].Name == profileName {
-		return fmt.Errorf("cannot delete the only profile\n\nCreate another profile first: ccp profile create <name>")
+		return fmt.Errorf("cannot delete the only profile\n\nCreate another profile first: hordo profile create <name>")
 	}
 	if !deleteForce {
 		fmt.Printf("Delete profile '%s'? This action is irreversible.\nLocation: %s\n\nType 'yes' to confirm: ", profileName, p.Path)
@@ -436,12 +436,12 @@ func refuseBoundAccounts(paths *config.Paths, profileName string) error {
 			if profile.IsAgyAccountDir(a.Name, a.Dir) || profile.IsCodexAccountDir(a.Dir) {
 				continue
 			}
-			hint := fmt.Sprintf("ccp account remove %s --all", a.Name)
+			hint := fmt.Sprintf("hordo account remove %s --all", a.Name)
 			unreadable = append(unreadable, fmt.Sprintf("  %s: %v (%s)", a.Name, a.Err, hint))
 		}
 	}
 	if len(unreadable) > 0 {
-		return fmt.Errorf("cannot delete profile '%s': the binding of these accounts cannot be read, so they may be linked to it\n%s\n\nFix each %s, or remove it with 'ccp account remove <name> --all'",
+		return fmt.Errorf("cannot delete profile '%s': the binding of these accounts cannot be read, so they may be linked to it\n%s\n\nFix each %s, or remove it with 'hordo account remove <name> --all'",
 			profileName, strings.Join(unreadable, "\n"), profile.AccountFile)
 	}
 	bound, err := profile.AccountsBoundTo(paths, profileName)
@@ -460,7 +460,7 @@ func refuseBoundAccounts(paths *config.Paths, profileName string) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "cannot delete profile '%s': %d account(s) are linked to it\n\nRemove each account first (close its sessions):\n", profileName, len(accounts))
 	for _, a := range accounts {
-		fmt.Fprintf(&b, "  ccp account remove %s --all\n", a.Name)
+		fmt.Fprintf(&b, "  hordo account remove %s --all\n", a.Name)
 	}
 	return errors.New(strings.TrimRight(b.String(), "\n"))
 }
@@ -476,7 +476,7 @@ func runProfileStyle(_ *cobra.Command, args []string) error {
 			return fmt.Errorf("profile not found: %s", styleProfile)
 		}
 	} else if p, err = mgr.GetActive(); err != nil || p == nil {
-		return fmt.Errorf("no active profile; pass --profile <name> or run 'ccp use <profile>'")
+		return fmt.Errorf("no active profile; pass --profile <name> or run 'hordo use <profile>'")
 	}
 	if len(args) == 0 {
 		styles, err := profile.ListOutputStyles(p)
@@ -490,7 +490,7 @@ func runProfileStyle(_ *cobra.Command, args []string) error {
 		}
 		fmt.Printf("Output styles for profile '%s':\n", p.Name)
 		if len(styles) == 0 {
-			fmt.Printf("  (none linked — link one with 'ccp link %s output-styles/<file>')\n", p.Name)
+			fmt.Printf("  (none linked — link one with 'hordo link %s output-styles/<file>')\n", p.Name)
 		} else {
 			for _, s := range styles {
 				mark := "  "

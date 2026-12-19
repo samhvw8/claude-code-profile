@@ -17,11 +17,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
-	"github.com/samhvw8/claude-code-profile/internal/source"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/source"
 )
 
 var (
@@ -34,7 +34,7 @@ var (
 var doctorCmd = &cobra.Command{
 	Use:   "doctor",
 	Short: "Diagnose and fix common issues",
-	Long: `Check for common ccp issues and optionally fix them.
+	Long: `Check for common hordo issues and optionally fix them.
 
 Use --fix to automatically repair issues that can be fixed.
 --verify-omp asks a live omp what its system prompt carries (starts omp in RPC mode; spends no model tokens).
@@ -65,12 +65,20 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("unexpected argument(s): %s", strings.Join(args, " "))
 	}
 
-	fmt.Println("=== CCP Doctor ===")
+	fmt.Println("=== Hordo Doctor ===")
 	fmt.Println()
 	fmt.Print("Checking initialization... ")
 	if !paths.IsInitialized() {
 		fmt.Println("FAIL")
-		fmt.Println("  → ccp is not initialized. Run 'ccp init' first.")
+		if hasLegacyCcpHub(paths) {
+			fmt.Printf("  → hordo is not initialized. Legacy ccp directory found at %s.\n", migration.LegacyCcpDir(paths))
+			fmt.Println("  → Run 'hordo migrate --dry-run' then 'hordo migrate' to upgrade, or 'hordo init' first.")
+		} else {
+			fmt.Println("  → hordo is not initialized. Run 'hordo init' first.")
+		}
+		if legacyVars := migration.LegacyEnvVarsSet(); len(legacyVars) > 0 {
+			fmt.Printf("  → Warning: legacy env var(s) set: %s; switch to HORDO_* equivalents\n", strings.Join(legacyVars, ", "))
+		}
 		return nil
 	}
 	fmt.Println("OK")
@@ -104,6 +112,7 @@ func runDoctor(cmd *cobra.Command, args []string) error {
 		issues += checkVerifyOmpWriter(os.Stdout, paths)
 	}
 	checkHarnessShims(paths, &issues, &fixed)
+	issues += checkLegacyCcpWriter(os.Stdout, paths)
 	if probeTarget != "" {
 		out, pi := runDoctorProbeCollect(paths, probeTarget, nil)
 		fmt.Print(out)
@@ -167,6 +176,7 @@ func runDoctorFast(paths *config.Paths, probeTarget string) error {
 	if doctorVerifyOmp {
 		launch(func() { slots[8].issues += checkVerifyOmpWriter(&slots[8].buf, paths) })
 	}
+	launch(func() { slots[9].issues += checkLegacyCcpWriter(&slots[9].buf, paths) })
 	launch(func() { slots[10].issues, _ = checkHarnessShimsWriter(&slots[10].buf, paths, false) })
 	if probeTarget != "" {
 		launch(func() {
@@ -191,7 +201,7 @@ func runDoctorFast(paths *config.Paths, probeTarget string) error {
 	} else {
 		fmt.Printf("Found %d issue(s)\n", issues)
 		if hintFix {
-			fmt.Println("Run 'ccp doctor --fix' to attempt automatic repair")
+			fmt.Println("Run 'hordo doctor --fix' to attempt automatic repair")
 		}
 	}
 	return nil
@@ -244,7 +254,7 @@ func checkHubStructureWriter(w io.Writer, paths *config.Paths, fix bool) (issues
 		return 0, 0, false
 	}
 	if !fix {
-		fmt.Fprintf(w, "WARN (%d missing directories)\n  → Run 'ccp doctor --fix' or 'ccp init --force' to fix\n", len(missing))
+		fmt.Fprintf(w, "WARN (%d missing directories)\n  → Run 'hordo doctor --fix' or 'hordo init --force' to fix\n", len(missing))
 		return len(missing), 0, true
 	}
 	for _, itemType := range missing {
@@ -309,7 +319,7 @@ func checkBrokenSymlinksWriter(w io.Writer, paths *config.Paths, entries []os.Di
 			fmt.Fprintf(w, "  → ... and %d more\n", len(brokenLinks)-5)
 		}
 		if !fix {
-			fmt.Fprintln(w, "  → Run 'ccp doctor --fix' to repair")
+			fmt.Fprintln(w, "  → Run 'hordo doctor --fix' to repair")
 			hintFix = true
 		}
 		issues += len(brokenLinks)
@@ -360,7 +370,7 @@ func checkOmpLinksFixWriter(w io.Writer, paths *config.Paths) (issues, fixed int
 
 func writeOmpSyncSummary(w io.Writer, linked int, active *profile.Profile, hasCtx bool, diff profile.OmpDiff, ctx profile.OmpContextReport) {
 	if !diff.Empty() {
-		fmt.Fprintf(w, "OK (%d linked)\n  → out of sync with profile '%s' (%d missing, %d stale)\n  → Run 'ccp omp sync' to reconcile\n",
+		fmt.Fprintf(w, "OK (%d linked)\n  → out of sync with profile '%s' (%d missing, %d stale)\n  → Run 'hordo omp sync' to reconcile\n",
 			linked, active.Name, len(diff.Missing), len(diff.Stale))
 		return
 	}
@@ -372,10 +382,10 @@ func writeOmpSyncSummary(w io.Writer, linked int, active *profile.Profile, hasCt
 		fmt.Fprintf(w, "  → context %s\n", state)
 	}
 	if ctx.OutOfDate() {
-		fmt.Fprintln(w, "  → Run 'ccp omp sync' to refresh omp's context files")
+		fmt.Fprintln(w, "  → Run 'hordo omp sync' to refresh omp's context files")
 	}
 	for _, state := range ctx.Occupied {
-		fmt.Fprintf(w, "  → %s is occupied by a file ccp did not create\n", state)
+		fmt.Fprintf(w, "  → %s is occupied by a file hordo did not create\n", state)
 	}
 }
 
@@ -391,7 +401,7 @@ func checkOmpLinksFastWriter(w io.Writer, paths *config.Paths, active *profile.P
 		return 0
 	}
 	if len(sum.BrokenRefs) > 0 {
-		fmt.Fprintf(w, "WARN (%d broken)\n  → hub items gone: %s\n  → Run 'ccp doctor --fix' to remove them, or 'ccp omp sync' to relink\n",
+		fmt.Fprintf(w, "WARN (%d broken)\n  → hub items gone: %s\n  → Run 'hordo doctor --fix' to remove them, or 'hordo omp sync' to relink\n",
 			len(sum.BrokenRefs), summarizeRefs(sum.BrokenRefs))
 		return 1
 	}
@@ -416,7 +426,7 @@ func checkKeychainOrphansWriter(w io.Writer, paths *config.Paths) int {
 	default:
 		fmt.Fprintf(w, "WARN (%d orphan)\n", len(orphans))
 		for _, svc := range orphans {
-			fmt.Fprintf(w, "  → orphan Claude login %s; created by a CLAUDE_CONFIG_DIR ccp does not know; remove it with: security delete-generic-password -s '%s'\n", svc, svc)
+			fmt.Fprintf(w, "  → orphan Claude login %s; created by a CLAUDE_CONFIG_DIR hordo does not know; remove it with: security delete-generic-password -s '%s'\n", svc, svc)
 		}
 		return len(orphans)
 	}
@@ -436,7 +446,7 @@ func checkVerifyOmpWriter(w io.Writer, paths *config.Paths) int {
 	}
 	issues := 0
 	if !report.Verified() {
-		fmt.Fprintf(w, "WARN (%d of %d carriers missing)\n  → omp's system prompt does not carry: %s\n  → those are the files ccp generates for omp: run 'ccp omp sync', then check for a competing RULES.md\n",
+		fmt.Fprintf(w, "WARN (%d of %d carriers missing)\n  → omp's system prompt does not carry: %s\n  → those are the files hordo generates for omp: run 'hordo omp sync', then check for a competing RULES.md\n",
 			len(report.Missing), report.Carriers, summarizeRefs(report.Missing))
 		issues++
 	} else {
@@ -470,7 +480,7 @@ func runDoctorProbeCollect(paths *config.Paths, target string, activeProfile *pr
 			}
 		}
 	}
-	probeRoot, err := os.MkdirTemp("", "ccp-doctor-probe-*")
+	probeRoot, err := os.MkdirTemp("", "hordo-doctor-probe-*")
 	if err != nil {
 		return fmt.Sprintf("Probing harnesses... FAIL (%v)\n", err), 1
 	}
@@ -591,7 +601,7 @@ func checkHarnessShimsWriter(w io.Writer, paths *config.Paths, fix bool) (issues
 func probeHarnessBinary(h, exe, scratch string) (string, error) {
 	runHelp := func(extraEnv []string, args ...string) (string, error) {
 		cmd := exec.Command(exe, args...)
-		cmd.Env = profile.WithEnv(os.Environ(), append([]string{"CCP_BYPASS=1"}, extraEnv...)...)
+		cmd.Env = profile.WithEnv(os.Environ(), append([]string{"HORDO_BYPASS=1", "CCP_BYPASS=1"}, extraEnv...)...)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			return string(out), fmt.Errorf("%s %s failed: %w", h, strings.Join(args, " "), err)
@@ -747,7 +757,7 @@ func validateRenderedAgyPlugins(exe, renderRoot string) (string, error) {
 	for _, m := range manifests {
 		pluginDir := filepath.Dir(m)
 		cmd := exec.Command(exe, "plugin", "validate", pluginDir, "--json")
-		cmd.Env = profile.WithEnv(os.Environ(), "CCP_BYPASS=1")
+		cmd.Env = profile.WithEnv(os.Environ(), "HORDO_BYPASS=1", "CCP_BYPASS=1")
 		out, runErr := cmd.CombinedOutput()
 		var report struct {
 			Findings []struct {
@@ -989,31 +999,56 @@ func checkSourceItemsWriter(w io.Writer, paths *config.Paths, fix bool) (issues,
 		fmt.Fprintf(w, "WARN (%d)\n", issues)
 	}
 	if len(leftovers) > 0 {
-		fmt.Fprintf(w, "  → left by an interrupted migration or clone: %s\n    run 'ccp doctor --fix' to remove the redundant ones and restore the rest\n", strings.Join(leftovers, ", "))
+		fmt.Fprintf(w, "  → left by an interrupted migration or clone: %s\n    run 'hordo doctor --fix' to remove the redundant ones and restore the rest\n", strings.Join(leftovers, ", "))
 	}
 	if len(same) > 0 {
-		fmt.Fprintf(w, "  → %d unchanged copies of source items: run 'ccp doctor --fix' to make them shadow links\n", len(same))
+		fmt.Fprintf(w, "  → %d unchanged copies of source items: run 'hordo doctor --fix' to make them shadow links\n", len(same))
 	}
 	if len(differs) > 0 {
-		fmt.Fprintf(w, "  → copies that differ from their source (a local edit or an older version; left alone): %s\n    keep one as a local item: 'ccp install <source> <item> --clone'\n    take the source version: 'ccp hub remove <item>', then 'ccp install' recreates it as a shadow\n", strings.Join(differs, ", "))
+		fmt.Fprintf(w, "  → copies that differ from their source (a local edit or an older version; left alone): %s\n    keep one as a local item: 'hordo install <source> <item> --clone'\n    take the source version: 'hordo hub remove <item>', then 'hordo install' recreates it as a shadow\n", strings.Join(differs, ", "))
 	}
 	if len(foreign) > 0 {
-		fmt.Fprintf(w, "  → links to somewhere outside sources/ (yours; left alone): %s\n    keep one as a local item: 'ccp install <source> <item> --clone'\n", strings.Join(foreign, ", "))
+		fmt.Fprintf(w, "  → links to somewhere outside sources/ (yours; left alone): %s\n    keep one as a local item: 'hordo install <source> <item> --clone'\n", strings.Join(foreign, ", "))
 	}
 	if len(unresolved) > 0 {
-		fmt.Fprintf(w, "  → copies whose source path cannot be found (removed upstream?): %s\n    keep one as a local item: 'ccp install <source> <item> --clone'\n", strings.Join(unresolved, ", "))
+		fmt.Fprintf(w, "  → copies whose source path cannot be found (removed upstream?): %s\n    keep one as a local item: 'hordo install <source> <item> --clone'\n", strings.Join(unresolved, ", "))
 	}
 	if len(missing) > 0 {
-		fmt.Fprintf(w, "  → missing from the hub: %s\n    run 'ccp install' to recreate them\n", strings.Join(missing, ", "))
+		fmt.Fprintf(w, "  → missing from the hub: %s\n    run 'hordo install' to recreate them\n", strings.Join(missing, ", "))
 	}
 	return issues, fixed
+}
+
+func checkLegacyCcpWriter(w io.Writer, paths *config.Paths) int {
+	legacyVars := migration.LegacyEnvVarsSet()
+	legacyDir := migration.LegacyCcpDir(paths)
+	legacyExists := false
+	if legacyDir != "" && filepath.Clean(legacyDir) != filepath.Clean(paths.HordoDir) && !profile.SameDir(legacyDir, paths.HordoDir) {
+		if _, err := os.Lstat(legacyDir); err == nil {
+			legacyExists = true
+		}
+	}
+	if len(legacyVars) == 0 && !legacyExists {
+		return 0
+	}
+	issues := 0
+	fmt.Fprintln(w, "Checking legacy ccp state... WARN")
+	if legacyExists {
+		fmt.Fprintf(w, "  → legacy %s exists alongside %s; run 'hordo migrate --dry-run' or remove %s once verified\n", legacyDir, paths.HordoDir, legacyDir)
+		issues++
+	}
+	if len(legacyVars) > 0 {
+		fmt.Fprintf(w, "  → legacy env var(s) set: %s; switch to HORDO_* equivalents\n", strings.Join(legacyVars, ", "))
+		issues++
+	}
+	return issues
 }
 
 func checkGlobalSymlink(paths *config.Paths) (target string, problems []string) {
 	global := *paths
 	global.ClaudeDir = paths.GlobalClaudeDir
 	if !global.ClaudeDirIsSymlink() {
-		return "", []string{"~/.claude is not a symlink", "Run 'ccp init --force' to reinitialize"}
+		return "", []string{"~/.claude is not a symlink", "Run 'hordo init --force' to reinitialize"}
 	}
 	target, err := os.Readlink(global.ClaudeDir)
 	if err != nil {
@@ -1064,7 +1099,7 @@ func agyStaleLoginNote(a profile.Account) string {
 	if err != nil || used.ModTime().Sub(token.ModTime()) <= agyLoginGap {
 		return ""
 	}
-	return fmt.Sprintf("agy account %s: its login file was last refreshed %s, long before its last start (%s), so that start may have run on another login (agy 1.5.16+ used the Keychain login when only SSH_CLIENT was set); start it once with 'ccp run --account %s' and check the account agy shows",
+	return fmt.Sprintf("agy account %s: its login file was last refreshed %s, long before its last start (%s), so that start may have run on another login (agy 1.5.16+ used the Keychain login when only SSH_CLIENT was set); start it once with 'hordo run --account %s' and check the account agy shows",
 		a.Name, token.ModTime().Format("2006-01-02 15:04"), used.ModTime().Format("2006-01-02 15:04"), a.Name)
 }
 
@@ -1094,7 +1129,7 @@ func mcpNotesFrom(paths *config.Paths, accounts []profile.Account, fix bool) []s
 		file, ok := profile.ProfileMCPPath(paths, p)
 		if !ok {
 			if !fix {
-				notes = append(notes, fmt.Sprintf("profile %s has no %s: an MCP server added with 'claude mcp add' stays on the account it ran on; 'ccp doctor --fix' creates the file from the profile's servers", p, profile.MCPFile))
+				notes = append(notes, fmt.Sprintf("profile %s has no %s: an MCP server added with 'claude mcp add' stays on the account it ran on; 'hordo doctor --fix' creates the file from the profile's servers", p, profile.MCPFile))
 				continue
 			}
 			names, err := profile.CreateProfileMCP(paths, p)
@@ -1102,7 +1137,7 @@ func mcpNotesFrom(paths *config.Paths, accounts []profile.Account, fix bool) []s
 				notes = append(notes, fmt.Sprintf("could not create %s: %v", file, err))
 				continue
 			}
-			notes = append(notes, fmt.Sprintf("created %s (0600) with %d MCP servers of profile %s: %s; every 'ccp run' on %s now passes it", file, len(names), p, strings.Join(names, ", "), p))
+			notes = append(notes, fmt.Sprintf("created %s (0600) with %d MCP servers of profile %s: %s; every 'hordo run' on %s now passes it", file, len(names), p, strings.Join(names, ", "), p))
 		}
 		for _, a := range byProfile[p] {
 			if only, err := profile.AccountOnlyMCP(paths, p, a.Dir); err != nil {
@@ -1131,7 +1166,7 @@ func checkAccountsFrom(paths *config.Paths, accounts []profile.Account, err erro
 		case a.Err != nil:
 			fixCmd := fmt.Sprintf("fix %s", filepath.Join(a.Dir, profile.AccountFile))
 			if profile.OnlyPoolInvalid(a.Dir) {
-				fixCmd = fmt.Sprintf("run 'ccp account pool %s --clear'", a.Name)
+				fixCmd = fmt.Sprintf("run 'hordo account pool %s --clear'", a.Name)
 			} else if profile.IsAgyAccountDir(a.Name, a.Dir) {
 				fixCmd = fmt.Sprintf("fix %s (ensure harness = %q)", filepath.Join(a.Dir, profile.AccountFile), profile.HarnessAgy)
 			} else if profile.IsCodexAccountDir(a.Dir) {
@@ -1142,7 +1177,7 @@ func checkAccountsFrom(paths *config.Paths, accounts []profile.Account, err erro
 		case profile.IsProfilelessHarness(a.Harness):
 			continue
 		case !mgr.Exists(a.Profile):
-			problems = append(problems, fmt.Sprintf("account %s is linked to missing profile '%s'; remove it with 'ccp account remove %s --all'", a.Name, a.Profile, a.Name))
+			problems = append(problems, fmt.Sprintf("account %s is linked to missing profile '%s'; remove it with 'hordo account remove %s --all'", a.Name, a.Profile, a.Name))
 			continue
 		}
 		entries, err := os.ReadDir(a.Dir)
@@ -1159,16 +1194,16 @@ func checkAccountsFrom(paths *config.Paths, accounts []profile.Account, err erro
 			}
 		}
 		if len(broken) > 0 {
-			problems = append(problems, fmt.Sprintf("account %s has %d broken link(s) (%s); run 'ccp profile sync %s'", a.Name, len(broken), strings.Join(broken, ", "), a.Profile))
+			problems = append(problems, fmt.Sprintf("account %s has %d broken link(s) (%s); run 'hordo profile sync %s'", a.Name, len(broken), strings.Join(broken, ", "), a.Profile))
 		}
 	}
 	if paths != nil {
 		harnesses := []string{profile.HarnessClaude, profile.HarnessAgy, profile.HarnessCodex}
-		if cfg, cfgErr := config.LoadCcpConfig(paths.CcpDir); cfgErr == nil && cfg != nil {
+		if cfg, cfgErr := config.LoadHordoConfig(paths.HordoDir); cfgErr == nil && cfg != nil {
 			for _, h := range harnesses {
 				if rule := cfg.GlobalAccountRule(h); rule != "" {
 					if rErr := validateAccountRuleForHarness(paths, "", rule, h); rErr != nil {
-						problems = append(problems, fmt.Sprintf("global %s account rule %q: %v; run 'ccp account use --global --harness %s --clear'", h, rule, rErr, h))
+						problems = append(problems, fmt.Sprintf("global %s account rule %q: %v; run 'hordo account use --global --harness %s --clear'", h, rule, rErr, h))
 					}
 				}
 			}
@@ -1181,7 +1216,7 @@ func checkAccountsFrom(paths *config.Paths, accounts []profile.Account, err erro
 				for _, h := range harnesses {
 					if rule := p.Manifest.AccountForHarness(h); rule != "" {
 						if rErr := validateAccountRuleForHarness(paths, p.Name, rule, h); rErr != nil {
-							problems = append(problems, fmt.Sprintf("profile %s (%s) account rule %q: %v; run 'ccp account use --profile %s --harness %s --clear'", p.Name, h, rule, rErr, p.Name, h))
+							problems = append(problems, fmt.Sprintf("profile %s (%s) account rule %q: %v; run 'hordo account use --profile %s --harness %s --clear'", p.Name, h, rule, rErr, p.Name, h))
 						}
 					}
 				}

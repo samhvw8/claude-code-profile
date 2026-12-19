@@ -8,9 +8,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 var statusJSON bool
@@ -18,8 +18,8 @@ var statusJSON bool
 var statusCmd = &cobra.Command{
 	Use:     "status",
 	Aliases: []string{"st"},
-	Short:   "Show ccp status and health",
-	Long: `Display comprehensive status of ccp configuration.
+	Short:   "Show hordo status and health",
+	Long: `Display comprehensive status of hordo configuration.
 
 Shows:
 - Active profile
@@ -48,7 +48,11 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		}
 		fmt.Println("Status: NOT INITIALIZED")
 		fmt.Println()
-		fmt.Println("Run 'ccp init' to initialize ccp")
+		if hasLegacyCcpHub(paths) {
+			fmt.Println("Legacy ~/.ccp detected. Run 'hordo migrate --dry-run' then 'hordo migrate' to upgrade.")
+		} else {
+			fmt.Println("Run 'hordo init' to initialize hordo")
+		}
 		return nil
 	}
 
@@ -87,7 +91,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		output := map[string]any{
 			"initialized":    true,
 			"active_profile": activeProfile,
-			"ccp_dir":        paths.CcpDir,
+			"hordo_dir":      paths.HordoDir,
 			"healthy":        len(issues) == 0,
 		}
 
@@ -128,11 +132,11 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	}
 
 	// Text output
-	fmt.Println("=== CCP Status ===")
+	fmt.Println("=== Hordo Status ===")
 	fmt.Println()
 
-	fmt.Printf("Active Profile: %s\n", activeProfile)
-	fmt.Printf("CCP Directory:  %s\n", paths.CcpDir)
+	fmt.Printf("Active Profile:  %s\n", activeProfile)
+	fmt.Printf("Hordo Directory: %s\n", paths.HordoDir)
 	fmt.Println()
 
 	// Hub summary

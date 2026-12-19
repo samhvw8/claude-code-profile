@@ -13,9 +13,52 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
+
+var hordoHarnessEnvVars = map[string]string{
+	profile.HarnessAgy:   "HORDO_AGY_PROFILE",
+	profile.HarnessCodex: "HORDO_CODEX_PROFILE",
+	"opencode":           "HORDO_OPENCODE_PROFILE",
+	"omp":                "HORDO_OMP_PROFILE",
+	"pi":                 "HORDO_PI_PROFILE",
+}
+
+func harnessProfileEnvVar(h string) string {
+	return hordoHarnessEnvVars[strings.ToLower(strings.TrimSpace(h))]
+}
+
+func legacyHarnessProfileEnvVar(h string) string {
+	return profile.HarnessProfileEnvVar(h)
+}
+
+func resolveHarnessEnvOverride(h string) (varName, val string) {
+	if primary := harnessProfileEnvVar(h); primary != "" {
+		if v := strings.TrimSpace(os.Getenv(primary)); v != "" {
+			return primary, v
+		}
+	}
+	if legacy := legacyHarnessProfileEnvVar(h); legacy != "" {
+		if v := strings.TrimSpace(os.Getenv(legacy)); v != "" {
+			return legacy, v
+		}
+	}
+	return "", ""
+}
+
+func isBypassActive() bool {
+	return strings.TrimSpace(config.Env("HORDO_BYPASS", "CCP_BYPASS")) != ""
+}
+
+func hasLegacyCcpHub(paths *config.Paths) bool {
+	legacy := migration.LegacyCcpDir(paths)
+	if legacy == "" || filepath.Clean(legacy) == filepath.Clean(paths.HordoDir) {
+		return false
+	}
+	return migration.LegacyCcpExists(legacy)
+}
 
 func requireInitPaths() (*config.Paths, error) {
 	paths, err := config.ResolvePaths()
@@ -23,7 +66,10 @@ func requireInitPaths() (*config.Paths, error) {
 		return nil, err
 	}
 	if !paths.IsInitialized() {
-		return nil, fmt.Errorf("ccp is not initialized; run 'ccp init' first")
+		if hasLegacyCcpHub(paths) {
+			return nil, fmt.Errorf("hordo is not initialized, but legacy %s was found; run 'hordo migrate --dry-run' then 'hordo migrate' to upgrade, or 'hordo init' first", migration.LegacyCcpDir(paths))
+		}
+		return nil, fmt.Errorf("hordo is not initialized; run 'hordo init' first")
 	}
 	return paths, nil
 }

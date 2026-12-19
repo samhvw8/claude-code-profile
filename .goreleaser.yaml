@@ -1,4 +1,4 @@
-project_name: ccp
+project_name: hordo
 
 before:
   hooks:
@@ -16,9 +16,9 @@ builds:
       - amd64
       - arm64
     ldflags:
-      - -s -w -X github.com/samhvw8/claude-code-profile/cmd.Version={{.Version}}
-    main: ./cmd/ccp
-    binary: ccp
+      - -s -w -X github.com/samhvw8/harness-ordo/cmd.Version={{.Version}}
+    main: ./cmd/hordo
+    binary: hordo
 
 archives:
   - format: tar.gz
@@ -51,7 +51,7 @@ changelog:
 release:
   github:
     owner: samhvw8
-    name: claude-code-profile
+    name: harness-ordo
   draft: false
   prerelease: auto
   name_template: "{{.ProjectName}} v{{.Version}}"

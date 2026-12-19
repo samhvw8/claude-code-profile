@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 // Words after "--" that start with "-" are arguments for the default command
@@ -92,9 +92,9 @@ func TestPrepareRunCmd_FlagsOnly(t *testing.T) {
 		paths := must(config.ResolvePaths())
 		wantPrefix := "--gemini_dir=" + paths.RenderDir(profile.HarnessAgy, "work") + "--"
 		if len(argv) < 5 || !strings.HasPrefix(argv[1], wantPrefix) ||
-			!strings.HasPrefix(argv[2], "--app_data_dir=") || !strings.HasSuffix(argv[2], "/antigravity-cli-ccp-agy1") ||
+			!strings.HasPrefix(argv[2], "--app_data_dir=") || !strings.HasSuffix(argv[2], "/antigravity-cli-hordo-agy1") ||
 			argv[3] != "--model" || argv[4] != "gemini-4-neon-medium" {
-			t.Errorf("args = %v, want [%s... --app_data_dir=.../antigravity-cli-ccp-agy1 --model gemini-4-neon-medium]", argv[1:], wantPrefix)
+			t.Errorf("args = %v, want [%s... --app_data_dir=.../antigravity-cli-hordo-agy1 --model gemini-4-neon-medium]", argv[1:], wantPrefix)
 		}
 	}
 
@@ -112,8 +112,8 @@ func TestPrepareRunCmd_FlagsOnly(t *testing.T) {
 		if filepath.Base(path) != profile.HarnessAgy {
 			t.Errorf("path = %q, want agy", path)
 		}
-		if len(argv) < 4 || argv[1] != "--app_data_dir=antigravity-cli-ccp-agy1" || argv[2] != "--model" || argv[3] != "gemini-4-neon-medium" {
-			t.Errorf("args = %v, want [--app_data_dir=antigravity-cli-ccp-agy1 --model gemini-4-neon-medium]", argv[1:])
+		if len(argv) < 4 || argv[1] != "--app_data_dir=antigravity-cli-hordo-agy1" || argv[2] != "--model" || argv[3] != "gemini-4-neon-medium" {
+			t.Errorf("args = %v, want [--app_data_dir=antigravity-cli-hordo-agy1 --model gemini-4-neon-medium]", argv[1:])
 		}
 	})
 	t.Run("auto, every account agy", func(t *testing.T) {

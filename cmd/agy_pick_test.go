@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 func prepRun(t *testing.T, paths *config.Paths, args ...string) (*exec.Cmd, string, error) {
@@ -36,10 +36,10 @@ func TestRunPool_AgyQuotaAndCodexLRU(t *testing.T) {
 	bin := t.TempDir()
 	agyScript := `#!/bin/sh
 case "$*" in
-  *"antigravity-cli-ccp-g1 usage --json"*)
+  *"antigravity-cli-hordo-g1 usage --json"*)
     echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.10},{"window":"weekly","remaining_fraction":0.50}]}]}}}'
     ;;
-  *"antigravity-cli-ccp-g2 usage --json"*)
+  *"antigravity-cli-hordo-g2 usage --json"*)
     echo '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.85},{"window":"weekly","remaining_fraction":0.90}]}]}}}'
     ;;
 esac
@@ -67,7 +67,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stderr, "ccp: account g2 (pool p,") {
+	if !strings.Contains(stderr, "hordo: account g2 (pool p,") {
 		t.Errorf("pick: %q", stderr)
 	}
 	joined := strings.Join(c.Args, " ")
@@ -108,7 +108,7 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stderr2, "every account of pool cpool is codex; starting codex") || !strings.Contains(stderr2, "ccp: account cx2 (pool cpool,") {
+	if !strings.Contains(stderr2, "every account of pool cpool is codex; starting codex") || !strings.Contains(stderr2, "hordo: account cx2 (pool cpool,") {
 		t.Errorf("codex pool pick stderr = %q", stderr2)
 	}
 	if filepath.Base(c2.Path) != "codex" {

@@ -10,11 +10,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/hub"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
-	"github.com/samhvw8/claude-code-profile/internal/source"
-	"github.com/samhvw8/claude-code-profile/internal/symlink"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/hub"
+	"github.com/samhvw8/harness-ordo/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/source"
+	"github.com/samhvw8/harness-ordo/internal/symlink"
 )
 
 var (
@@ -53,12 +53,12 @@ With two arguments: Add file/directory directly, or promote with --from-profile
 Types: skills, agents, hooks, rules, commands, output-styles, settings-templates
 
 Examples:
-  ccp hub add                                      # Interactive: promote from active profile
-  ccp hub add dev                                  # Interactive: promote from 'dev' profile
-  ccp hub add skills ./my-skill                    # Add directory to hub
-  ccp hub add hooks ./pre-commit.sh                # Add file to hub
-  ccp hub add skills my-skill --from-profile=dev   # Promote specific item from 'dev'
-  ccp hub add skills ./my-skill --replace          # Overwrite existing`,
+  hordo hub add                                      # Interactive: promote from active profile
+  hordo hub add dev                                  # Interactive: promote from 'dev' profile
+  hordo hub add skills ./my-skill                    # Add directory to hub
+  hordo hub add hooks ./pre-commit.sh                # Add file to hub
+  hordo hub add skills my-skill --from-profile=dev   # Promote specific item from 'dev'
+  hordo hub add skills ./my-skill --replace          # Overwrite existing`,
 	Args:              cobra.MaximumNArgs(2),
 	ValidArgsFunction: completeHubAddArgs,
 	RunE:              runHubAdd,
@@ -70,8 +70,8 @@ var hubShowCmd = &cobra.Command{
 	Long: `Display the contents of a hub item and which profiles use it.
 
 Examples:
-  ccp hub show skills/my-skill
-  ccp hub show agents/my-agent`,
+  hordo hub show skills/my-skill
+  hordo hub show agents/my-agent`,
 	Args: cobra.ExactArgs(1),
 	RunE: runHubShow,
 }
@@ -181,7 +181,7 @@ func runHubAdd(_ *cobra.Command, args []string) error {
 		return err
 	}
 	if len(args) != 2 {
-		return fmt.Errorf("usage: ccp hub add <type> <name-or-path> [--from-profile=<profile>]")
+		return fmt.Errorf("usage: hordo hub add <type> <name-or-path> [--from-profile=<profile>]")
 	}
 	itemType := config.HubItemType(args[0])
 	if !isValidHubType(itemType) {

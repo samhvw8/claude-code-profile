@@ -14,11 +14,11 @@ import (
 	"github.com/charmbracelet/x/term"
 	"github.com/spf13/cobra"
 
-	"github.com/samhvw8/claude-code-profile/internal/accountusage"
-	"github.com/samhvw8/claude-code-profile/internal/config"
-	"github.com/samhvw8/claude-code-profile/internal/migration"
-	"github.com/samhvw8/claude-code-profile/internal/plan"
-	"github.com/samhvw8/claude-code-profile/internal/profile"
+	"github.com/samhvw8/harness-ordo/internal/accountusage"
+	"github.com/samhvw8/harness-ordo/internal/config"
+	"github.com/samhvw8/harness-ordo/internal/migration"
+	"github.com/samhvw8/harness-ordo/internal/plan"
+	"github.com/samhvw8/harness-ordo/internal/profile"
 )
 
 const profileRuleFlag = "--profile-rule"
@@ -46,7 +46,7 @@ var accountCmd = &cobra.Command{
 	Use:     "account",
 	Aliases: []string{"accounts", "acc"},
 	Short:   "Manage accounts (logins a profile runs under)",
-	Long:    `Manage per-account credential folders (~/.ccp/accounts/<name>/) for Claude, agy, and codex. With no subcommand, lists accounts.`,
+	Long:    `Manage per-account credential folders (~/.hordo/accounts/<name>/) for Claude, agy, and codex. With no subcommand, lists accounts.`,
 	Args:    cobra.NoArgs,
 	RunE:    runAccountList,
 }
@@ -62,7 +62,7 @@ var accountListCmd = &cobra.Command{
 var accountAddCmd = &cobra.Command{
 	Use:   "add <name> [<profile>]",
 	Short: "Create an account (unbound for agy/codex; bound to a profile for claude)",
-	Long: `Create ~/.ccp/accounts/<name>/ for --harness claude, agy, or codex (optional --pool).
+	Long: `Create ~/.hordo/accounts/<name>/ for --harness claude, agy, or codex (optional --pool).
 For agy and codex, accounts are unbound and run on any profile (omit <profile>).
 For claude, <profile> defaults to the current profile.`,
 	Args: cobra.RangeArgs(1, 2),
@@ -72,7 +72,7 @@ For claude, <profile> defaults to the current profile.`,
 var accountPoolCmd = &cobra.Command{
 	Use:   "pool <name> (<pool>|--clear)",
 	Short: "Put an account in a pool, or take it out",
-	Long:  `Set or clear the pool of an account for 'ccp run --account auto:<pool>'.`,
+	Long:  `Set or clear the pool of an account for 'hordo run --account auto:<pool>'.`,
 	Args:  cobra.RangeArgs(1, 2),
 	RunE:  runAccountPool,
 }
@@ -89,7 +89,7 @@ var accountRemoveCmd = &cobra.Command{
 var accountUseCmd = &cobra.Command{
 	Use:   "use [<name>|auto|auto:<pool>]",
 	Short: "Set the default account rule for a profile or globally (-g)",
-	Long:  `Bind an account rule (<name>, auto, auto:<pool>) to a profile in profile.toml or globally (-g) in ccp.toml, and update ~/.ccp/bin/<harness>.`,
+	Long:  `Bind an account rule (<name>, auto, auto:<pool>) to a profile in profile.toml or globally (-g) in hordo.toml, and update ~/.hordo/bin/<harness>.`,
 	Args:  cobra.MaximumNArgs(1),
 	RunE:  runAccountUse,
 }
@@ -103,7 +103,7 @@ func init() {
 	accountRemoveCmd.Flags().BoolVar(&accountRemoveAll, "all", false, "Also delete the account folder and, for agy, its data directory")
 	accountUseCmd.Flags().StringVar(&accountUseProfile, "profile", "", "Profile to bind (default: the current one)")
 	accountUseCmd.Flags().StringVar(&accountUseHarness, "harness", profile.HarnessClaude, "Account harness: claude, agy, or codex")
-	accountUseCmd.Flags().BoolVarP(&accountUseGlobal, "global", "g", false, "Set the global default account rule for all profiles (in ccp.toml)")
+	accountUseCmd.Flags().BoolVarP(&accountUseGlobal, "global", "g", false, "Set the global default account rule for all profiles (in hordo.toml)")
 	accountUseCmd.Flags().BoolVar(&accountUseClear, "clear", false, "Remove the profile's (or global) account rule")
 	accountCmd.AddCommand(accountListCmd, accountAddCmd, accountPoolCmd, accountRemoveCmd, accountUseCmd)
 	rootCmd.AddCommand(accountCmd)
@@ -137,7 +137,7 @@ func runAccountPool(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if _, err := os.Stat(paths.AccountDir(name)); errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("account %q does not exist; add it with 'ccp account add %s'", name, name)
+		return fmt.Errorf("account %q does not exist; add it with 'hordo account add %s'", name, name)
 	}
 	if err := setPoolLocked(paths, name, pool); err != nil {
 		return err
@@ -145,7 +145,7 @@ func runAccountPool(cmd *cobra.Command, args []string) error {
 	if pool == "" {
 		fmt.Printf("Account %s is in no pool\n", name)
 	} else {
-		fmt.Printf("Account %s is in pool %s; pick from it with: ccp run --account auto:%s\n", name, pool, pool)
+		fmt.Printf("Account %s is in pool %s; pick from it with: hordo run --account auto:%s\n", name, pool, pool)
 	}
 	return nil
 }
@@ -171,8 +171,8 @@ func runAccountList(cmd *cobra.Command, _ []string) error {
 	otherLogins := readOtherLogins(paths)
 	if len(accounts) == 0 {
 		fmt.Println("No accounts yet. Add one, then log in once:")
-		fmt.Println("  ccp account add <name> [<profile>]")
-		fmt.Println("  ccp run --account <name>        # type /login in Claude Code")
+		fmt.Println("  hordo account add <name> [<profile>]")
+		fmt.Println("  hordo run --account <name>        # type /login in Claude Code")
 		if len(otherLogins) > 0 {
 			fmt.Println()
 			printOtherLogins(otherLogins)
@@ -214,16 +214,16 @@ func runAccountAdd(cmd *cobra.Command, args []string) error {
 	if _, err := os.Stat(paths.AccountDir(name)); err == nil {
 		bound, _ := profile.AccountProfile(paths.AccountDir(name))
 		if bound != "" {
-			return fmt.Errorf("account %q already exists (profile %q); start it with: ccp run --account %s", name, bound, name)
+			return fmt.Errorf("account %q already exists (profile %q); start it with: hordo run --account %s", name, bound, name)
 		}
-		return fmt.Errorf("account %q already exists; start it with: ccp run --account %s", name, name)
+		return fmt.Errorf("account %q already exists; start it with: hordo run --account %s", name, name)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
 	if profile.IsProfilelessHarness(harness) {
 		if len(args) == 2 {
-			return fmt.Errorf("%s accounts are not bound to a profile; run 'ccp account add %s --harness %s'", harness, name, harness)
+			return fmt.Errorf("%s accounts are not bound to a profile; run 'hordo account add %s --harness %s'", harness, name, harness)
 		}
 		var (
 			dir string
@@ -244,9 +244,9 @@ func runAccountAdd(cmd *cobra.Command, args []string) error {
 		fmt.Printf("Account %s (%s) created: %s\n", name, harness, dir)
 		printNewAccountPool()
 		if harness == profile.HarnessCodex {
-			fmt.Printf("Sign in once with:\n  ccp run --account %s -- codex login\n", name)
+			fmt.Printf("Sign in once with:\n  hordo run --account %s -- codex login\n", name)
 		} else {
-			fmt.Printf("Sign in once with:\n  ccp run --account %s\n", name)
+			fmt.Printf("Sign in once with:\n  hordo run --account %s\n", name)
 		}
 		return nil
 	}
@@ -260,7 +260,7 @@ func runAccountAdd(cmd *cobra.Command, args []string) error {
 	} else {
 		p, err := mgr.GetCurrent()
 		if err != nil || p == nil {
-			return fmt.Errorf("no current profile; name one: ccp account add %s <profile>", name)
+			return fmt.Errorf("no current profile; name one: hordo account add %s <profile>", name)
 		}
 		profileName = p.Name
 	}
@@ -277,7 +277,7 @@ func runAccountAdd(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Printf("Account %s created for profile %s: %s\n", name, profileName, dir)
 	printNewAccountPool()
-	fmt.Printf("Log in once:\n  ccp run --account %s        # type /login in Claude Code\n", name)
+	fmt.Printf("Log in once:\n  hordo run --account %s        # type /login in Claude Code\n", name)
 	return nil
 }
 
@@ -293,7 +293,7 @@ func setNewAccountPool(dir string) error {
 
 func printNewAccountPool() {
 	if accountAddPool != "" {
-		fmt.Printf("In pool %s (ccp run --account auto:%s)\n", accountAddPool, accountAddPool)
+		fmt.Printf("In pool %s (hordo run --account auto:%s)\n", accountAddPool, accountAddPool)
 	}
 }
 
@@ -323,13 +323,13 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 	}
 	info, err := os.Lstat(accountDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("account %q does not exist; list accounts with 'ccp account'", name)
+		return fmt.Errorf("account %q does not exist; list accounts with 'hordo account'", name)
 	}
 	if err != nil {
 		return err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("account folder %s is a symlink; ccp does not remove through a link: delete the link and its target yourself", accountDir)
+		return fmt.Errorf("account folder %s is a symlink; hordo does not remove through a link: delete the link and its target yourself", accountDir)
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("account path %s is not a directory", accountDir)
@@ -407,13 +407,13 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 
 	info, err = os.Lstat(accountDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("account %q does not exist; list accounts with 'ccp account'", name)
+		return fmt.Errorf("account %q does not exist; list accounts with 'hordo account'", name)
 	}
 	if err != nil {
 		return err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("account folder %s is a symlink; ccp does not remove through a link: delete the link and its target yourself", accountDir)
+		return fmt.Errorf("account folder %s is a symlink; hordo does not remove through a link: delete the link and its target yourself", accountDir)
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("account path %s is not a directory", accountDir)
@@ -542,17 +542,17 @@ func runAccountRemove(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// clearDanglingAccountRules clears references to a removed account from ccp.toml and all profile manifests.
+// clearDanglingAccountRules clears references to a removed account from hordo.toml and all profile manifests.
 func clearDanglingAccountRules(paths *config.Paths, acctName string) {
 	if paths == nil || acctName == "" {
 		return
 	}
-	unlock, err := lockForFile(filepath.Join(paths.CcpDir, "state", "account-rules.lock"))
+	unlock, err := lockForFile(filepath.Join(paths.HordoDir, "state", "account-rules.lock"))
 	if err == nil {
 		defer unlock()
 	}
 	harnesses := []string{profile.HarnessClaude, profile.HarnessAgy, profile.HarnessCodex}
-	if cfg, err := config.LoadCcpConfig(paths.CcpDir); err == nil && cfg != nil {
+	if cfg, err := config.LoadHordoConfig(paths.HordoDir); err == nil && cfg != nil {
 		dirty := false
 		for _, h := range harnesses {
 			if cfg.GlobalAccountRule(h) == acctName {
@@ -561,7 +561,7 @@ func clearDanglingAccountRules(paths *config.Paths, acctName string) {
 			}
 		}
 		if dirty {
-			_ = cfg.Save(paths.CcpDir)
+			_ = cfg.Save(paths.HordoDir)
 		}
 	}
 	mgr := profile.NewManager(paths)
@@ -618,13 +618,13 @@ func runAccountUse(cmd *cobra.Command, args []string) error {
 	}
 	if accountUseGlobal {
 		if len(args) > 0 || accountUseClear {
-			releaseRules, lockErr := lockForFile(filepath.Join(paths.CcpDir, "state", "account-rules.lock"))
+			releaseRules, lockErr := lockForFile(filepath.Join(paths.HordoDir, "state", "account-rules.lock"))
 			if lockErr != nil {
 				return lockErr
 			}
 			defer releaseRules()
 		}
-		cfg, err := config.LoadCcpConfig(paths.CcpDir)
+		cfg, err := config.LoadHordoConfig(paths.HordoDir)
 		if err != nil {
 			return err
 		}
@@ -639,7 +639,7 @@ func runAccountUse(cmd *cobra.Command, args []string) error {
 			return nil
 		case accountUseClear:
 			cfg.SetGlobalAccountRule(harness, "")
-			if err := cfg.Save(paths.CcpDir); err != nil {
+			if err := cfg.Save(paths.HordoDir); err != nil {
 				return err
 			}
 			fmt.Printf("Cleared global %s account rule\n", harness)
@@ -649,7 +649,7 @@ func runAccountUse(cmd *cobra.Command, args []string) error {
 				return err
 			}
 			cfg.SetGlobalAccountRule(harness, args[0])
-			if err := cfg.Save(paths.CcpDir); err != nil {
+			if err := cfg.Save(paths.HordoDir); err != nil {
 				return err
 			}
 			fmt.Printf("Global %s account rule: %s\n", harness, args[0])
@@ -671,7 +671,7 @@ func runAccountUse(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if len(args) > 0 || accountUseClear {
-		releaseRules, lockErr := lockForFile(filepath.Join(paths.CcpDir, "state", "account-rules.lock"))
+		releaseRules, lockErr := lockForFile(filepath.Join(paths.HordoDir, "state", "account-rules.lock"))
 		if lockErr != nil {
 			return lockErr
 		}
@@ -748,9 +748,9 @@ func validateAccountRuleForHarness(paths *config.Paths, profileName, rule, targe
 	bound, harness, err := profile.AccountInfo(paths.AccountDir(rule))
 	if errors.Is(err, os.ErrNotExist) {
 		if targetHarness == profile.HarnessClaude {
-			return fmt.Errorf("account %q does not exist; add it with 'ccp account add %s %s'", rule, rule, profileName)
+			return fmt.Errorf("account %q does not exist; add it with 'hordo account add %s %s'", rule, rule, profileName)
 		}
-		return fmt.Errorf("account %q does not exist; add it with 'ccp account add %s --harness %s'", rule, rule, targetHarness)
+		return fmt.Errorf("account %q does not exist; add it with 'hordo account add %s --harness %s'", rule, rule, targetHarness)
 	}
 	if err != nil {
 		return err
@@ -796,7 +796,7 @@ func applyProfileRule(paths *config.Paths, ra runArgs) (_ runArgs, plain bool, e
 		p, err = currentProfileOrNone(mgr)
 	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ccp: cannot read the current profile (%v); running without an account\n", err)
+		fmt.Fprintf(os.Stderr, "hordo: cannot read the current profile (%v); running without an account\n", err)
 		return ra, true, nil
 	}
 	if p == nil {
@@ -805,7 +805,7 @@ func applyProfileRule(paths *config.Paths, ra runArgs) (_ runArgs, plain bool, e
 			return ra, true, nil
 		}
 		if err := validateAccountRuleForHarness(paths, "", rule, harness); err != nil {
-			fmt.Fprintf(os.Stderr, "ccp: global %s account rule: %v; running without an account\n", harness, err)
+			fmt.Fprintf(os.Stderr, "hordo: global %s account rule: %v; running without an account\n", harness, err)
 			return ra, true, nil
 		}
 		ra.account, ra.accountSet, ra.ruleChecked = rule, true, true
@@ -824,9 +824,9 @@ func applyProfileRule(paths *config.Paths, ra runArgs) (_ runArgs, plain bool, e
 	}
 	if err := validateAccountRuleForHarness(paths, p.Name, rule, harness); err != nil {
 		if isGlobal {
-			fmt.Fprintf(os.Stderr, "ccp: global %s account rule: %v; running without an account\n", harness, err)
+			fmt.Fprintf(os.Stderr, "hordo: global %s account rule: %v; running without an account\n", harness, err)
 		} else {
-			fmt.Fprintf(os.Stderr, "ccp: account rule of profile %s: %v; running without an account\n", p.Name, err)
+			fmt.Fprintf(os.Stderr, "hordo: account rule of profile %s: %v; running without an account\n", p.Name, err)
 		}
 		if harness != profile.HarnessClaude && overrideSrc != "" {
 			ra.profile, ra.ruleChecked = p.Name, true
@@ -852,7 +852,7 @@ func globalShimPath(paths *config.Paths) string {
 }
 
 func globalShimPathFor(paths *config.Paths, harness string) string {
-	return filepath.Join(paths.CcpDir, "bin", profile.DefaultHarness(harness))
+	return filepath.Join(paths.HordoDir, "bin", profile.DefaultHarness(harness))
 }
 
 func ensureGlobalShim(paths *config.Paths) error {
@@ -885,7 +885,7 @@ func ensureGlobalShimFor(paths *config.Paths, harness string) error {
 func printAccountRules(paths *config.Paths) {
 	var rows [][2]string
 	w := len("SCOPE")
-	if cfg, err := config.LoadCcpConfig(paths.CcpDir); err == nil {
+	if cfg, err := config.LoadHordoConfig(paths.HordoDir); err == nil {
 		for _, h := range []string{profile.HarnessClaude, profile.HarnessAgy, profile.HarnessCodex} {
 			if rule := cfg.GlobalAccountRule(h); rule != "" {
 				label := fmt.Sprintf("global (%s)", h)
@@ -911,7 +911,7 @@ func printAccountRules(paths *config.Paths) {
 	if len(rows) == 0 {
 		return
 	}
-	fmt.Println("--- Account rules (ccp account use) ---")
+	fmt.Println("--- Account rules (hordo account use) ---")
 	fmt.Printf("  %-*s  %s\n", w, "SCOPE", "RULE")
 	for _, r := range rows {
 		fmt.Printf("  %-*s  %s\n", w, r[0], r[1])
@@ -1033,10 +1033,10 @@ func printOtherLogins(others []accountusage.OtherLogin) {
 	if hasClaudeProfile || hasAgy {
 		fmt.Println()
 		if hasClaudeProfile {
-			fmt.Println("  ccp migrate --accounts --dry-run previews moving profile logins into accounts (it moves every profile, including the global login)")
+			fmt.Println("  add Claude accounts with: hordo account add <name> <profile>")
 		}
 		if hasAgy {
-			fmt.Println("  add more agy logins with: ccp account add <name> --harness agy")
+			fmt.Println("  add more agy logins with: hordo account add <name> --harness agy")
 		}
 	}
 	fmt.Println()
