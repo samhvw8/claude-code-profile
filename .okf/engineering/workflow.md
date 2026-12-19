@@ -1,9 +1,9 @@
 ---
 type: Playbook
 title: Development and release workflow
-description: How to change ccp safely — build and test loop, common tasks, release and tagging, git rules, version tracking.
+description: How to change hordo safely — build and test loop, common tasks, release and tagging, git rules, version tracking.
 tags: [engineering, workflow, release, git]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-18T12:05:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: workflow-rule
     resource: ".claude/rules/03-workflow.md (pre-migration version, 2026-09-14)"
@@ -16,15 +16,15 @@ sources:
 # Before and after every change
 
 1. Read existing code and match the patterns in similar files.
-2. `go build -o ccp ./cmd/ccp` compiles cleanly.
+2. `go build -o hordo ./cmd/hordo` compiles cleanly.
 3. `go test ./...` passes, before and after.
 4. Keep platform variants in mind: symlink code has unix and windows versions.
 
 ```bash
-go build -o ccp ./cmd/ccp  # build
-go test ./...              # all tests (-v for verbose)
-go mod tidy                # dependencies
-./ccp --help               # smoke test
+go build -o hordo ./cmd/hordo  # build
+go test ./...                  # all tests (-v for verbose)
+go mod tidy                    # dependencies
+./hordo --help                 # smoke test
 ```
 
 # Common tasks
@@ -59,12 +59,12 @@ When asked to "update docs and commit" or similar:
 6. After a push with several new tags, push them oldest first (`git push origin vX.Y.Z`) and let
    each Release run finish before the next, so the newest release is created last and keeps the
    Latest label.
-7. Upgrade the local ccp once the Release run is green. A plain `mise up` can report "up to date"
+7. Upgrade the local hordo once the Release run is green. A plain `mise up` can report "up to date"
    for a while, because mise reads versions from a cache and a shared versions server; on
    2026-11-18 it missed v0.52.0 and v0.53.1 that way. This reads GitHub directly:
 
    ```bash
-   mise cache clear && MISE_USE_VERSIONS_HOST=0 mise up github:samhvw8/claude-code-profile
+   mise cache clear && MISE_USE_VERSIONS_HOST=0 mise up github:samhvw8/harness-ordo
    ```
 
 # Git rules

@@ -1,9 +1,9 @@
 ---
 type: Feature
 title: Source system
-description: Finding and installing hub items from skills.sh and GitHub, including the repository layouts ccp discovers.
+description: Finding and installing hub items from skills.sh and GitHub, including the repository layouts hordo discovers.
 tags: [feature, sources, install]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-06T00:00:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: dev-reference
     resource: "docs/dev-reference.md (removed 2026-09-14 by the OKF migration)"
@@ -13,18 +13,18 @@ sources:
 # Examples
 
 ```bash
-ccp find <query>                        # search skills.sh (PACKAGE + SKILL columns)
-ccp find -r github <query>              # search GitHub repos
-ccp install                             # replay ccp.toml + ccp.lock (machine migration)
-ccp install <owner/repo>                # auto-add + interactive install (recommended)
-ccp install <owner/repo> skills/<name>  # one skill, no picker
-ccp install <owner/repo> -a             # auto-add + install everything
-ccp install <owner/repo> skills/<name> --clone  # editable local copy (converts a shadow)
-ccp install <github-url>/blob/<ref>/SKILL.md   # add the repo at that ref, install that skill
-ccp source add <owner/repo>             # add only (skills.sh first, GitHub fallback)
-ccp source list
-ccp source update [name]
-ccp source remove <name>
+hordo find <query>                        # search skills.sh (PACKAGE + SKILL columns)
+hordo find -r github <query>              # search GitHub repos
+hordo install                             # replay hordo.toml + hordo.lock (machine migration)
+hordo install <owner/repo>                # auto-add + interactive install (recommended)
+hordo install <owner/repo> skills/<name>  # one skill, no picker
+hordo install <owner/repo> -a             # auto-add + install everything
+hordo install <owner/repo> skills/<name> --clone  # editable local copy (converts a shadow)
+hordo install <github-url>/blob/<ref>/SKILL.md   # add the repo at that ref, install that skill
+hordo source add <owner/repo>             # add only (skills.sh first, GitHub fallback)
+hordo source list
+hordo source update [name]
+hordo source remove <name>
 ```
 
 # Workflow
@@ -33,7 +33,7 @@ ccp source remove <name>
 2. `install <owner/repo>` adds the source if unknown, then opens the picker.
 3. `install <owner/repo> skills/<name>` installs one skill directly.
 4. `install <blob-url>` to a `SKILL.md` adds the repo at the URL's ref and installs just that skill via `InstallPath`. `ParseGitWebURL` handles `/blob/`, `/tree/`, raw, and GitLab `/-/blob/` URLs.
-5. `install` with no args syncs every source in [ccp.toml](/reference/ccp-config.md): clones missing ones, checks each out at its `commit` in `ccp.lock`, and recreates missing shadows.
+5. `install` with no args syncs every source in [hordo.toml](/reference/hordo-config.md): clones missing ones, checks each out at its `commit` in `hordo.lock`, and recreates missing shadows.
 6. `source add` tries skills.sh first, then GitHub on the default branch.
 
 # Shadows and local items
@@ -48,7 +48,7 @@ The hub stores real content only for **local items** — anything that is not a 
 | `source update` | Item updates in place. Refused when the clone has local edits (a changed tracked file, or a new file inside an installed item), listing the files. After every run (`FollowUpdate`): a shadow broken because upstream moved the item (`skills/x` to `.claude/skills/x`) is relinked to the new path; every other installed item the update does not reach (a copy, the user's own link, an item missing from the hub or gone upstream) is listed with the command that fixes it, plus a `WARN` total |
 | `install … --clone` | Real copy replaces the link, the item leaves `installed`, and its path in the clone is reset to HEAD. On a tracked copy or the user's own link: kept as is, untracked |
 | `hub update`, `hub outdated` | Refused / skipped: use `source update` |
-| `hub remove` | Removes the link only; the clone stays, and the next `ccp install` recreates it while `installed` lists it |
+| `hub remove` | Removes the link only; the clone stays, and the next `hordo install` recreates it while `installed` lists it |
 | `doctor --fix` | Replaces a hub copy identical to its source (ignoring files the source's git ignores) with a shadow; a copy that differs is reported, never touched; sweeps interrupted-migration leftovers |
 
 The local-edit guard and the commit lock need a git source. An item that resolves outside
@@ -79,6 +79,4 @@ A **bare skill repo** has `SKILL.md` at the root with no `skills/<name>/` wrappe
 comes from the frontmatter `name:` (else the source dir name), the whole repo installs as
 `skills/<name>`, and `CopyDir()` skips `.git` (a shadow of a bare repo links the repo root, `.git` included).
 
-Codex *consumption* of the hub is not implemented: there is no `ccp codex` command and no
-`[codex]` config section. Codex reads project `.agents/skills/`, so
-[project setup](/features/project-setup.md) covers it.
+Codex integration is documented in [codex](/features/codex.md) (`hordo codex sync/status/remove` and isolated `CODEX_HOME` renders).

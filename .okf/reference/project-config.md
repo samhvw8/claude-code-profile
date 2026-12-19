@@ -1,9 +1,9 @@
 ---
 type: File Format
-title: .ccp.yaml project config
-description: Project-level file that names a profile for automatic selection with ccp auto.
+title: .hordo.yaml project config
+description: Project-level file that names a profile for automatic selection with hordo auto (historical).
 tags: [reference, config, activation]
-generated: { by: claude-code/claude-opus-5, at: 2026-09-14T00:50:10Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: ccp-spec
     resource: "docs/ccp-spec.md (removed 2026-09-14 by the OKF migration)"
@@ -13,18 +13,18 @@ sources:
 # Schema
 
 ```yaml
-# .ccp.yaml (project root)
+# .hordo.yaml (or legacy .ccp.yaml, project root)
 profile: dev
 ```
 
-`ccp auto` (hidden) looks for `.ccp.yaml` or `.ccp.yml` in the current directory and its
-parents, and prints the profile name, or its path with `--path`.
+`hordo auto` (legacy `ccp auto`, hidden) looked for `.ccp.yaml` or `.ccp.yml` in the current directory and its
+parents, and printed the profile name, or its path with `--path`.
 
 # Examples
 
 ```bash
 # .bashrc / .zshrc
-export CLAUDE_CONFIG_DIR=$(ccp auto --path 2>/dev/null || echo ~/.claude)
+export CLAUDE_CONFIG_DIR=$(hordo auto --path 2>/dev/null || echo ~/.claude)
 ```
 
-For the env-file approach (`mise.toml`, `.envrc`) see [activation](/architecture/activation.md).
+For the active env-file and shim approach (`mise.toml`, `.envrc`, `hordo use --harness`) see [activation](/architecture/activation.md).

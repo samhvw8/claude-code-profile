@@ -1,10 +1,10 @@
 ---
 type: Mechanism
 title: omp teardown and path resolution
-description: How ccp finds every omp agent directory it may have written into, removes exactly its own paths, and resolves omp named profiles.
+description: How hordo finds every omp agent directory it may have written into, removes exactly its own paths, and resolves omp named profiles.
 resource: internal/profile/omp.go
 tags: [omp, reset, paths]
-generated: { by: claude-code/claude-opus-5, at: 2026-09-14T00:50:10Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: dev-reference
     resource: "docs/dev-reference.md, section omp (oh-my-pi) Portability (removed 2026-09-14 by the OKF migration)"
@@ -14,16 +14,16 @@ sources:
 
 # Teardown
 
-`OmpManaged()` enumerates everything ccp owns in omp — type-directory links (including rule links
-an older ccp left behind), the `AGENTS.md` link, and a marker-carrying `RULES.md` — across the
+`OmpManaged()` enumerates everything hordo owns in omp — type-directory links (including rule links
+an older version left behind), the `AGENTS.md` link, and a marker-carrying `RULES.md` — across the
 default agent directory, *every* named omp profile, and a `PI_CODING_AGENT_DIR` override.
 Directories are de-duplicated by resolved path, so none is removed twice. `OmpTeardown()` removes
 exactly that set.
 
 | Caller | Why |
 |--------|-----|
-| `ccp omp unlink --all` | Remove everything ccp set up |
-| `ccp reset` | Otherwise deleting `~/.ccp` would leave every omp link dangling. Teardown runs *after* the resetter succeeds, so an aborted reset keeps the integration |
+| `hordo omp unlink --all` | Remove everything hordo set up |
+| `hordo reset` | Otherwise deleting `~/.hordo` would leave every omp link dangling. Teardown runs *after* the resetter succeeds, so an aborted reset keeps the integration |
 
 Foreign links and real files are never touched; empty directories are left in place. The opt-in
 test is deliberately narrower than teardown ([profile switching](/features/omp/profile-switching.md)).
@@ -40,8 +40,8 @@ test is deliberately narrower than teardown ([profile switching](/features/omp/p
 | Nothing set | `~/.omp/agent` |
 | `PI_CONFIG_DIR` | Renames the config root (default `.omp`) |
 
-`OMP_PROFILE=work ccp omp sync` and `ccp omp --profile work sync` both populate the `work` omp
+`OMP_PROFILE=work hordo omp sync` and `hordo omp --profile work sync` both populate the `work` omp
 profile; a plain run targets the default one. `omp --profile <name>` without exporting
-`OMP_PROFILE` (for example through an `omp --alias` shell alias) is invisible to ccp, which is
+`OMP_PROFILE` (for example through an `omp --alias` shell alias) is invisible to hordo, which is
 why the flag exists. An invalid `--profile` name (not a single path element) is an error, not a
 silent fallback.

@@ -1,9 +1,9 @@
 ---
 type: Playbook
 title: Knowledge maintenance
-description: Where ccp's project knowledge lives after the OKF migration, and the cycle that keeps it true.
+description: Where hordo's project knowledge lives after the OKF migration, and the cycle that keeps it true.
 tags: [engineering, docs, okf, maintenance]
-generated: { by: claude-code/claude-opus-5, at: 2026-09-14T00:50:10Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: claude-md
     resource: "CLAUDE.md, Self-Maintenance (pre-migration version, 2026-09-14)"
@@ -17,7 +17,7 @@ sources:
 | `.okf/` | All project knowledge: product, architecture, reference, features, CLI, engineering, decisions, anti-patterns | On demand, from `.okf/index.md` |
 | `CLAUDE.md` | Version line, dev commands, a map into `.okf/` | Every session |
 | `.claude/rules/` | Only constraints that must be in context before acting (identity, principles, workflow) | Every session |
-| `README.md`, `skills/ccp/SKILL.md` | User-facing docs and agent config; they keep their own conventions | — |
+| `README.md`, `skills/hordo/SKILL.md` | User-facing docs and agent config; they keep their own conventions | — |
 
 Keep always-loaded files short: detail belongs in the bundle, where it costs context only when read.
 

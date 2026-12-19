@@ -1,10 +1,10 @@
 ---
 type: Decision
-title: "agy: hooks, commands and MCP servers travel in a plugin ccp owns"
-description: "ccp agy sync writes plugins/ccp/ for hooks, MCP servers, local commands and output-style, and plugins/<source>/ for source-installed commands so agy prefixes them as /<source>:<name>."
+title: "agy: hooks, commands and MCP servers travel in a plugin hordo owns"
+description: "hordo agy sync writes plugins/hordo/ for hooks, MCP servers, local commands and output-style, and plugins/<source>/ for source-installed commands so agy prefixes them as /<source>:<name>."
 tags: [decision, agy, integration, hooks]
 decided: 2026-11-29
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-29T15:00:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: agy-hook-probe
     resource: "Live probes of agy 1.5.19 hooks, plugins and skills in a scratch --gemini_dir (2026-11-29)"
@@ -19,23 +19,23 @@ sources:
 
 # Decision
 
-`ccp agy sync` ports a profile's hooks, commands and MCP servers into agy through plugin folders that
-ccp owns under `~/.gemini/config/plugins/`. Hooks, MCP servers, local/unowned commands and the
-generated `output-style` skill go into `plugins/ccp/`; commands installed from a source go into
-per-source plugins `plugins/<source>/` so agy names them `/<source>:<name>` instead of `/ccp:<name>`.
+`hordo agy sync` ports a profile's hooks, commands and MCP servers into agy through plugin folders that
+hordo owns under `~/.gemini/config/plugins/`. Hooks, MCP servers, local/unowned commands and the
+generated `output-style` skill go into `plugins/hordo/`; commands installed from a source go into
+per-source plugins `plugins/<source>/` so agy names them `/<source>:<name>` instead of `/hordo:<name>`.
 This replaces the "hooks and commands are not mirrored" point of
 [agy: converted copies, skill links, GEMINI.md](/decisions/agy-copies-links-and-gemini-md.md); the
 rest of that decision stands. Requested by the user on 2026-11-29 (per-source split added 2026-12-09).
 
 | File in `plugins/<plugin>/` | Content |
 |-----------------------------|---------|
-| `ccp/plugin.json` | Name `ccp`; agy loads each folder under `plugins/` with no install step[^agy-hook-probe] |
-| `ccp/claude-hooks.json` | The profile's hooks in Claude Code's own format, as `GenerateSettingsHooks` resolves them for `settings.json` |
-| `ccp/hooks.json` | One agy handler for each event the hooks need; each only starts `ccp hook-adapt agy <event> <claude-hooks.json>` |
-| `ccp/skills/<command>/SKILL.md` | Local/unowned commands, `output-style`, and commands whose source plugin collides with a user plugin; invoked as `/ccp:<name>` |
+| `hordo/plugin.json` | Name `hordo`; agy loads each folder under `plugins/` with no install step[^agy-hook-probe] |
+| `hordo/claude-hooks.json` | The profile's hooks in Claude Code's own format, as `GenerateSettingsHooks` resolves them for `settings.json` |
+| `hordo/hooks.json` | One agy handler for each event the hooks need; each only starts `hordo hook-adapt agy <event> <claude-hooks.json>` |
+| `hordo/skills/<command>/SKILL.md` | Local/unowned commands, `output-style`, and commands whose source plugin collides with a user plugin; invoked as `/hordo:<name>` |
 | `<source>/plugin.json` | Name `<source>` from the enclosing source manifest (`plugin.json` / `.claude-plugin/plugin.json`) or sanitized repo name |
 | `<source>/skills/<command>/SKILL.md` | Source-installed commands; agy prefixes them with the source plugin name (`/<source>:<name>`) |
-| `ccp/mcp_config.json` | The servers of the profile's `mcp.json` that agy does not already have, in agy's format, mode 0600 |
+| `hordo/mcp_config.json` | The servers of the profile's `mcp.json` that agy does not already have, in agy's format, mode 0600 |
 
 # The shared form is Claude Code's hook contract
 
@@ -67,19 +67,19 @@ be translated.
 # Why each choice
 
 - **A plugin, not `hooks.json`.** `~/.gemini/config/hooks.json` and `mcp_config.json` are the
-  user's files. A plugin folder is a separate input agy reads, so ccp writes only files it owns
+  user's files. A plugin folder is a separate input agy reads, so hordo writes only files it owns
   and removes the folder when the profile has nothing to carry.
 - **One adapter handler per event, hooks in a side file.** The adapter runs the matching hooks at
   the same time, as Claude Code does, and merges their answers. agy's `hooks.json` then holds no
   quoted hook commands and does not change when a hook's command changes.
 - **Tool-hook context waits for the next model call.** agy's tool events cannot add context: a
   `reason` on an allowed `PreToolUse` does not reach the model.[^agy-hook-probe] The adapter
-  appends it to `~/.ccp/state/agy-hooks/<conversationId>.ctx`, and the `PreInvocation` handler
+  appends it to `~/.hordo/state/agy-hooks/<conversationId>.ctx`, and the `PreInvocation` handler
   injects and deletes it. So `PreInvocation` is registered whenever a tool hook exists.
 - **agy's transcript does not pass as Claude Code's.** `transcript_path` is empty and agy's path
   is in `agy_transcript_path`: the formats differ, and a hook that parses the wrong one would
   judge wrongly. The payload also carries `harness: "agy"`, and the hook's environment
-  `CCP_HARNESS=agy`, so a hook can act differently or do nothing.
+  `HORDO_HARNESS=agy`, so a hook can act differently or do nothing.
 - **A hook the user ported by hand is not ported twice.** When the user's own `hooks.json` names
   the script file a hook runs, that hook is left out and reported.
 - **Commands are plain skills split by source plugin.** Claude Code also lets the model run a
@@ -87,33 +87,33 @@ be translated.
   absolute, because the skill lives elsewhere. A command with the name of a profile skill is
   reported and not ported. Because agy exposes plugin skills as `/<plugin>:<name>` (seen in TUI
   autocomplete), source-installed commands are grouped under `plugins/<source>/` (resolved from
-  `ccp.toml` `installed` entries or `sources/<id>/` symlinks, honoring an enclosing plugin
-  manifest's `name`) so users see `/diagram-design:import-mermaid` instead of `/ccp:import-mermaid`.
-  If a folder under `plugins/<source>/` already exists without any recorded ccp files in `agy.json`,
-  ccp leaves the user's plugin untouched, notes it, and falls back to `plugins/ccp/`. Per-session
-  renders (`render_agy.go`) skip all ccp-managed plugins recorded in `agy.json` when allowlisting
+  `hordo.toml` `installed` entries or `sources/<id>/` symlinks, honoring an enclosing plugin
+  manifest's `name`) so users see `/diagram-design:import-mermaid` instead of `/hordo:import-mermaid`.
+  If a folder under `plugins/<source>/` already exists without any recorded hordo files in `agy.json`,
+  hordo leaves the user's plugin untouched, notes it, and falls back to `plugins/hordo/`. Per-session
+  renders (`render_agy.go`) skip all hordo-managed plugins recorded in `agy.json` when allowlisting
   user plugins into the render directory.
-- **The adapter is named by a stable path.** A `ccp` on `PATH` that is the running binary is
+- **The adapter is named by a stable path.** A `hordo` on `PATH` that is the running binary is
   written by its `PATH` location (a version manager's `latest` link); otherwise the running
   binary's path.
 
 # MCP servers
 
 The profile's [`mcp.json`](/decisions/profile-mcp-file.md) reaches Claude Code through
-`--mcp-config`. For agy, ccp converts each server: `url` becomes `serverUrl`, `headers`,
+`--mcp-config`. For agy, hordo converts each server: `url` becomes `serverUrl`, `headers`,
 `command`, `args` and `env` are kept, `type` is dropped. agy names a plugin's server
-`ccp_<server>`.[^agy-plugins-doc]
+`hordo_<server>`.[^agy-plugins-doc]
 
 - **A server agy already has is not ported.** A name in the user's own `mcp_config.json` or in
   another plugin's is left out and reported; otherwise the server would run twice. To move a
-  server to ccp, the user removes it from their own list.
+  server to hordo, the user removes it from their own list.
 - **The file is mode 0600.** `mcp.json` can hold tokens in `headers` and `env`, and the plugin file
   is a second copy of them (`copyMode` in `syncCopies`; a wider mode is narrowed on the next sync).
 - **A server that uses `${VAR}` is not ported.** Claude Code fills it from the environment; in an
   agy plugin the same text asks the user for a value.[^agy-plugins-doc]
 - **Server names follow agy's identifier and 64-character prefix limits (2026-12-09).** Non-matching
-  names (`^[A-Za-z0-9_-]+$`) or `len("mcp_ccp_" + name + "_") >= 64` are skipped and reported; length
-  `>= 48` warns in sync notes. `ccp doctor --probe agy` runs `agy plugin validate <dir> --json`.
+  names (`^[A-Za-z0-9_-]+$`) or `len("mcp_hordo_" + name + "_") >= 64` are skipped and reported; length
+  `>= 48` warns in sync notes. `hordo doctor --probe agy` runs `agy plugin validate <dir> --json`.
 
 # Verified
 

@@ -4,7 +4,7 @@
   Zero axioms beyond core Prop/Decidable, zero warnings, zero sorry.
 -/
 
-namespace CcpFormal
+namespace HordoFormal
 
 inductive HarnessKind where
   | claude | agy | codex | opencode | omp | pi
@@ -172,4 +172,4 @@ theorem pickBest_total_when_eligible_nonempty (cs : List AcctCandidate)
   | nil => contradiction
   | cons _ _ => rfl
 
-end CcpFormal
+end HordoFormal

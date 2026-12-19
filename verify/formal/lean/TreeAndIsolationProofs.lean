@@ -4,7 +4,7 @@
   Zero warnings, zero sorry.
 -/
 
-namespace CcpTreeFormal
+namespace HordoTreeFormal
 
 -- Content-addressed immutable snapshot naming: distinct hashes produce distinct snapshot paths.
 structure SnapshotPath where
@@ -98,4 +98,4 @@ theorem profileless_accounts_cannot_run_claude (target : String) :
     canRunClaudeOnProfile Binding.codex target = false := by
   simp [canRunClaudeOnProfile]
 
-end CcpTreeFormal
+end HordoTreeFormal

@@ -1,11 +1,11 @@
 ---
 type: Decision
 title: "Harness profile management: per-session renders, output style switching, and roadmap"
-description: "2026-12-07: Core Option A accepted and implemented — per-session render folders under ~/.ccp/state/render/<harness>/<key>/, isolated launch recipes via ccp run (agy, opencode, omp, pi), pi 1.8.0 --agent-dir isolation, output style switching (ccp profile style, ccp run --style, agy /output-style skill), ccp doctor --probe, strict TOS-safe zero-binary-modification boundary, and remaining roadmap phases."
+description: "2026-12-07: Core Option A accepted and implemented — per-session render folders under ~/.hordo/state/render/<harness>/<key>/, isolated launch recipes via hordo run (agy, codex, opencode, omp, pi), pi 1.8.0 --agent-dir isolation, output style switching (hordo profile style, hordo run --style, agy /output-style skill), hordo doctor --probe, strict TOS-safe zero-binary-modification boundary, and remaining roadmap phases."
 tags: [decision, harness, cli, ux]
 status: stable
 decided: 2026-12-07
-generated: { by: google-antigravity/gemini-4-neon, at: 2026-12-07T21:15:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: proposal
     resource: ~/.cache/agent-ops/261128-ccp-ux-redesign-proposal.md
@@ -32,11 +32,11 @@ Command-surface cleanup, `ccp why`, `ccp ls`, global `--json` contract, and addi
 
 ## Implemented (2026-12-07)
 
-- **Per-session render folders** under `~/.ccp/state/render/<harness>/<key>/` (`<profile>` or
+- **Per-session render folders** under `~/.hordo/state/render/<harness>/<key>/` (`<profile>` or
   `<profile>--style-<slug>`), with render-local copy state (`.ccp-state.json`) so session renders never
   mutate global harness opt-in state (`agy.json`, `opencode.json`, `harnesses/pi.json`, or `output-style-carriers.json`).
-  Cleaned automatically by `ccp reset`.
-- **`ccp run` launch isolation** for `agy`, `opencode`, `omp`, and `pi`: reuses the global harness config
+  Cleaned automatically by `hordo reset`.
+- **`hordo run` launch isolation** for `agy`, `codex`, `opencode`, `omp`, and `pi`: reuses the global harness config
   when it already mirrors the target profile and no `--style` override is set; otherwise renders the
   session folder with allowlisted user config symlinks and launches with each harness's isolation flags/env.
 - **`pi 1.8.0` `--agent-dir` finding:** Probing `pi 1.8.0` (`pi --agent-dir <R> --session-dir ~/.pi/agent/sessions --mode rpc --no-session`)
@@ -49,20 +49,20 @@ Command-surface cleanup, `ccp why`, `ccp ls`, global `--json` contract, and addi
   unless `--append-system-prompt` overrides it. Isolated `omp` runs render `<render>/APPEND_SYSTEM.md`
   (empty when no style) and pass `--append-system-prompt=<render>/APPEND_SYSTEM.md`, while unsetting
   `CLAUDE_CONFIG_DIR`.
-- **Output style switching:** `ccp profile style [style|none] [--profile <p>]` updates `settings-fragment.json`,
-  applies `settings.json`, and syncs opted-in global harnesses; `ccp run --style <name|none>` overrides style
-  per session across `claude`, `agy`, `opencode`, `omp`, and `pi`; `agy` also receives `plugins/ccp/skills/output-style/SKILL.md`
+- **Output style switching:** `hordo profile style [style|none] [--profile <p>]` updates `settings-fragment.json`,
+  applies `settings.json`, and syncs opted-in global harnesses; `hordo run --style <name|none>` overrides style
+  per session across `claude`, `agy`, `codex`, `opencode`, `omp`, and `pi`; `agy` also receives `plugins/hordo/skills/output-style/SKILL.md`
   (`/output-style`) when the profile links output styles.
-- **`ccp doctor --probe [harness]`:** Non-model check verifying required launch flags on `PATH` and temp-rendering the active profile (plus `agy plugin validate --json` for `agy` and `codex mcp list --json` no-leak check for `codex`).
+- **`hordo doctor --probe [harness]`:** Non-model check verifying required launch flags on `PATH` and temp-rendering the active profile (plus `agy plugin validate --json` for `agy` and `codex mcp list --json` no-leak check for `codex`).
 
-## Addendum (2026-12-09): Built-in `codex` harness & per-harness `ccp account use`
+## Addendum (2026-12-09): Built-in `codex` harness & per-harness `hordo account use`
 
-- **Built-in `codex` support:** Added `codex` to `ccp run`, `ccp use --harness codex` (`CCP_CODEX_PROFILE`), `ccp codex sync|status|remove`, `ccp profile sync --harness codex`, `ccp account --harness codex`, and `ccp doctor --probe codex` ([codex decision](/decisions/codex-harness-and-accounts.md)).
-- **Per-harness global account shims:** `ccp account use [<name>|auto|auto:<pool>] --profile <p> --harness <claude|agy|codex>` stores `account`, `account_agy`, or `account_codex` in `profile.toml`, creates `~/.ccp/bin/{claude,agy,codex}`, and auto-applies the rule during `ccp run` when `--account` is omitted.
+- **Built-in `codex` support:** Added `codex` to `hordo run`, `hordo use --harness codex` (`HORDO_CODEX_PROFILE`), `hordo codex sync|status|remove`, `hordo profile sync --harness codex`, `hordo account --harness codex`, and `hordo doctor --probe codex` ([codex decision](/decisions/codex-harness-and-accounts.md)).
+- **Per-harness global account shims:** `hordo account use [<name>|auto|auto:<pool>] --profile <p> --harness <claude|agy|codex>` stores `account`, `account_agy`, or `account_codex` in `profile.toml`, creates `~/.hordo/bin/{claude,agy,codex}`, and auto-applies the rule during `hordo run` when `--account` is omitted.
 
 ## TOS-safe boundary
 
-`ccp` **never modifies, patches, or tampers with any harness binary** (`agy`, `claude`, `opencode`, `omp`, `pi`).
+`hordo` **never modifies, patches, or tampers with any harness binary** (`agy`, `claude`, `codex`, `opencode`, `omp`, `pi`).
 All multi-profile isolation and context parity use only public or documented CLI flags, environment variables,
 configuration files, and official plugin/extension formats.
 

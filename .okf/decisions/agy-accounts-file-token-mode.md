@@ -1,10 +1,10 @@
 ---
 type: Decision
 title: "agy accounts use file-based token storage with --app_data_dir, SSH_CLIENT and the force variable"
-description: "2026-11-20 (updated 2026-12-09): Account bindings gain harness = \"agy\" (default claude). Each agy account runs in ~/.gemini/antigravity-cli-ccp-<name>/ with SSH_CLIENT and AGY_CLI_FORCE_FILE_TOKEN_STORAGE set, and merged settings passed via --settings. Since 2026-12-09 (agy 1.5.27), ccp reads live quota via the official 'agy usage --json' subcommand (cached in .ccp-usage.json) and supports global ~/.ccp/bin/agy account rules via 'ccp account use --harness agy'."
+description: "2026-11-20 (updated 2026-12-09, rebranded 2026-12-19): Account bindings gain harness = \"agy\" (default claude). Each agy account runs in ~/.gemini/antigravity-cli-hordo-<name>/ (legacy antigravity-cli-ccp-<name>/) with SSH_CLIENT and AGY_CLI_FORCE_FILE_TOKEN_STORAGE set, and merged settings passed via --settings. Since 2026-12-09 (agy 1.5.27), hordo reads live quota via 'agy usage --json' and supports global ~/.hordo/bin/agy account rules via 'hordo account use --harness agy'."
 tags: [decision, agy, accounts, activation]
 decided: 2026-11-20
-generated: { by: claude-code/claude-fable-5-2, at: 2026-11-28T16:40:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: agy-auth-re
     resource: research/261119-agy-accounts/agy-auth-re.md
@@ -23,24 +23,24 @@ sources:
 # Decision
 
 Account bindings in `.ccp-account.toml` gain `harness = "agy"`; absent means `"claude"`. Each
-`agy` account keeps its ccp metadata in `~/.ccp/accounts/<name>/` (`.ccp-account.toml`,
+`agy` account keeps its hordo metadata in `~/.hordo/accounts/<name>/` (`.ccp-account.toml`,
 `.ccp-usage.json`, `.ccp-last-used`, with **no symlinks**) and its Antigravity state in
-`~/.gemini/antigravity-cli-ccp-<name>/` (derived by `profile.AgyAppDataDirName`).
+`~/.gemini/antigravity-cli-hordo-<name>/` (derived by `profile.AgyAppDataDirName`; `LegacyAgyAppDataDirName` matches legacy `antigravity-cli-ccp-<name>/`).
 
-`profile.AgyLaunch` always returns `--app_data_dir=antigravity-cli-ccp-<name>`, `SSH_CLIENT=ccp 0 0`
+`profile.AgyLaunch` always returns `--app_data_dir=antigravity-cli-hordo-<name>`, `SSH_CLIENT=hordo 0 0`
 and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` together ([why](#the-force-variable-2026-11-28)):
 
-- `ccp account add <name> [<profile>] --harness agy` creates both folders (it only validates the
+- `hordo account add <name> [<profile>] --harness agy` creates both folders (it only validates the
   main `settings.json`; it writes no settings into agy's data dir).
-- `ccp run --account <name>` defaults to `agy`, inserts `--app_data_dir=...` immediately after the
-  executable, sets `SSH_CLIENT=ccp 0 0` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, keeps `CLAUDE_CONFIG_DIR` on the profile folder (the one
+- `hordo run --account <name>` defaults to `agy`, inserts `--app_data_dir=...` immediately after the
+  executable, sets `SSH_CLIENT=hordo 0 0` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`, keeps `CLAUDE_CONFIG_DIR` on the profile folder (the one
   named, else the bound one),
   passes `--settings=<session settings>` (below), and touches `.ccp-last-used`. `--account auto` derives the candidates'
   harness from the command basename (`agy` vs everything else); with no command, see
   [harness detection](#harness-detection-for-auto-2026-11-24).
-- `ccp env` and `ccp session` refuse `agy` accounts because shell/mise/direnv exports cannot pass
-  `--app_data_dir`. `ccp use --accounts` stays Claude-only.
-- Before each run, ccp writes `~/.ccp/state/agy-settings/<name>.json` (`0600`, ccp's own file):
+- `hordo env` and `hordo session` refuse `agy` accounts because shell/mise/direnv exports cannot pass
+  `--app_data_dir`. `hordo use --accounts` stays Claude-only.
+- Before each run, hordo writes `~/.hordo/state/agy-settings/<name>.json` (`0600`, hordo's own file):
   `~/.gemini/antigravity-cli/settings.json` plus the account's extra items in `permissions.allow`,
   `permissions.deny`, `permissions.ask` and `trustedWorkspaces`, read from the account's
   `settings.json`. agy gets it with `--settings`, which applies it for the session and never saves
@@ -48,7 +48,7 @@ and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` together ([why](#the-force-variable-202
   session file and no flag. A `--settings` given after `--` is refused, like `--app_data_dir`.
 - Sign-in (`internal/accountusage`): an agy account counts as signed in when
   `antigravity-oauth-token` exists and is non-empty. Since 2026-12-09 (superseding the
-  2026-11-28 no-usage decision), `ccp` reads live quota via `agy [--app_data_dir=...] usage --json`
+  2026-11-28 no-usage decision), `hordo` reads live quota via `agy [--app_data_dir=...] usage --json`
   and falls back to LRU (`.ccp-last-used`) if unavailable.
 
 # Official `agy usage --json` quota restored (2026-12-09, agy 1.5.27)
@@ -59,14 +59,14 @@ official subcommand that reads account quota cleanly and returns `Error: Please 
 signed out:
 
 - `internal/accountusage` restores `ReadAgy` (`fetchAgy` invoking `ResolveRealBinary("agy")` with
-  `--app_data_dir=antigravity-cli-ccp-<name> usage --json`, `CCP_BYPASS=1`, cached in
+  `--app_data_dir=antigravity-cli-hordo-<name> usage --json`, `HORDO_BYPASS=1`, cached in
   `.ccp-usage.json` under the TTL).
 - `ReadOtherLogins` includes un-managed plain `agy` (`OtherKindAgyPlain`) by running `agy usage
   --json` without `--app_data_dir` when plain Antigravity credentials exist.
 - `Pick` selects `--account auto` / `auto:<pool>` for `agy` using lowest 5h/7d quota utilization
   first, breaking ties and missing-quota states by oldest `.ccp-last-used`.
-- `ccp account use <name|auto|auto:<pool>> --profile <p> --harness agy` stores `account_agy` in
-  `profile.toml` and maintains the `~/.ccp/bin/agy` shim.
+- `hordo account use <name|auto|auto:<pool>> --profile <p> --harness agy` stores `account_rules` in
+  `hordo.toml` (for `-g`) or `account_agy` in `profile.toml` and maintains the `~/.hordo/bin/agy` shim.
 
 # No agy usage reads (2026-11-28, superseded 2026-12-09 by `agy usage --json`)
 
@@ -223,7 +223,7 @@ change from run to run with the quota, and Claude Code and agy are not interchan
 
 # Known limits
 
-- Conversations, history, and MCP sign-ins live inside `~/.gemini/antigravity-cli-ccp-<name>/`, so
+- Conversations, history, and MCP sign-ins live inside `~/.gemini/antigravity-cli-hordo-<name>/` (or legacy `antigravity-cli-ccp-<name>/`), so
   `agy -c` continues only within one account.
 - `SSH_CLIENT` and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE` are inherited by every child command `agy` runs.
 - Depends on undocumented `agy` flags and behavior (`--app_data_dir`, SSH file-token trigger,

@@ -1,10 +1,10 @@
 ---
 type: Decision
 title: "Shared MCP servers: a profile mcp.json passed with --mcp-config"
-description: "2026-11-23: A profile's mcp.json holds the MCP servers every account of the profile gets; ccp run passes it as --mcp-config=<file>. ccp never writes Claude Code's .claude.json; servers added on one account are only reported."
+description: "2026-11-23: A profile's mcp.json holds the MCP servers every account of the profile gets; hordo run passes it as --mcp-config=<file>. hordo never writes Claude Code's .claude.json; servers added on one account are only reported."
 tags: [decision, accounts, activation, mcp]
 decided: 2026-11-23
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-23T10:10:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 ---
 
 # Problem
@@ -20,7 +20,7 @@ servers.
 
 - `profiles/<name>/mcp.json` (Claude Code's `--mcp-config` format, `{"mcpServers": {...}}`)
   is the profile's shared server list. It is a profile entry, not a new concept.
-- `ccp run` adds `--mcp-config=<abs path>` right after the program when the command is
+- `hordo run` adds `--mcp-config=<abs path>` right after the program when the command is
   `claude` (or a native `.../claude/versions/<ver>` path) and the file exists: with an
   account, a pooled pick, the `--or-profile` fallbacks, or no account. agy and other programs
   are untouched. The `=` form is required: the spaced form is variadic and took `mcp list`
@@ -28,9 +28,9 @@ servers.
 - On a name in both places Claude Code connects once, to the `--mcp-config` entry
   (`system/init` shows `"source":"dynamic"`; tested on 2.1.330, not documented). The file
   wins; servers only in the account still load.
-- ccp only reads `.claude.json` (and a non-empty `.config.json`): `ccp run` and
-  `ccp doctor` report servers an account has that `mcp.json` lacks.
-  `ccp doctor --fix` creates a missing `mcp.json` (0600, `O_EXCL`) from the servers in the
+- hordo only reads `.claude.json` (and a non-empty `.config.json`): `hordo run` and
+  `hordo doctor` report servers an account has that `mcp.json` lacks.
+  `hordo doctor --fix` creates a missing `mcp.json` (0600, `O_EXCL`) from the servers in the
   profile's own state (`~/.claude.json` when globally active, else `<profile>/.claude.json`).
 
 # Rejected
