@@ -1,9 +1,9 @@
 ---
 type: Convention
 title: Code standards
-description: Go conventions, CLI patterns, file organization, and testing conventions for ccp.
+description: Go conventions, CLI patterns, file organization, and testing conventions for hordo.
 tags: [engineering, go, cli, testing]
-generated: { by: claude-code/claude-opus-5, at: 2026-09-14T00:50:10Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: claude-md
     resource: "CLAUDE.md, Code Standards (pre-migration version, 2026-09-14)"

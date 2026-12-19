@@ -1,10 +1,10 @@
 ---
 type: Decision
 title: "A profile's account rule: plain claude picks the account wherever the profile loads"
-description: "2026-11-26: ccp account use binds an account rule (<name>, auto, auto:<pool>) to a profile's profile.toml; the global shim ~/.ccp/bin/claude runs plain claude on it, globally and in projects. Deprecates ccp use --accounts."
+description: "2026-11-26: hordo account use binds an account rule (<name>, auto, auto:<pool>) to a profile's profile.toml; the global shim ~/.hordo/bin/claude runs plain claude on it, globally and in projects. Deprecates ccp use --accounts."
 tags: [decision, accounts, activation]
 decided: 2026-11-26
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-26T13:30:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 ---
 
 # Decision
@@ -13,8 +13,8 @@ Two commands, one job each:
 
 | Command | Decides |
 |---|---|
-| `ccp use <p> [-g]` | Which **profile** a place loads (globally through `~/.claude`, or a project through `CLAUDE_CONFIG_DIR`) |
-| `ccp account use <rule> [--profile p] [--clear]` | Which **account** that profile runs on, wherever it loads |
+| `hordo use <p> [-g]` | Which **profile** a place loads (globally through `~/.claude`, or a project through `CLAUDE_CONFIG_DIR`) |
+| `hordo account use <rule> [--profile p] [--clear]` | Which **account** that profile runs on, wherever it loads |
 
 The rule is one field in the profile's manifest, `account = "<rule>"`
 ([profile.toml](/reference/profile-manifest.md)):
@@ -33,10 +33,10 @@ profile's rule under **Account rules**.
 
 # How plain claude follows it
 
-`ccp account use` writes the shim `~/.ccp/bin/claude` (`globalShimScript`, the same template as
-the project shim). The user puts `~/.ccp/bin` first on PATH once; ccp prints a mise `_.path` line
+`hordo account use` writes the shim `~/.hordo/bin/claude` (`globalShimScript`, the same template as
+the project shim). The user puts `~/.hordo/bin` first on PATH once; hordo prints a mise `_.path` line
 when `claude` does not resolve to the shim, and never edits shell or mise files. The shim runs
-`ccp run --profile-rule -- <real claude> "$@"`. `--profile-rule` is hidden and takes no profile,
+`hordo run --profile-rule -- <real claude> "$@"`. `--profile-rule` is hidden and takes no profile,
 `--account`, `--relink` or `--or-profile`. `applyProfileRule`:
 
 1. **Inside an account session** (`CLAUDE_CONFIG_DIR` is an account folder): keep it, as
@@ -76,17 +76,17 @@ PATH that is not in the shim's folder, a mise shims folder or any `.ccp/bin`
 
 # Addendum (2026-12-16): global harness account rules (`-g`)
 
-`ccp account use <rule> -g [--harness <claude|agy|codex>]` writes a global default rule into
-`~/.ccp/ccp.toml` under `[account_rules]` (`<harness> = "<rule>"`). Precedence from highest to
+`hordo account use <rule> -g [--harness <claude|agy|codex>]` writes a global default rule into
+`~/.hordo/hordo.toml` under `[account_rules]` (`<harness> = "<rule>"`). Precedence from highest to
 lowest:
 
-1. Explicit `--account` on `ccp run`
+1. Explicit `--account` on `hordo run`
 2. Per-profile `profile.toml` rule (`account`, `account_agy`, `account_codex`)
-3. Global `ccp.toml` `[account_rules]` default (`effectiveAccountRule`)
+3. Global `hordo.toml` `[account_rules]` default (`effectiveAccountRule`)
 
 Limits and display:
 - Global rules for `claude` allow `auto` or `auto:<pool>` only (named Claude accounts belong to a
   single profile). `agy` and `codex` allow named accounts, `auto`, and `auto:<pool>`, and run
-  profileless through `~/.ccp/bin/agy` and `~/.ccp/bin/codex` even when no profile is active.
-- `ccp account list` shows global rules under **Account rules** (`global (<harness>)`), and
-  `ccp which --all` / `--harness` reports `account_rule_scope` (`"global"` or `"profile"`).
+  profileless through `~/.hordo/bin/agy` and `~/.hordo/bin/codex` even when no profile is active.
+- `hordo account list` shows global rules under **Account rules** (`global (<harness>)`), and
+  `hordo which --all` / `--harness` reports `account_rule_scope` (`"global"` or `"profile"`).

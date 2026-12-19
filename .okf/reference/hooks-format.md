@@ -4,7 +4,7 @@ title: Hub hooks format
 description: How hub hooks are stored (Claude Code hooks.json plus scripts), the Go types, event names, and how they reach settings.json.
 resource: internal/config/hooks.go
 tags: [reference, hooks, settings]
-generated: { by: claude-code/claude-opus-5, at: 2026-09-14T00:50:10Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: dev-reference
     resource: "docs/dev-reference.md (removed 2026-09-14 by the OKF migration)"
@@ -21,7 +21,7 @@ Hooks use the official Claude Code plugin `hooks.json` format, so a hub hook is 
 plugin hook directory.
 
 ```
-~/.ccp/hub/hooks/<name>/
+~/.hordo/hub/hooks/<name>/
 ├── hooks.json         # official format
 └── scripts/
     └── script.sh
@@ -79,7 +79,6 @@ profile.[^settings-generator] Bundle hooks are merged the same way.
 Legacy `hook.yaml` is still readable: `hub.GetHookManifest()` tries `hooks.json` first, then
 falls back to `hook.yaml`.
 
-Hooks are Claude Code only. omp does not run Claude hooks, so ccp never mirrors them
-([omp linking](/features/omp/linking.md)).
+Hooks are stored in Claude Code format as the shared intermediate representation. `codex` reads `hooks.json` directly, `agy` runs them through `hordo hook-adapt` ([agy integration](/features/agy.md)), and `omp` does not run Claude hooks, so `hordo` never mirrors them into `omp` ([omp linking](/features/omp/linking.md)).
 
 [^settings-generator]: resolvePluginRootPath and hook overlay

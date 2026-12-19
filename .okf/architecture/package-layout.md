@@ -1,9 +1,9 @@
 ---
 type: Architecture
 title: Package layout
-description: How ccp's Go code is split between a thin Cobra command layer and domain packages under internal/.
+description: How hordo's Go code is split between a thin Cobra command layer and domain packages under internal/.
 tags: [architecture, go, packages]
-generated: { by: claude-code/claude-opus-5-5, at: 2026-10-01T00:00:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: dev-reference
     resource: "docs/dev-reference.md (removed 2026-09-14 by the OKF migration)"
@@ -15,18 +15,18 @@ sources:
 
 # Layout
 
-Module path: `github.com/samhvw8/claude-code-profile`. The binary's `main` package lives in
-`cmd/ccp/`, so it builds with `go build -o ccp ./cmd/ccp` and installs with
-`go install github.com/samhvw8/claude-code-profile/cmd/ccp@latest`.
+Module path: `github.com/samhvw8/harness-ordo`. The binary's `main` package lives in
+`cmd/hordo/`, so it builds with `go build -o hordo ./cmd/hordo` and installs with
+`go install github.com/samhvw8/harness-ordo/cmd/hordo@latest`.
 
 ```
 internal/
 ├── accountusage/ # OAuth usage/profile polling & least-used selection (--account auto)
-├── config/       # Path resolution, types, CcpConfig (ccp.toml), CcpLock (ccp.lock), hook JSON types
+├── config/       # Path resolution, types, HordoConfig (hordo.toml), HordoLock (hordo.lock), hook JSON types
 ├── harness/      # Composable data-driven Harness registry (6 CLIs + optional AccountDriver)
-├── hookadapt/    # Runs Claude Code hooks under another harness's hook events (agy payload and answer translation)
+├── hookadapt/    # Runs Claude Code hooks under another harness's hook events via two-layer canonical Hook IR (agy, codex)
 ├── hub/          # Hub scanning, item management, settings templates, bundles, item-name validation
-├── migration/    # Init, reset, hook/credential helpers
+├── migration/    # Init, migrate, reset, hook/credential helpers
 ├── plan/         # Pure profile/harness/style/account precedence resolver
 ├── profile/      # Profile CRUD, manifest, settings generation, sync, drift, and harness renderers
 │   ├── codex.go          # Global CODEX_HOME sync, TOML agent conversion, merged AGENTS.md + style
@@ -39,7 +39,7 @@ internal/
 └── tree/         # Immutable File/Symlink Tree, O(1) Materialize snapshots, and write-ahead OwnedSyncer
 
 cmd/              # Cobra commands consolidated by command/feature area
-└── ccp/          # main package — the binary entry point
+└── hordo/        # main package — the binary entry point
 ```
 
 # Rules of the layout

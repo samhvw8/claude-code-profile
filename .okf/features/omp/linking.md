@@ -1,10 +1,10 @@
 ---
 type: Mechanism
-title: What ccp links into omp
-description: The item types ccp links, why rules and hooks are not linked, the reporter-only loadability check, link identity, and what is never overwritten.
+title: What hordo links into omp
+description: The item types hordo links, why rules and hooks are not linked, the reporter-only loadability check, link identity, and what is never overwritten.
 resource: internal/profile/omp.go
 tags: [omp, linking]
-generated: { by: google-antigravity/gemini-4-argon, at: 2026-10-24T01:42:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: dev-reference
     resource: "docs/dev-reference.md, section omp (oh-my-pi) Portability (removed 2026-09-14 by the OKF migration)"
@@ -49,17 +49,17 @@ CRLF fences tolerated.
 
 # Link identity
 
-Identity is resolved on parent directories, never following a leaf symlink out of `~/.ccp`:
+Identity is resolved on parent directories, never following a leaf symlink out of `~/.hordo`:
 `CreateRelative` resolves the link's parent and the target's parent directory, and
 `resolveCcpLink` checks both the resolved target and the target joined to its resolved parent. A
 dotfiles-managed `~/.omp` or a `mise` `symlink-each` hub item (whose leaf is a symlink into a
-dotfiles repo) cannot make ccp disown its own links. A broken link is still recognized as ccp's —
-its target names the hub item — and `ccp doctor --fix` prunes it once that item is gone.
+dotfiles repo) cannot make hordo disown its own links. A broken link is still recognized as hordo's —
+its target names the hub item — and `hordo doctor --fix` prunes it once that item is gone.
 
 # Never overwritten
 
-Two things may hold content ccp did not create, so they are never overwritten: a path that exists
-and is not a ccp link, and a profile item that cannot be read. `sync` reports both and carries
+Two things may hold content hordo did not create, so they are never overwritten: a path that exists
+and is not a hordo link, and a profile item that cannot be read. `sync` reports both and carries
 on; `link` fails on the item it was asked for. An unreadable rule is skipped and reported, never
 fatal. Bundle members resolve inside their bundle directory; a bundle copy of an item the profile
 also links directly is the same item.

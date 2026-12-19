@@ -1,9 +1,9 @@
 ---
 type: Principle
 title: Design principles
-description: How design choices are made in ccp — reuse over abstraction, a seven-concept budget, flags over commands, one-function settings generation.
+description: How design choices are made in hordo — reuse over abstraction, a seven-concept budget, flags over commands, one-function settings generation.
 tags: [engineering, design, principles]
-generated: { by: claude-code/claude-opus-5, at: 2026-09-14T00:50:10Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 sources:
   - id: principles-rule
     resource: ".claude/rules/02-design-principles.md (pre-migration version, 2026-09-14)"
@@ -37,7 +37,7 @@ Load the template → overlay hooks → return the settings map. No interfaces
 
 # Data is always shared
 
-All data directories (tasks, todos, history, …) are symlinked to `~/.ccp/profiles/shared/`, with
+All data directories (tasks, todos, history, …) are symlinked to `~/.hordo/profiles/shared/`, with
 no per-type configuration ([decision](/decisions/data-sharing-always-shared.md)).
 
 # What must not return

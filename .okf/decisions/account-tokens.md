@@ -43,7 +43,7 @@ For a named Claude account linked to another profile, without `--relink`, and wi
 1. Under the account's lock, the binding is read and the expiry checked. Past it:
    `token of account X expired on <date>; create a new one with 'claude setup-token' and store it
    with 'ccp account token X'`. Within 14 days: a stderr warning, then the run.
-2. The **token-run folder** `<ccp>/state/token-runs/<account>/<profile>/` is built by the same
+2. The **token-run folder** `<hordo>/state/token-runs/<account>/<profile>/` is built by the same
    code as an account folder (`linkProfileEntries`, shared with `LinkAccount`): its own
    `.claude.json` seeded once from the profile state without `oauthAccount` and never
    overwritten, absolute links to every other profile entry, the same skip list, stale links
@@ -80,9 +80,9 @@ relinking. The pick line names it: `ccp: account ca2 (pool company, token run, l
 
 - `ccp account` shows a TOKEN column (`-`, `expires <date>`, `expired <date>`, `invalid`) and
   `"token"` in JSON; it reads the binding only, never the secret store.
-- `ccp account remove` deletes the token in both modes (it is a login) and clears
+- `hordo account remove` deletes the token in both modes (it is a login) and clears
   `token_created` in login-only mode. With `--all` it also deletes
-  `<ccp>/state/token-runs/<name>/` and, on macOS, any Claude Code Keychain item keyed by a token-run
+  `<hordo>/state/token-runs/<name>/` and, on macOS, any Claude Code Keychain item keyed by a token-run
   folder path. A Claude Code process whose `CLAUDE_CONFIG_DIR` is one of the account's token-run
   folders makes the account busy, so remove refuses as today.
 - `ccp which`, `ccp profile list` and `Manager.GetCurrent` map a token-run folder to its profile

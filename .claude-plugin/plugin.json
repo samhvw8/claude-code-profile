@@ -1,6 +1,6 @@
 {
-  "name": "ccp",
-  "description": "Claude Code Profile Manager — manage multiple Claude Code configurations via a central hub",
-  "version": "0.72.1",
+  "name": "hordo",
+  "description": "Harness Ordo — profile, hook-IR, and multi-account manager for unmodified AI coding harnesses",
+  "version": "0.73.0",
   "skills": "./skills"
 }

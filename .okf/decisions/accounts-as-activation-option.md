@@ -4,7 +4,7 @@ title: "Accounts are an option of Activation"
 description: "One profile can run under several Claude logins through account folders, chosen with --account (or --account auto, the one with the most plan limit left); ccp migrate --accounts moves existing logins. Supersedes the per-profile API key decision."
 tags: [decision, activation, accounts]
 decided: 2026-11-17
-generated: { by: claude-code/claude-opus-5-5, at: 2026-11-28T01:00:00Z }
+generated: { by: google-antigravity/claude-opus-4-6, at: 2026-12-19T08:00:00Z }
 ---
 
 # Decision
@@ -68,8 +68,8 @@ need three copies of the same profile and would have to keep them in sync by han
   the profile folder.
 - The returned path is absolute and clean, because that exact string is what Claude hashes.
 
-`ccp which` and `ccp profile list` map an account folder back to its profile
-(`profile.ConfigDirProfile`), comparing absolute, clean paths (a relative `CCP_DIR`, a trailing
+`hordo which` and `hordo profile list` map an account folder back to its profile
+(`profile.ConfigDirProfile`), comparing absolute, clean paths (a relative `HORDO_DIR`/`CCP_DIR`, a trailing
 slash in `CLAUDE_CONFIG_DIR`).
 
 ## Keeping accounts in step with their profile
@@ -107,13 +107,13 @@ slash in `CLAUDE_CONFIG_DIR`).
 There `CLAUDE_CONFIG_DIR` is a real folder, so `paths.ClaudeDir` is not a symlink. The same was
 already true for `CLAUDE_CONFIG_DIR=<profile folder>`; both are handled the same way:
 
-- `ccp init` and the init migrator refuse a **real** config folder inside `~/.ccp`
+- `hordo init` and the init migrator refuse a **real** config folder inside `~/.hordo`
   (`GuardClaudeDir`) instead of moving its entries and deleting it. A symlinked `~/.claude`, the
   normal state of an initialized machine, is not refused there and keeps init's own "already a
-  symlink" messages. "Inside" is lexical or resolved, against `~/.ccp` and the resolved
-  `profiles/` and `accounts/`, so a real `~/.ccp` whose `profiles/` links into a dotfiles repo is
+  symlink" messages. "Inside" is lexical or resolved, against `~/.hordo` and the resolved
+  `profiles/` and `accounts/`, so a real `~/.hordo` whose `profiles/` links into a dotfiles repo is
   still covered.
-- `ccp reset`, `ccp doctor` and `ccp status` work on `~/.claude` itself (`GlobalClaudeDir`);
+- `hordo reset`, `hordo doctor` and `hordo status` work on `~/.claude` itself (`GlobalClaudeDir`);
   `status` marks a target that no longer exists as "(missing)". `profile list` takes its
   "active (symlink)" marker from it.
 - **The global harnesses follow `~/.claude` only.** pi, omp, opencode and agy mirror the profile
